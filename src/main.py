@@ -1136,6 +1136,9 @@ class Game:
             if key == pygame.K_4:
                 self.mas_manager.toggle_provider_mode()
                 return
+            if key == pygame.K_5:
+                self.mas_manager.trigger_worker_fault_demo()
+                return
             if key == pygame.K_r:
                 self.mas_manager.start_replay()
                 return

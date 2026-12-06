@@ -10,7 +10,7 @@ Menghubungkan:
 """
 
 import os
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from llm.agent import LLMAgent, PEASSpec
 from llm.client import LLMClient, TracePlayer, load_llm_config
@@ -55,6 +55,8 @@ class VillageMASManager:
         self.board = MessageBoard()
         self.ledger = TaskLedger(agent_registry=self.agent_cards)
         self.price_war = PriceWarGame(max_rounds=5)
+        self._fault_demo_active: bool = False
+        self._reassigned_tasks: Set[str] = set()
 
         # Shared knowledge RAG & procedural skills agar ringan memori & konsisten startup
         self.semantic_rag = SemanticRAG()
@@ -175,6 +177,8 @@ class VillageMASManager:
             self.world_state.shop.reset_price_mods()
         self.board.clear()
         self.ledger.clear()
+        self._fault_demo_active = False
+        self._reassigned_tasks.clear()
         self.guardrails.blocked_count = 0
         self.guardrails.injection_blocked_count = 0
         self.guardrails.blocked_by_type.clear()
@@ -329,6 +333,80 @@ class VillageMASManager:
         idx = names.index(self.selected_agent_name) if self.selected_agent_name in names else 0
         self.selected_agent_name = names[(idx + 1) % len(names)]
 
+    @staticmethod
+    def assign_farmer_mill_backup(farmer_npc: Any) -> bool:
+        """Alihkan operator mill_cycle darurat ke Pak Tani secara deterministik."""
+        if farmer_npc is None:
+            return False
+        from planning.htn import HTNTask
+        farmer_npc.forced_goal = "mill_cycle"
+        farmer_npc.current_skill = "mill_cycle"
+        farmer_npc.active_operator_queue = [
+            HTNTask("!goto", ("farmer", "windmill")),
+            HTNTask("!mill_wheat", ("farmer",)),
+            HTNTask("!goto", ("farmer", "shop")),
+            HTNTask("!deliver_flour", ("farmer",)),
+        ]
+        farmer_npc.status = "EXECUTING"
+        return True
+
+    def apply_degraded_backup_policy(self, sim_t: Optional[float] = None) -> bool:
+        """
+        Kebijakan harness deterministik (sekali per task, khusus task ESCALATED):
+        bila T3 ESCALATED dan Pak Tani telah selesai T1+T2 serta IDLE, alihkan mill_cycle ke Pak Tani.
+        """
+        if sim_t is None:
+            sim_t = float(self.clock.elapsed) if self.clock else 0.0
+        t3 = self.ledger.tasks.get("T3")
+        if t3 is None or t3.status != "ESCALATED" or "T3" in self._reassigned_tasks:
+            return False
+        t1 = self.ledger.tasks.get("T1")
+        t2 = self.ledger.tasks.get("T2")
+        if (
+            t1 is None or t1.status != "DONE"
+            or t2 is None or t2.status != "DONE"
+            or self.farmer_npc is None or self.farmer_npc.status != "IDLE"
+        ):
+            return False
+
+        self._reassigned_tasks.add("T3")
+        self.board.post("Penjaga Toko", "Pak Tani", "HANDOFF", "Darurat: bantu T3 (Kang Penggiling macet)!", sim_time=sim_t)
+        t3.owner = "Pak Tani"
+        t3.status = "IN_PROGRESS"
+        t3.note = "Degraded backup override -> Pak Tani"
+        self.assign_farmer_mill_backup(self.farmer_npc)
+        if self.on_log:
+            self.on_log("[MAS RECOVERY] Kebijakan darurat: T3 ESCALATED dialihkan ke Pak Tani.", (250, 204, 21))
+        return True
+
+    def trigger_worker_fault_demo(self) -> bool:
+        """
+        Skenario Fault Demo (idempoten): mematikan worker Kang Penggiling (T3)
+        dengan parameter sama seperti benchmark eval (timeout=3.0s, max_retries=0).
+        """
+        if self._fault_demo_active:
+            return False
+        t3_cur = self.ledger.tasks.get("T3")
+        if t3_cur is None or self.scenario != "FESTIVAL" or t3_cur.status == "DONE":
+            self.start_festival_scenario()
+        sim_t = float(self.clock.elapsed) if self.clock else 0.0
+        self._fault_demo_active = True
+        t3 = self.ledger.tasks.get("T3")
+        if t3 is not None:
+            if t3.status == "OPEN":
+                self.ledger.claim_task("T3", "Kang Penggiling", "miller", sim_time=sim_t)
+            t3.claim_timeout_sec = 3.0
+            t3.max_retries = 0
+            t3.retry_count = 0
+            if t3.claimed_at_sim is None:
+                t3.claimed_at_sim = sim_t
+        if self.miller_npc is not None:
+            self.miller_npc._disabled_worker = True
+        self.board.post("Harness", "ALL", "ALERT", "Fault injeksi: Kang Penggiling mati (T3 timeout=3.0s).", sim_time=sim_t)
+        if self.on_log:
+            self.on_log("[MAS FAULT] Kang Penggiling dimatikan (T3 timeout 3.0s -> ESCALATED).", (248, 113, 113))
+        return True
+
     def update(self, dt: float):
         if not self.active:
             return
@@ -364,10 +442,11 @@ class VillageMASManager:
                         except Exception:
                             pass
 
-        # 3. Cek timeout ledger & lock
+        # 3. Cek timeout ledger & lock + jalankan kebijakan pemulihan fault deterministik
         expired_msgs = self.ledger.check_timeouts(sim_t)
         for em in expired_msgs:
             self.board.post("TaskLedger", "ALL", "ALERT", em, sim_time=sim_t)
+        self.apply_degraded_backup_policy(sim_t)
 
         # 4. Trigger siklus reasoning agen bila interval tercapai
         for ag in self.agents.values():

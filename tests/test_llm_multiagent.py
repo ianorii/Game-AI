@@ -505,6 +505,57 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
                 self.mas.shopkeeper_agent.step_sync()
         self.assertEqual(self.mas.guardrails.blocked_by_type.get("LOOP", 0), 0)
 
+    def test_16_fault_recovery_policy_runtime_and_reset(self):
+        """Langkah 1 Batch 3: (a) fault -> ESCALATED -> reassign -> T3 DONE; (b) tanpa fault; (c) reset_all."""
+        if self.ws.farm.plots:
+            self.ws.farm.plots[0].crop_type = "radish"
+            self.ws.farm.plots[0].stage = 5
+            self.ws.farm.plots[0].is_watered = True
+        self.ws.inventory.add_item("crop_wheat", 4)
+        self.ws.inventory.add_item("crop_radish", 2)
+
+        # (a) Fault demo idempoten -> T3 ESCALATED -> Pak Tani mengambil alih T3 -> DONE
+        self.assertTrue(self.mas.trigger_worker_fault_demo())
+        self.assertFalse(self.mas.trigger_worker_fault_demo(), "trigger_worker_fault_demo harus idempoten")
+        self.assertTrue(self.miller._disabled_worker)
+
+        saw_escalated = False
+        for _ in range(1200):
+            self.clock.elapsed += 0.1
+            self.farmer.update(0.1, self.clock, game_map=None)
+            self.miller.update(0.1, self.clock, game_map=None)
+            self.mas.update(0.1)
+            if self.mas.ledger.tasks["T3"].status == "ESCALATED":
+                saw_escalated = True
+            if self.mas.ledger.all_done():
+                break
+            time.sleep(0.002)
+
+        self.assertTrue(saw_escalated or "T3" in self.mas._reassigned_tasks)
+        self.assertEqual(self.mas.ledger.tasks["T3"].owner, "Pak Tani")
+        self.assertEqual(self.mas.ledger.tasks["T3"].status, "DONE")
+        self.assertEqual(len(self.mas._reassigned_tasks), 1)
+        self.assertTrue(any(m.msg_type == "HANDOFF" and "T3" in m.content for m in self.mas.board.messages))
+
+        # (c) reset_all membersihkan seluruh status fault & reassign
+        self.mas.reset_all()
+        self.assertFalse(self.miller._disabled_worker)
+        self.assertFalse(self.mas._fault_demo_active)
+        self.assertEqual(len(self.mas._reassigned_tasks), 0)
+
+        # (b) Tanpa fault, seluruh task selesai oleh pemilik asli tanpa reassign
+        self.mas.start_festival_scenario()
+        for _ in range(900):
+            self.clock.elapsed += 0.1
+            self.farmer.update(0.1, self.clock, game_map=None)
+            self.miller.update(0.1, self.clock, game_map=None)
+            self.mas.update(0.1)
+            if self.mas.ledger.all_done():
+                break
+            time.sleep(0.002)
+        self.assertEqual(len(self.mas._reassigned_tasks), 0)
+        self.assertEqual(self.mas.ledger.tasks["T3"].owner, "Kang Penggiling")
+
 
 if __name__ == "__main__":
     unittest.main()

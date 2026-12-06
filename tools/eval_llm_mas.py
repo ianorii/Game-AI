@@ -226,14 +226,7 @@ def _run_c1b_single_brain_parallel(domain, tmpdir: str, seed: int, inject_miller
                     # Single controller memonitor periodik (deteksi stall setelah 8.0s) -> alihkan T3 ke Pak Tani setelah T2
                     if stall_timer >= 8.0 and t2_done and farmer.status == "IDLE":
                         calls += 1
-                        # Re-enable emergency actuator pada farmer untuk mill_cycle
-                        farmer.domain.methods["mill_cycle"][0].preconditions  # tetap valid via fallback manual operator
-                        farmer.forced_goal = "mill_cycle"
-                        farmer.current_skill = "mill_cycle"
-                        farmer.active_operator_queue = list(miller.domain.methods["mill_cycle"][1].subtasks) if len(miller.domain.methods["mill_cycle"]) > 1 else []
-                        from planning.htn import HTNTask
-                        farmer.active_operator_queue = [HTNTask("!goto", ("farmer", "windmill")), HTNTask("!mill_wheat", ("farmer",)), HTNTask("!goto", ("farmer", "shop")), HTNTask("!deliver_flour", ("farmer",))]
-                        farmer.status = "EXECUTING"
+                        VillageMASManager.assign_farmer_mill_backup(farmer)
                         reassigned_t3 = True
                 elif reassigned_t3 and farmer.status == "IDLE":
                     t3_done = True
@@ -311,26 +304,10 @@ def _run_c2_multi_agent(
             if "ESCALATED" in em:
                 escalations += 1
 
-        # Saat T3 ESCALATED dan Pak Tani luang -> Shopkeeper reassign T3 sebagai emergency backup
-        t3 = mas.ledger.tasks.get("T3")
-        if inject_miller_fault and t3 and t3.status == "ESCALATED" and not reassigned_backup:
-            t1 = mas.ledger.tasks.get("T1")
-            t2 = mas.ledger.tasks.get("T2")
-            if t1 and t1.status == "DONE" and t2 and t2.status == "DONE" and farmer.status == "IDLE":
+        # Saat T3 ESCALATED dan Pak Tani luang -> jalankan kebijakan harness bersama di VillageMASManager
+        if inject_miller_fault and not reassigned_backup:
+            if mas.apply_degraded_backup_policy(clock.elapsed):
                 mas.shopkeeper_agent.step_sync()
-                mas.board.post("Penjaga Toko", "Pak Tani", "HANDOFF", "Darurat: bantu T3 (Kang Penggiling macet)!", sim_time=clock.elapsed)
-                from planning.htn import HTNTask
-                t3.owner = "Pak Tani"
-                t3.status = "IN_PROGRESS"
-                farmer.forced_goal = "mill_cycle"
-                farmer.current_skill = "mill_cycle"
-                farmer.active_operator_queue = [
-                    HTNTask("!goto", ("farmer", "windmill")),
-                    HTNTask("!mill_wheat", ("farmer",)),
-                    HTNTask("!goto", ("farmer", "shop")),
-                    HTNTask("!deliver_flour", ("farmer",)),
-                ]
-                farmer.status = "EXECUTING"
                 reassigned_backup = True
 
         for name, ag in mas.agents.items():

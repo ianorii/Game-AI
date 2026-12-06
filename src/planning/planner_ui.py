@@ -1474,7 +1474,7 @@ class UnifiedPlannerPanel:
         foot_rect = pygame.Rect(rx + 10, foot_y, rw - 20, 38)
         draw_panel_9slice(screen, foot_rect, "Title Panel 2.png", scale=1, kit=kit)
         screen.blit(self._render_cached(self.font_tab4_label, "[1] Festival   [2] Perang Harga   [3] Injection", ink_light), (foot_rect.x + 14, foot_rect.y + 5))
-        screen.blit(self._render_cached(self.font_tab4_label, "[4] Mode LLM   [R] Replay   [C] Agen   [0] Reset", ink_light), (foot_rect.x + 14, foot_rect.y + 20))
+        screen.blit(self._render_cached(self.font_tab4_label, "[4] LLM  [5] Fault  [R] Replay  [C] Agen  [0] Reset", ink_light), (foot_rect.x + 14, foot_rect.y + 20))
 
     def draw(self, screen: pygame.Surface, autopilot: Optional[AutopilotController] = None,
              farmer: Optional[HTNNPCAgent] = None, miller: Optional[HTNNPCAgent] = None,

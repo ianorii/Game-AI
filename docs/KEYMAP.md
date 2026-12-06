@@ -15,8 +15,8 @@ Event diproses dari prioritas tertinggi ke terendah. Layer yang menangani event 
    - `InventoryUI` (`is_open`)
    - `ShopUI` (`is_open`)
    - `WorkshopUI` (`is_open`)
-5. **Panel Studio Tab 4 Terbuka** (`unified_panel.visible and active_tab == 4`) — Tombol `0–4`, `R`, dan `C` langsung dikonsumsi oleh `mas_manager` sebelum pengecekan global reset (`R`) atau `TOOL_KEYS` (`1–3`).
-6. **F-Key Global** *(F-key polos `not shift`)* — `F5` (Save), `F6` (Load), `F7` (Tab 0), `F8` (Tab 3), `F9` (Mode Autopilot), `F10` (Pause/Resume Autopilot), `F12` (Tab 4), `Esc` (tutup modal tersisa / keluar game).
+5. **Panel Studio Tab 4 Terbuka** (`unified_panel.visible and active_tab == 4`) — Tombol `0–5`, `R`, dan `C` langsung dikonsumsi oleh `mas_manager` sebelum pengecekan global reset (`R`) atau `TOOL_KEYS` (`1–3`).
+6. **F-Key Global** *(F-key polos `not shift`)* — `F5` (Save), `F6` (Load), `F7` (Tab 0), `F8` (Tab 3), `F9` (Mode Autopilot), `F10` (Pause/Resume Autopilot), `F12` (Tab 4), `Esc` (tutup modal tersisa / keluar game). *(Catatan: membuka Panel Studio `F7/F8/F12` otomatis mematikan overlay kanan `F2 CSP` dan `F4 Minimax`, dan sebaliknya menyalakan `F2/F4/Shift+F12` menutup Panel Studio agar panel tidak saling tumpang tindih.)*
 7. **`F1–F4` & Varian `Shift`** + **Battle Mode**:
    - `Shift+F1`: Collision Editor (`OFF -> VIEW -> EDIT -> OFF`)
    - `Shift+F2`: Toggle debug spawn points musuh
@@ -61,10 +61,11 @@ Event diproses dari prioritas tertinggi ke terendah. Layer yang menangani event 
 | `1` | Tab 4 aktif | Mulai skenario Pesanan Festival (`start_festival_scenario`) | `[1]Fest` |
 | `2` | Tab 4 aktif | Mulai skenario Perang Harga 5 ronde PD (`start_price_war_scenario`) | `[2]PD` |
 | `3` | Tab 4 aktif | Trigger demo Prompt Injection Guardrails (`trigger_injection_demo`) | `[3]Inj` |
-| `4` | Tab 4 aktif | Toggle provider `MOCK <-> LLM` (`toggle_provider_mode`) | `[4]LLM` |
-| `R` | Tab 4 aktif | Putar ulang trace JSONL (`start_replay`) — tidak me-reset game | `[R]Rep` |
-| `C` | Tab 4 aktif | Ganti agen terpilih di Inspector (`cycle_selected_agent`) | `[C] <agen>` |
-| `0` | Tab 4 aktif | Reset seluruh skenario Tab 4 (`reset_all`) | `[0]Reset` |
+| `4` | Tab 4 aktif | Toggle provider `MOCK <-> LLM` (`toggle_provider_mode`) | `[4] LLM` |
+| `5` | Tab 4 aktif | Trigger skenario Fault Kang Penggiling (`trigger_worker_fault_demo`) | `[5] Fault` |
+| `R` | Tab 4 aktif | Putar ulang trace JSONL (`start_replay`) — tidak me-reset game | `[R] Replay` |
+| `C` | Tab 4 aktif | Ganti agen terpilih di Inspector (`cycle_selected_agent`) | `[C] Agen` |
+| `0` | Tab 4 aktif | Reset seluruh skenario Tab 4 (`reset_all`) | `[0] Reset` |
 
 ### Gameplay Explore & Game Over
 | Tombol | Konteks | Aksi |
@@ -77,7 +78,7 @@ Event diproses dari prioritas tertinggi ke terendah. Layer yang menangani event 
 | `1` / `2` / `3` | Explore (Tab 4 tertutup) | Pilih `Fire Trap` / `Ice Trap` / `Ice Monster` (`TOOL_KEYS`) |
 | `LMB` / `RMB` | Explore | Interaksi/serang/pasang item (`LMB`) / hapus item (`RMB`) |
 | `O` | Explore | Jalankan optimasi layout Simulated Annealing |
-| `N` | Explore | Jalankan 1 langkah ekspedisi manual (*Presenter Step*) |
+| `N` | Explore | Jalankan 1 langkah ekspedisi Autopilot (*Presenter Step* & jeda auto) |
 | `G` | Explore | Toggle visualizer graf spasial peta |
 | `I` | Explore | Toggle modal Inventori |
 | `P` | Explore | Pause / Resume loop simulasi |
@@ -93,3 +94,4 @@ Event diproses dari prioritas tertinggi ke terendah. Layer yang menangani event 
 | `WorkshopUI` | `Esc`/`E` (tutup), `1`/`2`/`3` (aksi tempa/gear), klik mouse |
 | `InventoryUI` | `I`/`Esc` (tutup), hover mouse |
 | `CollisionEditor` (`EDIT`) | `Shift+F1` (keluar), `C` (clear), `[` / `]` (ukuran kuas), `G` (grid), `H` (help), `Ctrl+S/Z/Y`, `Ctrl+Shift+Z/R`, `WASD`/Panah (pan kamera), `LMB`/`RMB` (+`Shift` box fill) |
+

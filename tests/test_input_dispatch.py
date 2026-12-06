@@ -312,6 +312,21 @@ class TestInputDispatch(unittest.TestCase):
         self.assertEqual(g.hero.buff_turns, buff_before)
         self.assertEqual(g.mas_manager.scenario, "FESTIVAL")
 
+    def test_15_tab4_key5_triggers_fault_demo_and_does_not_leak(self):
+        g = self.game
+        g.reset(42)
+        with patch.object(g.mas_manager, "trigger_worker_fault_demo") as mock_fault:
+            # Tab 4 tertutup -> tombol 5 tidak memanggil trigger_worker_fault_demo
+            g.unified_panel.visible = False
+            g.handle_event(key_event(pygame.K_5, 0))
+            self.assertEqual(mock_fault.call_count, 0)
+
+            # Tab 4 terbuka -> tombol 5 memanggil trigger_worker_fault_demo tanpa bocor
+            g.unified_panel.visible = True
+            g.unified_panel.active_tab = 4
+            g.handle_event(key_event(pygame.K_5, 0))
+            self.assertEqual(mock_fault.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
