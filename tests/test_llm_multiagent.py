@@ -1071,6 +1071,46 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         self.assertIn("Tani=JAGA vs Kang=BANTING", pd_logs[0])
         self.assertNotIn("F=", pd_logs[0])
 
+    def test_24_pd_no_double_submit_wake_5_rounds(self):
+        """Batch 6 Langkah 1: agen tidak bangun ulang setelah commit sebelum resolve_round (5 ronde Mock -> <=1 call/ronde)."""
+        orig_complete = self.mas.client.complete
+
+        def staggered_complete(agent_name, role, *a, **kw):
+            if role == "miller":
+                time.sleep(0.03)
+            return orig_complete(agent_name, role, *a, **kw)
+
+        self.mas.client.complete = staggered_complete
+        self.mas.start_price_war_scenario(rounds=5)
+        for _ in range(300):
+            self.clock.elapsed += 0.05
+            self.mas.update(0.05)
+            time.sleep(0.004)
+            if len(self.mas.price_war.history) >= 5 and not self.mas.price_war.active:
+                break
+
+        self.assertEqual(len(self.mas.price_war.history), 5)
+        # Ronde 1 memiliki 1 pesan PROMISE awal kepada Kang Penggiling (<=1 call/ronde + maks 1 inbox -> tetap <= 6 total, dan retry=0, blocked=0)
+        self.assertLessEqual(self.mas.farmer_agent.calls_count, 5)
+        self.assertLessEqual(self.mas.miller_agent.calls_count, 6)
+        self.assertEqual(self.mas.farmer_agent.retry_count, 0)
+        self.assertEqual(self.mas.miller_agent.retry_count, 0)
+        self.assertEqual(self.mas.guardrails.blocked_count, 0)
+        for ag in (self.mas.farmer_agent, self.mas.miller_agent):
+            for ev in ag.memory.episodic.events:
+                self.assertNotIn("sudah commit", ev.observation)
+        # Penolakan double-commit di harness TIDAK diubah
+        ok_double, msg_double = self.mas.price_war.submit_stance("farmer", "JAGA")
+        self.assertFalse(ok_double)
+        self.assertIn("belum dimulai", msg_double)
+        # Uji ulang di ronde aktif: commit 2x langsung pada ronde aktif tetap ditolak harness
+        self.mas.start_price_war_scenario(rounds=2)
+        ok1, _ = self.mas.price_war.submit_stance("farmer", "JAGA")
+        ok2, msg2 = self.mas.price_war.submit_stance("farmer", "BANTING")
+        self.assertTrue(ok1)
+        self.assertFalse(ok2)
+        self.assertIn("sudah commit", msg2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -226,16 +226,15 @@ class LLMAgent:
 
     def _compute_wake_sig(self) -> tuple:
         npc_st = getattr(self.npc, "status", "IDLE") if self.npc is not None else "IDLE"
+        if self.scenario == "PRICE_WAR":
+            npc_st = "PW"
         tasks_sig = ()
         if self.ledger is not None:
             tasks_sig = tuple(
                 (t.task_id, t.status, t.owner) for t in self.ledger.tasks.values()
             )
         pw_round = self.price_war.round if (self.price_war is not None and self.price_war.active) else -1
-        pw_sub = tuple(
-            sorted(k for k, v in self.price_war.snapshot().get("submitted_roles", {}).items() if v)
-        ) if (self.price_war is not None and self.price_war.active) else ()
-        return (self.scenario, npc_st, tasks_sig, pw_round, pw_sub)
+        return (self.scenario, npc_st, tasks_sig, pw_round)
 
     def should_think(self, force: bool = False) -> bool:
         if self.worker.is_busy(self.name):
@@ -256,6 +255,25 @@ class LLMAgent:
 
         sim_t = float(self.clock.elapsed) if self.clock else 0.0
         sig = self._compute_wake_sig()
+        if self.scenario == "PRICE_WAR" and self.price_war is not None:
+            if not self.price_war.active or self.role not in ("farmer", "miller"):
+                if force or unread_new:
+                    for m in unread_new:
+                        self._seen_msg_ids.add(m.msg_id)
+                    self._last_wake_reason = "event" if unread_new else "decision"
+                    self._last_wake_sig = sig
+                    return True
+                return False
+            submitted_roles = self.price_war.snapshot().get("submitted_roles", {})
+            if self.role in ("farmer", "miller") and submitted_roles.get(self.role, False):
+                # Agen sudah commit stance untuk ronde berjalan: tunggu resolve_round atau inbox baru
+                if force or unread_new:
+                    for m in unread_new:
+                        self._seen_msg_ids.add(m.msg_id)
+                    self._last_wake_reason = "event" if unread_new else "decision"
+                    self._last_wake_sig = sig
+                    return True
+                return False
         if force:
             for m in unread_new:
                 self._seen_msg_ids.add(m.msg_id)
