@@ -11,6 +11,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
 from ui.kit import UIKit, draw_bar, draw_panel_9slice, draw_slot, draw_toggle
+from planning.planner_ui import UnifiedPlannerPanel
 
 
 class TestUIKit(unittest.TestCase):
@@ -56,6 +57,23 @@ class TestUIKit(unittest.TestCase):
         surf = kit.get_nine_slice("DoesNotExist.png", (120, 50), scale=2)
         self.assertEqual(surf.get_size(), (120, 50))
 
+    def test_04_tab4_fonts_min_12px_and_fast_cached_draw(self):
+        import time
+        panel = UnifiedPlannerPanel()
+        panel.visible = True
+        panel.active_tab = 4
+        canvas = pygame.Surface((1024, 768), 0, 32)
+        # Uji render fallback (mas_manager=None) dengan warm-up + ukur frame time
+        panel.draw(canvas, mas_manager=None)
+        t0 = time.perf_counter()
+        for _ in range(20):
+            panel.draw(canvas, mas_manager=None)
+        avg_ms = (time.perf_counter() - t0) * 1000.0 / 20.0
+        self.assertLess(avg_ms, 5.0, f"Draw Tab 4 terlalu lambat: {avg_ms:.2f} ms")
+        self.assertGreaterEqual(panel.font_tab4_body.get_height(), 13)
+        self.assertGreaterEqual(panel.font_tab4_label.get_height(), 12)
+
 
 if __name__ == "__main__":
     unittest.main()
+

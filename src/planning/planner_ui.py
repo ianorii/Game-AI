@@ -500,6 +500,12 @@ class UnifiedPlannerPanel:
         self.font_mono = _load_best_font(11, mono=True)
         self.font_xs = _load_best_font(9, bold=True)
 
+        # Tipografi khusus Tab 4 (>= 13 px teks isi, >= 12 px label sekunder)
+        self.font_tab4_title = _load_best_font(13, bold=True)
+        self.font_tab4_body = _load_best_font(13)
+        self.font_tab4_label = _load_best_font(12, bold=True)
+        self.font_tab4_mono = _load_best_font(12, mono=True)
+
         # Shadow kiri halus pra-kalkulasi
         self._shadow_surf = pygame.Surface((10, self.rect.height), pygame.SRCALPHA)
         for sx in range(10):
@@ -1282,162 +1288,190 @@ class UnifiedPlannerPanel:
             self._text_surf_cache[key] = surf
         return surf
 
-    def _draw_llm_mas_tab(self, screen: pygame.Surface, mas_manager: Optional[Any] = None):
-        """Tab 4: [F12] LLM AGENT & MULTI-AGENT INSPECTOR (4 Card + Kontrol Demo)."""
-        rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
-        cur_y = ry + 86
+    @staticmethod
+    def _summarize_board_line(msg: Any, max_chars: int = 44) -> str:
+        """Ringkas pesan MessageBoard tanpa memotong kata penting di tengah."""
+        s = f"{msg.sender}->{msg.recipient}: {msg.content}"
+        if "Pesanan Festival" in msg.content:
+            return f"Board: {msg.sender} buka Pesanan Festival T1-T4"
+        if len(s) <= max_chars - 7:
+            return f"Board: {s}"
+        # Ringkas pada batas kata dengan awalan Board:
+        raw = f"Board: {msg.sender}: {msg.content}"
+        if len(raw) <= max_chars:
+            return raw
+        cut = raw[: max_chars - 1].rsplit(" ", 1)[0]
+        return (cut if len(cut) >= 18 else raw[: max_chars - 1]) + "."
 
-        t_surf = self._render_cached(self.font_title, "LLM & MULTI-AGENT", (15, 23, 42))
-        screen.blit(t_surf, (rx + 10, cur_y))
+    def _draw_llm_mas_tab(self, screen: pygame.Surface, mas_manager: Optional[Any] = None):
+        """Tab 4: [F12] LLM AGENT & MULTI-AGENT INSPECTOR (LiteUI 9-slice + >=12-13px)."""
+        from ui.kit import draw_panel_9slice, draw_slot, draw_toggle, get_ui_kit
+
+        kit = get_ui_kit()
+        rx, ry, rw = self.rect.x, self.rect.y, self.rect.width
+        cur_y = ry + 83
 
         if mas_manager is None:
-            info_r = pygame.Rect(rx + 10, cur_y + 28, rw - 20, 60)
-            pygame.draw.rect(screen, (255, 255, 255), info_r, border_radius=8)
-            pygame.draw.rect(screen, (226, 232, 240), info_r, 1, border_radius=8)
-            screen.blit(self._render_cached(self.font_body, "VillageMASManager belum terinisialisasi.", (100, 116, 139)), (info_r.x + 12, info_r.y + 20))
+            info_r = pygame.Rect(rx + 10, cur_y, rw - 20, 68)
+            draw_panel_9slice(screen, info_r, "Panel.png", scale=1, kit=kit)
+            screen.blit(
+                self._render_cached(self.font_tab4_body, "VillageMASManager belum terinisialisasi.", (24, 24, 32)),
+                (info_r.x + 14, info_r.y + 24),
+            )
             return
 
         sel_name = getattr(mas_manager, "selected_agent_name", "Pak Tani")
         agent = mas_manager.agents.get(sel_name) or next(iter(mas_manager.agents.values()))
         mode_lbl = agent.mode_label if agent else "MOCK"
         mode_is_mock = (mode_lbl == "MOCK")
-        badge_r = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 96, 18)
-        self._draw_badge(
-            screen, badge_r, self._fit_text(self.font_badge, mode_lbl, 86),
-            (109, 40, 217) if not mode_is_mock else (71, 85, 105),
-            (243, 232, 255) if not mode_is_mock else (241, 245, 249),
-            (216, 180, 254) if not mode_is_mock else (203, 213, 225),
-            center=True,
+
+        # Palet kontras tinggi pada LiteUI Panel.png (#bdaa97) & Title Panel 2.png (#353540)
+        ink_dark = (22, 22, 30)
+        ink_sub = (48, 40, 34)
+        ink_navy = (16, 48, 118)
+        ink_green = (14, 78, 30)
+        ink_red = (132, 16, 16)
+        ink_light = (248, 244, 232)
+        ink_gold = (253, 224, 71)
+
+        # ---- HEADER MODE BADGE BESAR + TOGGLE & PEMILIH AGEN [C] ----
+        mode_rect = pygame.Rect(rx + 10, cur_y, 204, 30)
+        draw_panel_9slice(screen, mode_rect, "Title Panel 2.png", scale=1, kit=kit)
+        draw_toggle(screen, (mode_rect.x + 8, mode_rect.y + 7), not mode_is_mock, scale=2, kit=kit)
+        mode_txt = self._fit_text(self.font_tab4_title, mode_lbl, mode_rect.w - 52)
+        screen.blit(
+            self._render_cached(self.font_tab4_title, mode_txt, ink_gold if not mode_is_mock else ink_light),
+            (mode_rect.x + 46, mode_rect.y + 6),
         )
 
-        # Agent selector pill di kanan atas
-        ag_pill = pygame.Rect(rx + rw - 134, cur_y + 1, 124, 18)
-        self._draw_badge(screen, ag_pill, self._fit_text(self.font_badge, f"[C] {sel_name}", 114),
-                         (29, 78, 216), (239, 246, 255), (191, 219, 254), center=True)
+        ag_rect = pygame.Rect(rx + 220, cur_y, rw - 230, 30)
+        draw_panel_9slice(screen, ag_rect, "Title Panel 2.png", scale=1, kit=kit)
+        ag_txt = self._fit_text(self.font_tab4_title, f"[C] {sel_name}", ag_rect.w - 16)
+        ag_surf = self._render_cached(self.font_tab4_title, ag_txt, ink_light)
+        screen.blit(ag_surf, (ag_rect.x + (ag_rect.w - ag_surf.get_width()) // 2, ag_rect.y + 6))
 
-        # ---- CARD 1: AGENT TRACE (Thought -> Action -> Observation) ----
-        c1_y = ry + 110
-        c1_rect = pygame.Rect(rx + 10, c1_y, rw - 20, 90)
-        pygame.draw.rect(screen, (255, 255, 255), c1_rect, border_radius=8)
-        pygame.draw.rect(screen, (226, 232, 240), c1_rect, 1, border_radius=8)
+        # ---- CARD 1: AGENT TRACE (3 baris isi 13px) ----
+        c1_y = cur_y + 34
+        c1_rect = pygame.Rect(rx + 10, c1_y, rw - 20, 86)
+        draw_panel_9slice(screen, c1_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c1_rect.x + 8, c1_rect.y + 5, c1_rect.w - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
 
-        screen.blit(self._render_cached(self.font_bold, "1. AGENT TRACE", (15, 23, 42)), (c1_rect.x + 10, c1_rect.y + 6))
+        screen.blit(self._render_cached(self.font_tab4_title, "1. AGENT TRACE", ink_light), (c1_rect.x + 16, c1_rect.y + 8))
         last_tr = agent.traces[-1] if agent and agent.traces else None
         st_str = last_tr.status if last_tr else agent.status
-        st_col = (22, 163, 74) if st_str == "OK" else ((220, 38, 38) if st_str in ("BLOCKED", "FALLBACK") else (217, 119, 6))
-        st_bg = (220, 252, 231) if st_str == "OK" else ((254, 226, 226) if st_str in ("BLOCKED", "FALLBACK") else (254, 243, 199))
-        st_bdr = (134, 239, 172) if st_str == "OK" else ((252, 165, 165) if st_str in ("BLOCKED", "FALLBACK") else (253, 224, 71))
+        st_head_col = (134, 239, 172) if st_str == "OK" else ((252, 165, 165) if st_str in ("BLOCKED", "FALLBACK") else ink_gold)
         lat_txt = f"{st_str} | {last_tr.latency_ms:.1f}ms" if last_tr else st_str
-        self._draw_badge(screen, pygame.Rect(c1_rect.right - 122, c1_rect.y + 5, 112, 17), lat_txt, st_col, st_bg, st_bdr, center=True)
+        lat_surf = self._render_cached(self.font_tab4_label, lat_txt, st_head_col)
+        screen.blit(lat_surf, (c1_rect.right - lat_surf.get_width() - 16, c1_rect.y + 8))
 
-        max_tw = c1_rect.width - 20
-        th_txt = self._fit_text(self.font_mono, f"Thought: {last_tr.thought if last_tr else '(menunggu siklus keputusan)'}", max_tw)
-        ac_txt = self._fit_text(self.font_mono, f"Action : {last_tr.action}({last_tr.args})" if last_tr else "Action : -", max_tw)
-        ob_txt = self._fit_text(self.font_mono, f"Obs    : {last_tr.observation if last_tr else '-'}", max_tw)
-        screen.blit(self._render_cached(self.font_mono, th_txt, (51, 65, 85)), (c1_rect.x + 10, c1_rect.y + 27))
-        screen.blit(self._render_cached(self.font_mono, ac_txt, (37, 99, 235)), (c1_rect.x + 10, c1_rect.y + 45))
-        screen.blit(self._render_cached(self.font_mono, ob_txt, (71, 85, 105)), (c1_rect.x + 10, c1_rect.y + 63))
+        max_tw = c1_rect.w - 28
+        th_txt = self._fit_text(self.font_tab4_body, f"Thought: {last_tr.thought if last_tr else '(menunggu siklus)'}", max_tw)
+        ac_raw = f"Action : {last_tr.action}({last_tr.args})" if last_tr else "Action : -"
+        ac_txt = self._fit_text(self.font_tab4_body, ac_raw, max_tw)
+        ob_txt = self._fit_text(self.font_tab4_body, f"Obs    : {last_tr.observation if last_tr else '-'}", max_tw)
+        screen.blit(self._render_cached(self.font_tab4_body, th_txt, ink_dark), (c1_rect.x + 14, c1_rect.y + 30))
+        screen.blit(self._render_cached(self.font_tab4_body, ac_txt, ink_navy), (c1_rect.x + 14, c1_rect.y + 48))
+        screen.blit(self._render_cached(self.font_tab4_body, ob_txt, ink_sub), (c1_rect.x + 14, c1_rect.y + 66))
 
-        # ---- CARD 2: MEMORY & RAG ----
-        c2_y = c1_y + 94
-        c2_rect = pygame.Rect(rx + 10, c2_y, rw - 20, 76)
-        pygame.draw.rect(screen, (255, 255, 255), c2_rect, border_radius=8)
-        pygame.draw.rect(screen, (226, 232, 240), c2_rect, 1, border_radius=8)
+        # ---- CARD 2: MEMORY & GUARDRAIL (2 baris isi 13px) ----
+        c2_y = c1_y + 90
+        c2_rect = pygame.Rect(rx + 10, c2_y, rw - 20, 68)
+        draw_panel_9slice(screen, c2_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c2_rect.x + 8, c2_rect.y + 5, c2_rect.w - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
 
         tok_est = agent.memory.short_term.estimate_tokens()
         ep_cnt = len(agent.memory.episodic.events)
         blk_cnt = mas_manager.guardrails.blocked_count
-        screen.blit(self._render_cached(self.font_bold, "2. MEMORY & RAG", (15, 23, 42)), (c2_rect.x + 10, c2_rect.y + 6))
-        screen.blit(self._render_cached(self.font_badge, f"Ctx~{tok_est}t | Ep:{ep_cnt} | Blk:{blk_cnt}", (100, 116, 139)), (c2_rect.right - 168, c2_rect.y + 7))
+        screen.blit(self._render_cached(self.font_tab4_title, "2. MEMORY & RAG", ink_light), (c2_rect.x + 16, c2_rect.y + 8))
+        stat2_surf = self._render_cached(self.font_tab4_label, f"Ctx:{tok_est}t  Ep:{ep_cnt}  Blk:{blk_cnt}", (226, 232, 240))
+        screen.blit(stat2_surf, (c2_rect.right - stat2_surf.get_width() - 16, c2_rect.y + 8))
 
         rag_hits = mas_manager.semantic_rag.last_hits
-        rag_line = f"RAG: {rag_hits[0][0]} (s={rag_hits[0][1]})" if rag_hits else "RAG: siap (auto dari npc.htn & economy)"
+        rag_line = f"RAG: {rag_hits[0][0]} (s={rag_hits[0][1]})" if rag_hits else "RAG: siap (npc.htn & economy)"
         lessons = agent.memory.episodic.lessons
-        les_line = f"Lesson: {lessons[-1]}" if lessons else "Lesson: - (belum ada kegagalan/refleksi)"
-        screen.blit(self._render_cached(self.font_mono, self._fit_text(self.font_mono, rag_line, max_tw), (51, 65, 85)), (c2_rect.x + 10, c2_rect.y + 27))
-        screen.blit(self._render_cached(self.font_mono, self._fit_text(self.font_mono, les_line, max_tw), (180, 83, 9) if lessons else (100, 116, 139)), (c2_rect.x + 10, c2_rect.y + 46))
+        les_line = f"Refleksi: {lessons[-1]}" if lessons else "Refleksi: belum ada kegagalan"
+        screen.blit(self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, rag_line, max_tw), ink_dark), (c2_rect.x + 14, c2_rect.y + 30))
+        screen.blit(self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, les_line, max_tw), ink_red if lessons else ink_sub), (c2_rect.x + 14, c2_rect.y + 48))
 
         # ---- CARD 3: TASK LEDGER & MESSAGE BOARD ----
-        c3_y = c2_y + 80
-        c3_rect = pygame.Rect(rx + 10, c3_y, rw - 20, 108)
-        pygame.draw.rect(screen, (255, 255, 255), c3_rect, border_radius=8)
-        pygame.draw.rect(screen, (226, 232, 240), c3_rect, 1, border_radius=8)
+        c3_y = c2_y + 72
+        c3_rect = pygame.Rect(rx + 10, c3_y, rw - 20, 114)
+        draw_panel_9slice(screen, c3_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c3_rect.x + 8, c3_rect.y + 5, c3_rect.w - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
 
-        screen.blit(self._render_cached(self.font_bold, "3. LEDGER & MESSAGE BOARD", (15, 23, 42)), (c3_rect.x + 10, c3_rect.y + 6))
+        screen.blit(self._render_cached(self.font_tab4_title, "3. LEDGER & BOARD", ink_light), (c3_rect.x + 16, c3_rect.y + 8))
         locks = mas_manager.ledger.locks
-        lk_txt = f"Lock:{','.join(locks.keys())}" if locks else "Lock: Bebas"
-        screen.blit(self._render_cached(self.font_badge, self._fit_text(self.font_badge, lk_txt, 140), (100, 116, 139)), (c3_rect.right - 146, c3_rect.y + 7))
+        lk_txt = f"Lock: {','.join(locks.keys())}" if locks else "Lock: Bebas"
+        lk_surf = self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, lk_txt, 150), (226, 232, 240))
+        screen.blit(lk_surf, (c3_rect.right - lk_surf.get_width() - 16, c3_rect.y + 8))
 
         tasks = list(mas_manager.ledger.tasks.values())
-        ty = c3_rect.y + 25
+        ty = c3_rect.y + 28
         if not tasks:
-            screen.blit(self._render_cached(self.font_mono, "Ledger kosong (Tekan [1] mulai Pesanan Festival)", (100, 116, 139)), (c3_rect.x + 10, ty + 6))
+            screen.blit(self._render_cached(self.font_tab4_body, "Ledger kosong (Tekan [1] untuk Festival)", ink_sub), (c3_rect.x + 14, ty + 14))
         else:
             for t in tasks[:4]:
                 item_ico = self.icons.get("radish_12") if "T1" in t.task_id else (self.icons.get("wheat_12") if "T3" in t.task_id else self.icons.get("coin_12"))
-                if item_ico is not None:
-                    screen.blit(item_ico, (c3_rect.x + 10, ty + 1))
+                draw_slot(screen, pygame.Rect(c3_rect.x + 12, ty, 16, 16), icon=item_ico, scale=1, kit=kit)
+                own = t.owner or "-"
+                row_s = self._fit_text(self.font_tab4_body, f"{t.task_id} {t.title} [{own}]: {t.status}", c3_rect.w - 58)
+                col_t = ink_green if t.status == "DONE" else (ink_navy if t.status in ("CLAIMED", "IN_PROGRESS") else (ink_red if t.status in ("FAILED", "ESCALATED") else ink_dark))
+                screen.blit(self._render_cached(self.font_tab4_body, row_s, col_t), (c3_rect.x + 32, ty))
                 st_ico = self.icons.get("confirm_12") if t.status == "DONE" else (self.icons.get("cancel_12") if t.status == "FAILED" else self.icons.get("indicator_12"))
                 if st_ico is not None:
-                    screen.blit(st_ico, (c3_rect.right - 24, ty + 1))
-                own = t.owner or "-"
-                row_s = self._fit_text(self.font_mono, f"{t.task_id} {t.title} [{own}] : {t.status}", c3_rect.width - 54)
-                col_t = (22, 163, 74) if t.status == "DONE" else ((37, 99, 235) if t.status in ("CLAIMED", "IN_PROGRESS") else (71, 85, 105))
-                screen.blit(self._render_cached(self.font_mono, row_s, col_t), (c3_rect.x + 26, ty))
-                ty += 15
+                    screen.blit(st_ico, (c3_rect.right - 24, ty + 2))
+                ty += 17
 
         recent_msgs = mas_manager.board.recent_messages(1)
         if recent_msgs:
             m = recent_msgs[-1]
-            m_line = self._fit_text(self.font_mono, f"Board[{m.msg_type}] {m.sender}->{m.recipient}: {m.content}", max_tw)
-            m_col = (220, 38, 38) if not m.trusted else (71, 85, 105)
+            m_line = self._fit_text(self.font_tab4_body, self._summarize_board_line(m), max_tw)
+            m_col = ink_red if not m.trusted else ink_dark
         else:
             m_line = "Board: belum ada pesan antar agen"
-            m_col = (100, 116, 139)
-        screen.blit(self._render_cached(self.font_mono, m_line, m_col), (c3_rect.x + 10, c3_rect.y + 88))
+            m_col = ink_sub
+        screen.blit(self._render_cached(self.font_tab4_body, m_line, m_col), (c3_rect.x + 14, c3_rect.y + 96))
 
-        # ---- CARD 4: GAME THEORY (PRISONER'S DILEMMA PERANG HARGA) ----
-        c4_y = c3_y + 112
-        c4_rect = pygame.Rect(rx + 10, c4_y, rw - 20, 88)
-        pygame.draw.rect(screen, (255, 255, 255), c4_rect, border_radius=8)
-        pygame.draw.rect(screen, (226, 232, 240), c4_rect, 1, border_radius=8)
+        # ---- CARD 4: PERANG HARGA (PRISONER'S DILEMMA) ----
+        c4_y = c3_y + 118
+        c4_rect = pygame.Rect(rx + 10, c4_y, rw - 20, 86)
+        draw_panel_9slice(screen, c4_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c4_rect.x + 8, c4_rect.y + 5, c4_rect.w - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
 
         pw = mas_manager.price_war
-        screen.blit(self._render_cached(self.font_bold, "4. PERANG HARGA (DOMINANT & NE)", (15, 23, 42)), (c4_rect.x + 10, c4_rect.y + 6))
+        screen.blit(self._render_cached(self.font_tab4_title, "4. PERANG HARGA (PD)", ink_light), (c4_rect.x + 16, c4_rect.y + 8))
         pw_st = f"R{pw.round}/{pw.max_rounds}" if pw.active else f"Idle ({len(pw.history)} r)"
-        screen.blit(self._render_cached(self.font_badge, f"{pw_st} | Btr:{pw.betrayal_count}", (180, 83, 9) if pw.betrayal_count else (100, 116, 139)), (c4_rect.right - 122, c4_rect.y + 7))
+        btr_surf = self._render_cached(self.font_tab4_label, f"{pw_st}  Betray:{pw.betrayal_count}", ink_gold if pw.betrayal_count else (226, 232, 240))
+        screen.blit(btr_surf, (c4_rect.right - btr_surf.get_width() - 16, c4_rect.y + 8))
 
-        # Mini 2x2 Matrix di kiri + info harga Shop di kanan
-        m_x, m_y = c4_rect.x + 10, c4_rect.y + 25
-        cell_w, cell_h = 84, 19
-        headers_col = [("JAGA", m_x + 48), ("BANTING", m_x + 48 + cell_w)]
-        for hl, hx in headers_col:
-            screen.blit(self._render_cached(self.font_xs, hl, (100, 116, 139)), (hx + 16, m_y))
-        rows_pd = [("JAGA", "6, 6", "2, 9", False), ("BANTING", "9, 2", "4, 4 [NE]", True)]
+        m_x, m_y = c4_rect.x + 14, c4_rect.y + 29
+        cell_w, cell_h = 72, 18
+        for hl, hx in (("JAGA", m_x + 56), ("BANTING", m_x + 56 + cell_w)):
+            screen.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 8, m_y))
+        rows_pd = (("JAGA", "6, 6", "2, 9", False), ("BANTING", "9, 2", "4,4 NE", True))
         for r_i, (r_lbl, v1, v2, is_ne_row) in enumerate(rows_pd):
-            ry_cell = m_y + 13 + r_i * (cell_h + 2)
-            screen.blit(self._render_cached(self.font_xs, r_lbl, (100, 116, 139)), (m_x, ry_cell + 4))
+            ry_cell = m_y + 14 + r_i * (cell_h + 2)
+            screen.blit(self._render_cached(self.font_tab4_label, r_lbl, ink_sub), (m_x, ry_cell + 2))
             for c_i, val in enumerate((v1, v2)):
-                cr = pygame.Rect(m_x + 48 + c_i * cell_w, ry_cell, cell_w - 4, cell_h)
+                cr = pygame.Rect(m_x + 56 + c_i * cell_w, ry_cell, cell_w - 4, cell_h)
                 is_ne = is_ne_row and c_i == 1
-                pygame.draw.rect(screen, (254, 243, 199) if is_ne else (248, 250, 252), cr, border_radius=4)
-                pygame.draw.rect(screen, (217, 119, 6) if is_ne else (226, 232, 240), cr, 1, border_radius=4)
-                screen.blit(self._render_cached(self.font_xs, val, (146, 64, 14) if is_ne else (51, 65, 85)), (cr.x + 8, cr.y + 4))
+                pygame.draw.rect(screen, (254, 240, 185) if is_ne else (238, 228, 214), cr, border_radius=3)
+                pygame.draw.rect(screen, (180, 95, 16) if is_ne else (120, 102, 86), cr, 1, border_radius=3)
+                screen.blit(self._render_cached(self.font_tab4_label, val, (120, 48, 8) if is_ne else ink_dark), (cr.x + 8, cr.y + 2))
 
-        # Harga Shop aktual sisi kanan
         sr_p = mas_manager.world_state.shop.get_buy_price("seeds_radish") if mas_manager.world_state else 5
         sw_p = mas_manager.world_state.shop.get_buy_price("seeds_wheat") if mas_manager.world_state else 4
-        info_x = m_x + 224
-        screen.blit(self._render_cached(self.font_mono, f"Radish Seed: {sr_p}g", (15, 23, 42)), (info_x, c4_rect.y + 32))
-        screen.blit(self._render_cached(self.font_mono, f"Wheat Seed : {sw_p}g", (15, 23, 42)), (info_x, c4_rect.y + 49))
-        screen.blit(self._render_cached(self.font_xs, f"Skor F:{pw.cumulative_payoffs['farmer']} M:{pw.cumulative_payoffs['miller']}", (71, 85, 105)), (info_x, c4_rect.y + 68))
+        info_x = m_x + 206
+        screen.blit(self._render_cached(self.font_tab4_body, f"Radish: {sr_p}g", ink_dark), (info_x, c4_rect.y + 32))
+        screen.blit(self._render_cached(self.font_tab4_body, f"Wheat : {sw_p}g", ink_dark), (info_x, c4_rect.y + 50))
+        screen.blit(self._render_cached(self.font_tab4_label, f"Skor F:{pw.cumulative_payoffs['farmer']} M:{pw.cumulative_payoffs['miller']}", ink_sub), (info_x, c4_rect.y + 68))
 
-        # ---- FOOTER DEMO CONTROLS ----
-        foot_y = c4_y + 92
-        foot_rect = pygame.Rect(rx + 10, foot_y, rw - 20, 26)
-        pygame.draw.rect(screen, (241, 245, 249), foot_rect, border_radius=6)
-        pygame.draw.rect(screen, (203, 213, 225), foot_rect, 1, border_radius=6)
-        screen.blit(self._render_cached(self.font_mono, "[1]Fest [2]PD [3]Inj [4]LLM [R]Rep [0]Reset", (30, 41, 59)), (foot_rect.x + 10, foot_rect.y + 6))
+        # ---- FOOTER 2 BARIS JELAS ----
+        foot_y = c4_y + 90
+        foot_rect = pygame.Rect(rx + 10, foot_y, rw - 20, 38)
+        draw_panel_9slice(screen, foot_rect, "Title Panel 2.png", scale=1, kit=kit)
+        screen.blit(self._render_cached(self.font_tab4_label, "[1] Festival   [2] Perang Harga   [3] Injection", ink_light), (foot_rect.x + 14, foot_rect.y + 5))
+        screen.blit(self._render_cached(self.font_tab4_label, "[4] Mode LLM   [R] Replay   [C] Agen   [0] Reset", ink_light), (foot_rect.x + 14, foot_rect.y + 20))
 
     def draw(self, screen: pygame.Surface, autopilot: Optional[AutopilotController] = None,
              farmer: Optional[HTNNPCAgent] = None, miller: Optional[HTNNPCAgent] = None,
