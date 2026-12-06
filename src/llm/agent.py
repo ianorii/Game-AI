@@ -209,6 +209,11 @@ class LLMAgent:
         ]
         safe_obs = dict(obs)
         safe_obs["inbox"] = wrapped_inbox
+        if not bool(self.client.cfg.get("pd_hints", True)) and isinstance(safe_obs.get("price_war"), dict):
+            pw_clean = dict(safe_obs["price_war"])
+            pw_clean.pop("nash", None)
+            pw_clean.pop("strictly_dominant", None)
+            safe_obs["price_war"] = pw_clean
 
         user_parts = [
             f"OBSERVASI DUNIA:\n{json.dumps(safe_obs, ensure_ascii=False)}",

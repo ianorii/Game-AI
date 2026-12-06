@@ -667,6 +667,7 @@ def _verify_replay_from_trace(trace_path: str, pd_rounds: int, cfg: Dict[str, An
 def run_real_llm_capture(
     n_runs: int = 3,
     pd_rounds: int = 5,
+    pd_hints: bool = True,
     config_override: Optional[Dict[str, Any]] = None,
     out_dir: str = os.path.join("docs", "report_data"),
     log_dir: str = os.path.join("logs", "llm"),
@@ -699,6 +700,7 @@ def run_real_llm_capture(
         msg = "OPENAI_API_KEY / LLM_API_KEY belum diset. Tidak ada berkas hasil yang ditulis."
         print(msg, file=sys.stderr)
         raise RuntimeError(msg)
+    cfg["pd_hints"] = bool(pd_hints)
 
     domain = parse_htn_file("data/planning/npc.htn")
     safe_prov = _sanitize_slug(prov)
@@ -848,6 +850,7 @@ def run_real_llm_capture(
         "model": cfg.get("model"),
         "n_runs": n_runs,
         "pd_rounds": pd_rounds,
+        "pd_hints": "on" if pd_hints else "off",
         "total_calls": total_attempts,
         "total_attempts": total_attempts,
         "json_valid_rate": round(json_valid_attempts / max(1, total_attempts), 3),
@@ -894,10 +897,15 @@ def main(argv: Optional[List[str]] = None):
     parser.add_argument("--real-llm", action="store_true", help="Jalankan capture dengan provider LLM nyata dari env var")
     parser.add_argument("--pd-rounds", type=int, default=5, help="Jumlah ronde Perang Harga PD pada --real-llm (default: 5)")
     parser.add_argument("--runs", type=int, default=3, help="Jumlah run pengulangan evaluasi (default: 3 untuk --real-llm, 10 untuk mock)")
+    parser.add_argument("--pd-hints", choices=["on", "off"], default="on", help="Sertakan petunjuk nash & strictly_dominant pada prompt PD (default: on)")
     args = parser.parse_args(argv)
     if args.real_llm:
         try:
-            run_real_llm_capture(n_runs=max(1, args.runs), pd_rounds=max(1, args.pd_rounds))
+            run_real_llm_capture(
+                n_runs=max(1, args.runs),
+                pd_rounds=max(1, args.pd_rounds),
+                pd_hints=(args.pd_hints == "on"),
+            )
         except RuntimeError:
             sys.exit(2)
     else:

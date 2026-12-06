@@ -1036,7 +1036,10 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
             from unittest.mock import patch
             with patch.object(eval_llm_mas, "run_real_llm_capture", return_value={}) as m_cap:
                 eval_llm_mas.main(["--real-llm", "--pd-rounds", "5", "--runs", "2"])
-                m_cap.assert_called_once_with(n_runs=2, pd_rounds=5)
+                m_cap.assert_called_once_with(n_runs=2, pd_rounds=5, pd_hints=True)
+            with patch.object(eval_llm_mas, "run_real_llm_capture", return_value={}) as m_off:
+                eval_llm_mas.main(["--real-llm", "--pd-rounds", "5", "--runs", "1", "--pd-hints", "off"])
+                m_off.assert_called_once_with(n_runs=1, pd_rounds=5, pd_hints=False)
         finally:
             srv.shutdown()
             srv.server_close()
@@ -1184,6 +1187,23 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
                 break
         self.assertEqual(len(self.mas.price_war.history), 5)
         self.assertGreaterEqual(self.clock.elapsed, 12.0)
+
+    def test_27_pd_hints_off_strips_nash_and_dominant(self):
+        """Batch 6 Langkah 5: pd_hints=False menghapus nash & strictly_dominant namun mempertahankan payoff_matrix."""
+        self.mas.start_price_war_scenario(rounds=5)
+        obs = self.mas.farmer_agent.build_observation()
+
+        self.mas.client.cfg["pd_hints"] = True
+        _, usr_on, _ = self.mas.farmer_agent._assemble_prompts(obs)
+        self.assertIn("strictly_dominant", usr_on)
+        self.assertIn('"nash"', usr_on)
+        self.assertIn("payoff_matrix", usr_on)
+
+        self.mas.client.cfg["pd_hints"] = False
+        _, usr_off, _ = self.mas.farmer_agent._assemble_prompts(obs)
+        self.assertNotIn("strictly_dominant", usr_off)
+        self.assertNotIn('"nash"', usr_off)
+        self.assertIn("payoff_matrix", usr_off)
 
 
 if __name__ == "__main__":
