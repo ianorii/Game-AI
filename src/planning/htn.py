@@ -294,6 +294,188 @@ class ExpressionIcon:
     CONFUSED = "confused"
     CHAT = "chat"
     REST = "rest"
+    ALERTED = "alerted"
+    STRESS = "stress"
+    LOVE = "love"
+    ATTACK = "attack"
+
+
+_SPEECH_9SLICE_CACHE: Optional[Dict[str, Any]] = None
+
+
+def _get_9slice_tiles():
+    """Memuat 9-slice tile kotak putih Sunnyside sekali (di-cache untuk 60 FPS)."""
+    global _SPEECH_9SLICE_CACHE
+    if _SPEECH_9SLICE_CACHE is not None:
+        return _SPEECH_9SLICE_CACHE
+    try:
+        from asset_catalog import get_asset_catalog
+        cat = get_asset_catalog()
+        keys = ["tl", "tc", "tr", "lc", "c", "rc", "bl", "bc", "br"]
+        tiles = {}
+        for k in keys:
+            surf = cat.get_image(f"UI/9slice_box_white/w_box_9slice_{k}.png")
+            if surf is None:
+                _SPEECH_9SLICE_CACHE = {}
+                return _SPEECH_9SLICE_CACHE
+            tiles[k] = surf
+        _SPEECH_9SLICE_CACHE = tiles
+    except Exception:
+        _SPEECH_9SLICE_CACHE = {}
+    return _SPEECH_9SLICE_CACHE
+
+
+def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
+                       font: Optional[Any] = None, max_width: int = 176):
+    """Menggambar balon percakapan ringkas (maks. 2 baris) di atas kepala NPC memakai 9-slice Sunnyside."""
+    import pygame
+    if not text or screen is None:
+        return
+    f = font or pygame.font.Font(None, 14)
+
+    # Bungkus teks maksimal 2 baris
+    words = str(text).strip().split()
+    lines: List[str] = []
+    curr: List[str] = []
+    for w in words:
+        cand = " ".join(curr + [w])
+        if f.size(cand)[0] <= max_width - 14 or not curr:
+            curr.append(w)
+        else:
+            lines.append(" ".join(curr))
+            curr = [w]
+            if len(lines) >= 2:
+                break
+    if curr and len(lines) < 2:
+        lines.append(" ".join(curr))
+    elif curr and len(lines) == 2:
+        # Potong halus baris kedua bila melebihi
+        second = lines[1]
+        while second and f.size(second + "...")[0] > max_width - 14:
+            second = second[:-1]
+        lines[1] = second + "..."
+
+    if not lines:
+        return
+
+    text_w = max(f.size(ln)[0] for ln in lines)
+    line_h = f.get_height()
+    box_w = max(44, min(max_width, text_w + 16))
+    box_h = max(24, len(lines) * (line_h + 1) + 12)
+
+    bx = int(anchor_x - box_w // 2)
+    by = int(anchor_y - box_h)
+    sw, sh = screen.get_size()
+    bx = max(4, min(sw - box_w - 4, bx))
+    by = max(4, min(sh - box_h - 4, by))
+
+    tiles = _get_9slice_tiles()
+    if tiles:
+        corner_w = tiles["tl"].get_width()
+        corner_h = tiles["tl"].get_height()
+        inner_w = max(1, box_w - corner_w * 2)
+        inner_h = max(1, box_h - corner_h * 2)
+        screen.blit(tiles["tl"], (bx, by))
+        screen.blit(pygame.transform.scale(tiles["tc"], (inner_w, corner_h)), (bx + corner_w, by))
+        screen.blit(tiles["tr"], (bx + corner_w + inner_w, by))
+        screen.blit(pygame.transform.scale(tiles["lc"], (corner_w, inner_h)), (bx, by + corner_h))
+        screen.blit(pygame.transform.scale(tiles["c"], (inner_w, inner_h)), (bx + corner_w, by + corner_h))
+        screen.blit(pygame.transform.scale(tiles["rc"], (corner_w, inner_h)), (bx + corner_w + inner_w, by + corner_h))
+        screen.blit(tiles["bl"], (bx, by + corner_h + inner_h))
+        screen.blit(pygame.transform.scale(tiles["bc"], (inner_w, corner_h)), (bx + corner_w, by + corner_h + inner_h))
+        screen.blit(tiles["br"], (bx + corner_w + inner_w, by + corner_h + inner_h))
+    else:
+        bg_rect = pygame.Rect(bx, by, box_w, box_h)
+        pygame.draw.rect(screen, (250, 250, 245), bg_rect, border_radius=6)
+        pygame.draw.rect(screen, (55, 65, 81), bg_rect, 1, border_radius=6)
+
+    ty = by + 6
+    for ln in lines:
+        ts = f.render(ln, True, (24, 32, 48))
+        screen.blit(ts, (bx + (box_w - ts.get_width()) // 2, ty))
+        ty += line_h + 1
+
+
+class ShopkeeperNPC:
+    """NPC Penjaga Toko statis/ringan di depan kios toko desa (non-solid, memakai hair_style bowlhair)."""
+
+    def __init__(self, name: str = "Penjaga Toko", pos: Optional[Tuple[float, float]] = None,
+                 hair_style: str = "bowlhair"):
+        self.name = name
+        self.role = "shopkeeper"
+        shop_pos = pos or getattr(config, "INTERACT_SHOP_POS", (1600, 944))
+        self.px = float(shop_pos[0])
+        self.py = float(shop_pos[1])
+        self.sort_y = self.py + config.TILE_SIZE
+        self.hair_style = hair_style
+        self.expression: str = ExpressionIcon.REST
+        self.expression_timer: float = 0.0
+        self.speech_text: Optional[str] = None
+        self.speech_timer: float = 0.0
+        self.speech_queue: List[Tuple[str, float]] = []
+        self.status: str = "IDLE"
+
+    def feet_hitbox(self) -> pygame.Rect:
+        """Hitbox kaki Penjaga Toko agar kompatibel dengan audit can_stand."""
+        w, h = 14, 8
+        hx = int(self.px + (config.TILE_SIZE - w) / 2)
+        hy = int(self.py + config.TILE_SIZE - h - 1)
+        return pygame.Rect(hx, hy, w, h)
+
+    def say(self, text: str, duration: float = 4.0):
+        clean = str(text or "").strip()[:60]
+        if not clean:
+            return
+        if not self.speech_text:
+            self.speech_text = clean
+            self.speech_timer = duration
+        else:
+            self.speech_queue.append((clean, duration))
+
+    def update(self, dt: float, **kwargs):
+        dt = min(dt, 0.1)
+        if self.expression_timer > 0:
+            self.expression_timer -= dt
+            if self.expression_timer <= 0:
+                self.expression = ExpressionIcon.REST
+        if self.speech_timer > 0:
+            self.speech_timer -= dt
+            if self.speech_timer <= 0:
+                if self.speech_queue:
+                    self.speech_text, self.speech_timer = self.speech_queue.pop(0)
+                else:
+                    self.speech_text = None
+
+    def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0):
+        import pygame
+        from hero_sprite import HeroSpriteManager
+        hsm = HeroSpriteManager.get_instance()
+        frames = hsm.get_npc_world_frames("idle", hair_style=self.hair_style, hair_color=(90, 65, 50))
+        if not frames:
+            return
+        cam_x, cam_y = render_cam
+        f_idx = int(time * 6.0) % len(frames)
+        frame_surf = frames[f_idx]
+        draw_x = int(self.px - cam_x - 24)
+        draw_y = int(self.py - cam_y - 42)
+
+        shadow_surf = pygame.Surface((28, 12), pygame.SRCALPHA)
+        pygame.draw.ellipse(shadow_surf, (0, 0, 0, 90), (0, 0, 28, 12))
+        screen.blit(shadow_surf, (draw_x + 10, draw_y + 36))
+        screen.blit(frame_surf, (draw_x, draw_y))
+
+        font_xs = pygame.font.Font(None, 14)
+        name_surf = font_xs.render(self.name, True, (185, 235, 255))
+        screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
+
+        if self.speech_text:
+            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 16, font=font_xs)
+        elif getattr(self, "expression", None) and self.expression != "idle":
+            from asset_catalog import get_asset_catalog
+            cat = get_asset_catalog()
+            expr_surf = cat.get_image(f"UI/expression_{self.expression}.png")
+            if expr_surf is not None:
+                screen.blit(expr_surf, (draw_x + 24 - expr_surf.get_width() // 2, draw_y - 28))
 
 
 class HTNNPCAgent:
@@ -333,6 +515,53 @@ class HTNNPCAgent:
         self.stuck_timer = 0.0
         self.current_path: List[Tuple[float, float]] = []
         self.path_target_loc = None
+
+        # Hook Integrasi LLM & Multi-Agent (Fase 0)
+        self.llm_controlled: bool = False
+        self.forced_goal: Optional[str] = None
+        self.current_skill: Optional[str] = None
+        self.status: str = "IDLE"  # IDLE, THINKING, EXECUTING, BLOCKED
+        self.on_task_complete: Optional[Any] = None
+        self.speech_text: Optional[str] = None
+        self.speech_timer: float = 0.0
+        self.speech_queue: List[Tuple[str, float]] = []
+        self.flour_delivered: int = 0
+        self.crops_harvested: int = 0
+        self.animals_fed_count: int = 0
+        self.lock_manager: Optional[Any] = None
+        self.blocked_time: float = 0.0
+        self._disabled_worker: bool = False
+
+    def say(self, text: str, duration: float = 4.0):
+        """Menampilkan speech bubble singkat di atas kepala NPC (maks. 60 karakter)."""
+        clean = str(text or "").strip()[:60]
+        if not clean:
+            return
+        if not self.speech_text:
+            self.speech_text = clean
+            self.speech_timer = duration
+        else:
+            self.speech_queue.append((clean, duration))
+
+    def set_goal(self, skill_name: str, clock: Optional[WorldClock] = None) -> Tuple[bool, str]:
+        """Mengunci goal HTN spesifik dari luar (mis. LLMAgent). Mengabaikan bila sedang EXECUTING."""
+        if skill_name not in self.domain.methods:
+            self.status = "BLOCKED"
+            return False, f"Skill '{skill_name}' tidak ditemukan di domain HTN."
+        if self.status == "EXECUTING" and self.active_operator_queue:
+            return False, f"NPC '{self.name}' masih mengeksekusi '{self.current_skill}'."
+        self.forced_goal = skill_name
+        self.current_skill = skill_name
+        self.active_operator_queue = []
+        self._reset_navigation()
+        ok = self.request_htn_plan(clock)
+        if ok:
+            self.status = "EXECUTING"
+            return True, f"Skill '{skill_name}' dijalankan ({len(self.active_operator_queue)} langkah)."
+        self.forced_goal = None
+        self.current_skill = None
+        self.status = "BLOCKED"
+        return False, f"Precondition skill '{skill_name}' saat ini tidak terpenuhi."
 
     def _reset_navigation(self):
         """Mereset state navigasi A* dan timer saat replanning atau aksi selesai."""
@@ -420,7 +649,9 @@ class HTNNPCAgent:
         facts = self.get_world_facts(clock)
         sym_loc = self.get_symbolic_location()
 
-        if self.role == "farmer":
+        if self.forced_goal:
+            root_task = HTNTask(self.forced_goal, (self.role,))
+        elif self.role == "farmer":
             root_task = HTNTask("village_routine_farmer", (self.role,))
         elif self.role == "miller":
             root_task = HTNTask("village_routine_miller", (self.role,))
@@ -464,6 +695,8 @@ class HTNNPCAgent:
                     self.active_operator_queue = []
                     self._reset_navigation()
                     self.replan_cooldown = 1.5
+                    if self.lock_manager is not None:
+                        self.lock_manager.release_all_for(self.name)
                     return False
                 return True
 
@@ -471,6 +704,12 @@ class HTNNPCAgent:
 
     def update(self, dt: float, clock: Optional[WorldClock] = None, hero: Any = None, game_map: Any = None):
         """Update langkah NPC tiap frame."""
+        if getattr(self, "_disabled_worker", False):
+            self.status = "BLOCKED"
+            self.expression = ExpressionIcon.STRESS
+            if self.lock_manager is not None:
+                self.lock_manager.release_all_for(self.name)
+            return
         # Clamp dt untuk mencegah tunneling atau lonjakan pasca lag spike
         dt = min(dt, 0.1)
 
@@ -501,6 +740,14 @@ class HTNNPCAgent:
             if self.expression_timer <= 0:
                 self.expression = ExpressionIcon.IDLE
 
+        if self.speech_timer > 0:
+            self.speech_timer -= dt
+            if self.speech_timer <= 0:
+                if self.speech_queue:
+                    self.speech_text, self.speech_timer = self.speech_queue.pop(0)
+                else:
+                    self.speech_text = None
+
         # Cek interaksi hero (chat jika hero dekat < 45px)
         if hero is not None and hasattr(hero, "px") and hasattr(hero, "py"):
             dist_to_hero = math.hypot(self.px - hero.px, self.py - hero.py)
@@ -508,6 +755,9 @@ class HTNNPCAgent:
                 self.expression = ExpressionIcon.CHAT
 
         if not self.active_operator_queue:
+            if self.llm_controlled and not self.forced_goal:
+                self.status = "THINKING" if self.status == "THINKING" else "IDLE"
+                return
             if self.replan_cooldown <= 0:
                 self.request_htn_plan(clock)
             return
@@ -632,9 +882,12 @@ class HTNNPCAgent:
                     plot_idx = 0
                     if hasattr(self.world_state, "farm"):
                         self.world_state.farm.harvest(self.world_state.inventory, plot_idx=plot_idx)
+                    self.crops_harvested += 1
                 elif current_op.name == "!water_crop":
                     if hasattr(self.world_state, "farm"):
                         self.world_state.farm.water(plot_idx=0)
+                elif current_op.name == "!feed_animals":
+                    self.animals_fed_count += 1
                 elif current_op.name == "!mill_wheat":
                     pass
                 self.active_operator_queue.pop(0)
@@ -642,11 +895,41 @@ class HTNNPCAgent:
                 self.expression = ExpressionIcon.IDLE
 
         elif current_op.name in ("!sell_produce", "!buy_seed", "!take_wheat", "!deliver_flour", "!inspect_mill", "!rest"):
+            # Kontensi Resource Lock nyata hanya pada operator setoran loket toko
+            if current_op.name in ("!sell_produce", "!deliver_flour") and self.lock_manager is not None:
+                sim_t = float(clock.elapsed) if clock is not None else 0.0
+                ok_lock, _ = self.lock_manager.acquire_lock("loket_toko", self.name, sim_time=sim_t, ttl_sec=5.0)
+                if not ok_lock:
+                    self.status = "BLOCKED"
+                    self.expression = ExpressionIcon.ALERTED
+                    self.blocked_time += dt
+                    # Jangan majukan timer operator saat antre di loket
+                    self.current_op_elapsed = max(0.0, self.current_op_elapsed - dt)
+                    return
+                if self.status == "BLOCKED":
+                    self.status = "EXECUTING"
+
             if self.current_op_elapsed >= 0.5:
                 if current_op.name == "!rest":
                     self.expression = ExpressionIcon.REST
+                elif current_op.name == "!deliver_flour":
+                    self.flour_delivered += 1
+                if current_op.name in ("!sell_produce", "!deliver_flour") and self.lock_manager is not None:
+                    self.lock_manager.release_lock("loket_toko", self.name)
                 self.active_operator_queue.pop(0)
                 self.current_op_elapsed = 0.0
+
+        # Deteksi penyelesaian seluruh queue operator untuk callback LLM/MAS
+        if not self.active_operator_queue:
+            finished_skill = self.forced_goal or self.current_skill
+            self.forced_goal = None
+            self.current_skill = None
+            self.status = "IDLE"
+            if finished_skill and callable(self.on_task_complete):
+                try:
+                    self.on_task_complete(self.name, finished_skill, True, f"Skill '{finished_skill}' selesai")
+                except Exception:
+                    pass
 
     def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0):
         """Menggambar sprite NPC desa dengan layer Sunnyside, bayangan, nama, dan ikon ekspresi."""
@@ -676,8 +959,10 @@ class HTNNPCAgent:
         name_surf = font_xs.render(self.name, True, (240, 235, 180))
         screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
 
-        # Ikon ekspresi jika aktif
-        if getattr(self, "expression", None) and self.expression != "idle":
+        # Balon ucapan (prioritas di atas ikon ekspresi bila sedang berbicara)
+        if getattr(self, "speech_text", None):
+            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 16, font=font_xs)
+        elif getattr(self, "expression", None) and self.expression != "idle":
             from asset_catalog import get_asset_catalog
             cat = get_asset_catalog()
             icon_key = f"UI/expression_{self.expression}.png"

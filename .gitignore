@@ -35,4 +35,9 @@ Thumbs.db
 .agent/
 .playwright-mcp/
 
+# LLM/MAS runtime logs, bytecode & audit artifacts
+logs/
+*.pyc
+docs/audit/
+
 

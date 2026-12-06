@@ -50,18 +50,35 @@ DEFAULT_SELL_PRICES: Dict[str, int] = {
 
 
 class Shop:
-    """Logika perdagangan toko desa dengan manajemen stok dan koin."""
+    """Logika perdagangan toko desa dengan manajemen stok, koin, dan pengali harga dinamis."""
 
     def __init__(self, stock: Optional[Dict[str, int]] = None):
         self.catalog = dict(DEFAULT_SHOP_CATALOG)
         self.sell_prices = dict(DEFAULT_SELL_PRICES)
+        self.price_mods: Dict[str, float] = {}
         self.stock: Dict[str, int] = {}
         for item_id, info in self.catalog.items():
             init_stk = stock.get(item_id, info["stock"]) if stock else info["stock"]
             self.stock[item_id] = init_stk
 
+    def set_price_modifier(self, item_id: str, multiplier: float) -> float:
+        """Mengatur pengali harga beli item (di-clamp aman 0.8x s.d. 1.2x)."""
+        clamped = max(0.8, min(1.2, float(multiplier)))
+        self.price_mods[item_id] = clamped
+        return clamped
+
+    def reset_price_mods(self):
+        """Mengembalikan seluruh harga beli toko ke harga dasar."""
+        self.price_mods.clear()
+
     def get_buy_price(self, item_id: str) -> int:
-        return self.catalog.get(item_id, {}).get("price", 999)
+        if item_id not in self.catalog:
+            return 999
+        base = self.catalog[item_id].get("price", 999)
+        if base <= 0:
+            return 0
+        mult = max(0.8, min(1.2, self.price_mods.get(item_id, 1.0)))
+        return max(1, int(round(base * mult)))
 
     def get_sell_price(self, item_id: str) -> int:
         return self.sell_prices.get(item_id, 0)
@@ -124,10 +141,14 @@ class Shop:
         return True, new_coins, f"Berhasil menjual {count}x {item_name} seharga {revenue} koin!"
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"stock": dict(self.stock)}
+        return {"stock": dict(self.stock), "price_mods": dict(self.price_mods)}
 
     def from_dict(self, data: Dict[str, Any]):
         self.stock = dict(data.get("stock", {}))
+        self.price_mods = {
+            k: max(0.8, min(1.2, float(v)))
+            for k, v in data.get("price_mods", {}).items()
+        }
 
 
 def _wrap_text(font: pygame.font.Font, text: str, max_width: int) -> List[str]:

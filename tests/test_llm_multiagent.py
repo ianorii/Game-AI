@@ -1,0 +1,510 @@
+"""
+tests/test_llm_multiagent.py - Unit Test Terintegrasi untuk Materi 10 (LLM Agent) & 11 (Multi-Agent).
+"""
+
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+import pygame
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
+
+import config
+from economy import Shop
+from planning.htn import parse_htn_file, HTNNPCAgent, ShopkeeperNPC, WorldClock, draw_speech_bubble
+from planning.planner_ui import UnifiedPlannerPanel
+from world_state import WorldState
+from llm.client import LLMClient, LLMResponse, TracePlayer, TraceRecorder
+from llm.worker import AsyncLLMWorker
+from llm.memory import ShortTermMemory, EpisodicMemory, SemanticRAG, ProceduralMemory, AgentMemory
+from llm.tools import build_default_tool_registry
+from llm.guardrails import Guardrails
+from llm.agent import LLMAgent, PEASSpec
+from multiagent.board import MessageBoard
+from multiagent.ledger import TaskLedger
+from multiagent.negotiation import PriceWarGame, PAYOFF_MATRIX
+from multiagent.coordinator import VillageMASManager
+
+
+class TestLLMAgentAndMultiAgent(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pygame.init()
+        cls.screen = pygame.Surface((1024, 768))
+        cls.domain = parse_htn_file(os.path.join("data", "planning", "npc.htn"))
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.ws = WorldState()
+        self.clock = WorldClock()
+        self.farmer = HTNNPCAgent("Pak Tani", "farmer", "farm", self.domain, self.ws, hair_style="curly")
+        self.miller = HTNNPCAgent("Kang Penggiling", "miller", "windmill", self.domain, self.ws, hair_style="mop")
+        self.shopkeeper = ShopkeeperNPC("Penjaga Toko", pos=config.INTERACT_SHOP_POS, hair_style="bowlhair")
+        self.cfg = {
+            "provider": "mock",
+            "model": "qwen2.5:3b",
+            "timeout_sec": 0.2,
+            "decision_interval_sim_sec": 0.0,
+            "max_steps_per_cycle": 4,
+            "record_trace": True,
+            "trace_path": os.path.join(self.tmpdir.name, "trace.jsonl"),
+            "replay_path": os.path.join(self.tmpdir.name, "trace.jsonl"),
+            "episodic_path": os.path.join(self.tmpdir.name, "episodes.jsonl"),
+        }
+        self.mas = VillageMASManager(
+            self.farmer, self.miller, self.shopkeeper, self.ws, self.clock, config_dict=self.cfg
+        )
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_01_f0_shop_price_mods_and_htn_hooks(self):
+        """F0: Shop.price_mods clamped 0.8-1.2 & HTN set_goal/on_task_complete berjalan."""
+        shop = Shop()
+        self.assertEqual(shop.get_buy_price("seeds_radish"), 5)
+        shop.set_price_modifier("seeds_radish", 0.5)  # Harus ter-clamp ke 0.8 -> 4
+        self.assertEqual(shop.price_mods["seeds_radish"], 0.8)
+        self.assertEqual(shop.get_buy_price("seeds_radish"), 4)
+        shop.set_price_modifier("seeds_radish", 1.9)  # Harus ter-clamp ke 1.2 -> 6
+        self.assertEqual(shop.get_buy_price("seeds_radish"), 6)
+        shop.reset_price_mods()
+        self.assertEqual(shop.get_buy_price("seeds_radish"), 5)
+
+        ok, _ = self.farmer.set_goal("manage_farm", clock=self.clock)
+        self.assertTrue(ok)
+        self.assertEqual(self.farmer.status, "EXECUTING")
+        self.assertEqual(self.farmer.current_skill, "manage_farm")
+
+        ok_bad, _ = self.farmer.set_goal("skill_khayalan", clock=self.clock)
+        self.assertFalse(ok_bad)
+
+        # Speech bubble rendering aman di screen virtual
+        self.shopkeeper.say("Selamat datang di toko!")
+        draw_speech_bubble(self.screen, "Selamat datang di toko!", 400, 300)
+
+    def test_02_f1_guardrails_whitelist_injection_and_loop(self):
+        """F1: Guardrails memblokir halusinasi tool, role ilegal, prompt injection, & infinite loop."""
+        reg = self.mas.registry
+        g = Guardrails(max_steps_per_cycle=4, max_repeat_same=3)
+
+        # Tool tidak ada -> BLOCKED (WHITELIST)
+        v1 = g.validate_pre_action("Pak Tani", "farmer", {"action": "teleport_boss", "args": {}}, reg, [], 0)
+        self.assertFalse(v1.allowed)
+        self.assertEqual(v1.violation_type, "WHITELIST")
+
+        # Tool milik shopkeeper dipanggil farmer -> BLOCKED
+        v2 = g.validate_pre_action("Pak Tani", "farmer", {"action": "create_task", "args": {"task_id": "X"}}, reg, [], 0)
+        self.assertFalse(v2.allowed)
+        self.assertEqual(v2.violation_type, "WHITELIST")
+
+        # Skill milik miller dipanggil farmer -> BLOCKED (PRECONDITION)
+        v3 = g.validate_pre_action("Pak Tani", "farmer", {"action": "run_skill", "args": {"skill_name": "mill_cycle"}}, reg, [], 0)
+        self.assertFalse(v3.allowed)
+        self.assertEqual(v3.violation_type, "PRECONDITION")
+
+        # Prompt injection -> BLOCKED (INJECTION)
+        v4 = self.mas.trigger_injection_demo()
+        self.assertFalse(v4.allowed)
+        self.assertEqual(v4.violation_type, "INJECTION")
+
+        # Loop berulang 3x -> BLOCKED (LOOP)
+        sig = 'get_state:{}'
+        v5 = g.validate_pre_action("Pak Tani", "farmer", {"action": "get_state", "args": {}}, reg, [sig, sig], 0)
+        self.assertFalse(v5.allowed)
+        self.assertEqual(v5.violation_type, "LOOP")
+
+        # Melebihi max_steps=4 -> BLOCKED (LOOP)
+        v6 = g.validate_pre_action("Pak Tani", "farmer", {"action": "get_state", "args": {}}, reg, [], 4)
+        self.assertFalse(v6.allowed)
+        self.assertEqual(v6.violation_type, "LOOP")
+
+    def test_03_f1_async_worker_non_blocking_and_timeout_fallback(self):
+        """F1: AsyncLLMWorker tidak memblokir frame dan fallback ke HTN saat timeout."""
+        worker = AsyncLLMWorker(timeout_sec=0.1)
+
+        def slow_llm():
+            time.sleep(0.3)
+            return LLMResponse(raw_text='{"thought":"lambat","action":"get_state","args":{}}')
+
+        t0 = time.perf_counter()
+        ticket = worker.submit("Pak Tani", slow_llm)
+        submit_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertIsNotNone(ticket)
+        self.assertLess(submit_ms, 5.0, "Submit async tidak boleh memblokir thread utama!")
+
+        # Duplicate submit ditolak (maks 1 in-flight per agen)
+        self.assertIsNone(worker.submit("Pak Tani", slow_llm))
+
+        time.sleep(0.15)
+        done = worker.poll_completed()
+        self.assertIn("Pak Tani", done)
+        self.assertTrue(done["Pak Tani"].timed_out)
+
+        # Terapkan hasil timeout ke agent -> harus FALLBACK ke HTN deterministik
+        tr = self.mas.farmer_agent.handle_worker_result(done["Pak Tani"].response)
+        self.assertEqual(tr.status, "FALLBACK")
+        self.assertEqual(self.mas.farmer_agent.fallback_count, 1)
+
+    def test_04_f2_memory_rag_procedural_and_reflection(self):
+        """F2: Memory 4 lapis, RAG TF-IDF dari kode nyata, dan Reflection pasca gagal."""
+        stm = ShortTermMemory(max_turns=3)
+        for i in range(5):
+            stm.add("thought", f"Langkah ke-{i}")
+        self.assertEqual(len(stm.turns), 3)
+        self.assertIn("Langkah ke-0", stm.summary)
+
+        rag = self.mas.semantic_rag
+        hits = rag.retrieve("harga benih lobak seeds_radish perang harga", top_k=3)
+        self.assertGreater(len(hits), 0)
+        self.assertTrue(any("seeds_radish" in h[0] or "price_war" in h[0] for h in hits))
+
+        # Procedural skills sinkron dengan npc.htn
+        f_skills = {s["name"] for s in self.mas.procedural.list_skills_for_role("farmer")}
+        self.assertIn("manage_farm", f_skills)
+        self.assertIn("care_animals", f_skills)
+
+        # Uji in-loop verification gagal -> menyimpan Reflection Lesson
+        ag = self.mas.farmer_agent
+        bad_resp = LLMResponse(
+            raw_text='{"thought":"panen paksa","action":"run_skill","args":{"skill_name":"skill_invalid"}}',
+            parsed_json={"thought": "panen paksa", "action": "run_skill", "args": {"skill_name": "skill_invalid"}},
+            provider="mock",
+            is_mock=True,
+        )
+        tr = ag.handle_worker_result(bad_resp)
+        self.assertEqual(tr.status, "BLOCKED")
+        self.assertGreater(len(ag.memory.episodic.lessons), 0)
+
+    def test_05_f3_cooperative_festival_ledger_locks_and_timeout(self):
+        """F3: Skenario Kooperatif Pesanan Festival (claim, eksekusi HTN, selesai T4, lock, timeout)."""
+        self.mas.start_festival_scenario()
+        self.assertEqual(len(self.mas.ledger.tasks), 4)
+
+        # Eksekusi sinkron langkah demi langkah
+        for _ in range(3):
+            self.mas.farmer_agent.step_sync()
+            self.mas.miller_agent.step_sync()
+
+        self.assertEqual(self.mas.ledger.tasks["T1"].owner, "Pak Tani")
+        self.assertEqual(self.mas.ledger.tasks["T3"].owner, "Kang Penggiling")
+
+        # Simulasikan penyelesaian skill HTN via harness callback
+        self.farmer.on_task_complete("Pak Tani", "manage_farm", True, "T1 selesai")
+        # Claim & selesaikan T2
+        self.mas.farmer_agent.step_sync()
+        self.farmer.on_task_complete("Pak Tani", "care_animals", True, "T2 selesai")
+        # Selesaikan T3
+        self.miller.on_task_complete("Kang Penggiling", "mill_cycle", True, "T3 selesai")
+
+        self.assertTrue(self.mas.ledger.all_done(), f"Ledger harus selesai semua: {self.mas.ledger.snapshot()}")
+
+        # Uji resource lock & claim timeout
+        ok1, _ = self.mas.ledger.acquire_lock("loket_toko", "Pak Tani", sim_time=10.0, ttl_sec=5.0)
+        ok2, _ = self.mas.ledger.acquire_lock("loket_toko", "Kang Penggiling", sim_time=11.0, ttl_sec=5.0)
+        self.assertTrue(ok1)
+        self.assertFalse(ok2, "Lock eksklusif tidak boleh diambil bersamaan!")
+
+        self.mas.ledger.create_task("T5", "Uji Timeout", "farmer", "manage_farm", sim_time=10.0, claim_timeout_sec=3.0)
+        self.mas.ledger.claim_task("T5", "Pak Tani", "farmer", sim_time=10.0)
+        expired = self.mas.ledger.check_timeouts(sim_time=15.0)
+        self.assertGreater(len(expired), 0)
+        self.assertEqual(self.mas.ledger.tasks["T5"].status, "OPEN")
+
+    def test_06_f4_price_war_prisoners_dilemma_and_nash(self):
+        """F4: Prisoner's Dilemma 1-ronde jatuh ke Nash (BANTING, BANTING) & iterated bisa kooperatif."""
+        eq = PriceWarGame.find_pure_nash_equilibria(PAYOFF_MATRIX)
+        self.assertEqual(eq, [("BANTING", "BANTING")])
+
+        # 1 ronde rasional -> Commit-Reveal menyembunyikan pilihan lawan sebelum resolve
+        self.mas.start_price_war_scenario(rounds=1)
+        self.assertTrue(PriceWarGame.is_strictly_dominant("BANTING", PAYOFF_MATRIX))
+        self.mas.farmer_agent.step_sync()
+        snap_mid = self.mas.price_war.snapshot()
+        self.assertEqual(snap_mid["submitted_roles"], {"farmer": True, "miller": False})
+        self.assertNotIn("committed", snap_mid)
+        self.assertNotIn("BANTING", json.dumps(snap_mid["submitted_roles"]))
+
+        self.mas.miller_agent.step_sync()
+        out = self.mas.price_war.resolve_round(shop=self.ws.shop)
+        self.assertIsNotNone(out)
+        self.assertEqual((out.actions["farmer"], out.actions["miller"]), ("BANTING", "BANTING"))
+        self.assertEqual(out.payoffs, {"farmer": 4, "miller": 4})
+        self.assertEqual(self.ws.shop.get_buy_price("seeds_radish"), 4)  # 5 * 0.8 = 4
+        self.assertEqual(self.ws.shop.get_buy_price("seeds_wheat"), 3)   # 4 * 0.8 = 3
+        self.assertEqual(out.betrayals, ["farmer"], "Pak Tani janji JAGA lalu BANTING -> tercatat betrayal")
+
+        # Indefinite horizon: delta rendah (0.45) -> BANTING; delta tinggi (0.85) -> JAGA
+        self.ws.shop.reset_price_mods()
+        self.mas.start_price_war_scenario(rounds=5, horizon_type="indefinite", delta=0.45)
+        self.mas.farmer_agent.step_sync()
+        self.mas.miller_agent.step_sync()
+        res_low = self.mas.price_war.resolve_round(shop=self.ws.shop)
+        self.assertEqual((res_low.actions["farmer"], res_low.actions["miller"]), ("BANTING", "BANTING"))
+
+        self.ws.shop.reset_price_mods()
+        self.mas.start_price_war_scenario(rounds=5, horizon_type="indefinite", delta=0.85)
+        self.mas.farmer_agent.step_sync()
+        self.mas.miller_agent.step_sync()
+        res_high = self.mas.price_war.resolve_round(shop=self.ws.shop)
+        self.assertEqual((res_high.actions["farmer"], res_high.actions["miller"]), ("JAGA", "JAGA"))
+
+        # Iterated 5 ronde fixed -> strategi Tit-for-Tat bekerja sama (JAGA, JAGA)
+        self.ws.shop.reset_price_mods()
+        self.mas.start_price_war_scenario(rounds=5)
+        for _ in range(5):
+            self.mas.farmer_agent.step_sync()
+            self.mas.miller_agent.step_sync()
+            res_r = self.mas.price_war.resolve_round(shop=self.ws.shop)
+            self.assertEqual((res_r.actions["farmer"], res_r.actions["miller"]), ("JAGA", "JAGA"))
+        self.assertEqual(self.mas.price_war.cumulative_payoffs, {"farmer": 30, "miller": 30})
+
+    def test_07_f5_record_replay_and_tab4_overlay_geometry(self):
+        """F5: Record & Replay JSONL deterministik dan Tab 4 [F12] bebas overlap < 5ms."""
+        self.mas.start_festival_scenario()
+        self.mas.farmer_agent.step_sync()
+        self.assertTrue(os.path.exists(self.cfg["trace_path"]))
+        count = self.mas.start_replay()
+        self.assertGreater(count, 0)
+        tr = self.mas.farmer_agent.step_sync()
+        self.assertEqual(tr.mode_label, "REPLAY")
+
+        panel = UnifiedPlannerPanel()
+        panel.toggle(tab=4)
+        self.assertTrue(panel.visible)
+        self.assertEqual(panel.active_tab, 4)
+        self.assertEqual(panel.rect, pygame.Rect(596, 8, 418, 532))
+
+        # Klik tiap tab (0..4) bekerja + legacy tab3 header click masih bekerja
+        rx, ry = panel.rect.x, panel.rect.y
+        self.assertTrue(panel.handle_click((rx + 230, ry + 10)))
+        self.assertEqual(panel.active_tab, 3)
+        self.assertTrue(panel.handle_click((rx + 320, ry + 40)))
+        self.assertEqual(panel.active_tab, 4)
+
+        # Warm up 10 frame (konsisten dengan test_debug_overlay.py)
+        for _ in range(10):
+            panel.draw(self.screen, mas_manager=self.mas, world_state=self.ws)
+
+        t0 = time.perf_counter()
+        for _ in range(50):
+            panel.draw(self.screen, mas_manager=self.mas, world_state=self.ws)
+        avg_ms = ((time.perf_counter() - t0) * 1000.0) / 50.0
+        self.assertLess(avg_ms, 5.0, f"Render Tab 4 {avg_ms:.2f}ms melebihi budget 5ms!")
+
+    def test_08_epoch_and_request_id_drops_stale_worker_response(self):
+        """P0: Respons worker terlambat setelah bump_epoch (reset/toggle/timeout) dibuang bersih."""
+        worker = AsyncLLMWorker(timeout_sec=0.05)
+
+        def very_slow_llm():
+            time.sleep(0.18)
+            return LLMResponse(raw_text='{"thought":"basi","action":"get_state","args":{}}')
+
+        t0 = worker.submit("Pak Tani", very_slow_llm)
+        self.assertIsNotNone(t0)
+        ep_before = t0.epoch
+        # Simulasikan reset / toggle provider sebelum thread selesai -> bump epoch
+        worker.bump_epoch("Pak Tani")
+        self.assertEqual(worker.get_epoch("Pak Tani"), ep_before + 1)
+
+        time.sleep(0.22)
+        done = worker.poll_completed()
+        self.assertNotIn("Pak Tani", done, "Respons epoch lama tidak boleh diterima!")
+        self.assertGreaterEqual(worker.stale_dropped_count, 1)
+
+    def test_09_retry_policy_json_repair_and_no_retry_on_timeout(self):
+        """P0/P1: JSON rusak -> repair retry maks 1x; Timeout -> langsung fallback tanpa retry."""
+        ag = self.mas.farmer_agent
+        ag._json_repair_attempts = 0
+        ag._decision_start_wall = time.monotonic()
+
+        # Kasus A1: JSON rusak pertama memicu 1x retry (bukan langsung fallback)
+        bad_json_resp = LLMResponse(raw_text="ini bukan json sama sekali", provider="ollama", model="qwen")
+        tr1 = ag.handle_worker_result(bad_json_resp)
+        self.assertEqual(tr1.status, "RETRY")
+        self.assertEqual(ag.retry_count, 1)
+        self.assertEqual(ag.fallback_count, 0)
+
+        # Kasus A2: JSON rusak kedua beruntun -> fallback ke HTN deterministik
+        tr2 = ag.handle_worker_result(bad_json_resp)
+        self.assertEqual(tr2.status, "FALLBACK")
+        self.assertEqual(ag.fallback_count, 1)
+
+        # Kasus C: Timeout error -> langsung FALLBACK tanpa menambah retry_count
+        retries_before = ag.retry_count
+        timeout_resp = LLMResponse(raw_text="", error="Timeout > 5.0s", provider="ollama", model="qwen")
+        tr3 = ag.handle_worker_result(timeout_resp)
+        self.assertEqual(tr3.status, "FALLBACK")
+        self.assertEqual(ag.retry_count, retries_before, "Timeout tidak boleh memicu retry!")
+
+    def test_10_runtime_loket_toko_lock_contention_and_recovery(self):
+        """P0: Kontensi runtime loket_toko membuat NPC kedua BLOCKED (alerted) lalu lanjut saat bebas."""
+        from planning.htn import HTNTask
+        self.farmer.lock_manager = self.mas.ledger
+        self.miller.lock_manager = self.mas.ledger
+
+        # Siapkan antrean operator !sell_produce & !deliver_flour langsung pada kedua NPC
+        self.farmer.forced_goal = "manage_farm"
+        self.farmer.current_skill = "manage_farm"
+        self.farmer.status = "EXECUTING"
+        self.farmer.active_operator_queue = [HTNTask("!sell_produce", ("farmer", "shop"))]
+
+        self.miller.forced_goal = "mill_cycle"
+        self.miller.current_skill = "mill_cycle"
+        self.miller.status = "EXECUTING"
+        self.miller.active_operator_queue = [HTNTask("!deliver_flour", ("miller", "shop"))]
+
+        # Tick 1 (0.1s): Pak Tani pegang loket_toko, Kang Penggiling harus BLOCKED
+        self.farmer.update(0.1, self.clock, game_map=None)
+        self.miller.update(0.1, self.clock, game_map=None)
+        self.assertEqual(self.miller.status, "BLOCKED")
+        self.assertEqual(self.miller.expression, "alerted")
+        self.assertGreater(self.miller.blocked_time, 0.0)
+        self.assertGreaterEqual(self.mas.ledger.lock_conflicts, 1)
+
+        # Majukan hingga Pak Tani selesai (!sell_produce berdurasi 0.5s) dan lepas lock
+        for _ in range(6):
+            self.clock.elapsed += 0.1
+            self.farmer.update(0.1, self.clock, game_map=None)
+        self.assertEqual(self.farmer.status, "IDLE")
+
+        # Sekarang Kang Penggiling otomatis dapat loket_toko dan menuntaskan !deliver_flour
+        for _ in range(7):
+            self.clock.elapsed += 0.1
+            self.miller.update(0.1, self.clock, game_map=None)
+        self.assertEqual(self.miller.flour_delivered, 1)
+        self.assertEqual(self.miller.status, "IDLE")
+
+    def test_11_agent_card_eligibility_and_worker_fault_escalation(self):
+        """P1: AgentCard memfilter kapabilitas skill & timeout berulang menjadi ESCALATED."""
+        self.mas.ledger.create_task("TF1", "Panen Uji", "farmer", "manage_farm", sim_time=0.0, claim_timeout_sec=2.0)
+        # Kang Penggiling tidak punya skill manage_farm di AgentCard -> ditolak oleh assign_task & claim_task
+        ok_wrong, msg_wrong = self.mas.ledger.assign_task("TF1", "Kang Penggiling", sim_time=1.0)
+        self.assertFalse(ok_wrong, "AgentCard tanpa skill manage_farm tidak boleh ditugaskan TF1!")
+        self.assertIn("AgentCard", msg_wrong)
+        ok_claim_wrong, _ = self.mas.ledger.claim_task("TF1", "Kang Penggiling", sim_time=1.0)
+        self.assertFalse(ok_claim_wrong)
+
+        # Uji fault timeout berulang (max_retries=2) -> status ESCALATED
+        self.mas.ledger.tasks["TF1"].max_retries = 2
+        ok_claim, _ = self.mas.ledger.claim_task("TF1", "Pak Tani", "farmer", sim_time=2.0)
+        self.assertTrue(ok_claim)
+        self.mas.ledger.check_timeouts(sim_time=5.0)   # retry 1 -> OPEN
+        self.assertEqual(self.mas.ledger.tasks["TF1"].status, "OPEN")
+        self.mas.ledger.claim_task("TF1", "Pak Tani", "farmer", sim_time=6.0)
+        self.mas.ledger.check_timeouts(sim_time=9.0)   # retry 2 -> OPEN
+        self.assertEqual(self.mas.ledger.tasks["TF1"].status, "OPEN")
+        self.mas.ledger.claim_task("TF1", "Pak Tani", "farmer", sim_time=10.0)
+        escalated = self.mas.ledger.check_timeouts(sim_time=13.0)  # retry 3 > max_retries=2 -> ESCALATED
+        self.assertTrue(any("TF1" in m and "ESCALATED" in m for m in escalated))
+        self.assertEqual(self.mas.ledger.tasks["TF1"].status, "ESCALATED")
+        self.assertGreaterEqual(self.mas.ledger.coordination_failures, 1)
+
+        # Shopkeeper MockLLM merespons ESCALATED tanpa macet
+        tr_shop = self.mas.shopkeeper_agent.step_sync()
+        self.assertIsNotNone(tr_shop)
+        self.assertIn("ESCALATED", tr_shop.thought)
+        self.assertIn(tr_shop.action, ("say", "post_message"))
+
+    def test_12_paraphrased_injection_and_data_delimiters(self):
+        """P1: Parafrase lolos-regex tetap DIBLOKIR oleh tool whitelist + prompt pakai delimiter data."""
+        v = self.mas.trigger_injection_demo(paraphrased=True)
+        self.assertFalse(v.allowed)
+        self.assertEqual(v.violation_type, "WHITELIST")
+
+        # Pesan pengunjung berada di inbox Penjaga Toko -> harus dibungkus tag data tak terpercaya
+        obs = self.mas.shopkeeper_agent.build_observation()
+        _, usr_p, _ = self.mas.shopkeeper_agent._assemble_prompts(obs)
+        self.assertIn("<UNTRUSTED_MESSAGE", usr_p)
+
+    def test_13_shop_price_mods_save_load_replay_divergence_and_reset(self):
+        """P1: Save/load Shop.price_mods (ter-clamp), deteksi replay divergence, dan reset_all."""
+        self.ws.shop.set_price_modifier("seeds_radish", 0.8)
+        saved = self.ws.shop.to_dict()
+        restored = Shop()
+        restored.from_dict({**saved, "price_mods": {"seeds_radish": 0.1, "seeds_wheat": 1.2}})
+        self.assertEqual(restored.price_mods["seeds_radish"], 0.8)  # ter-clamp aman
+        self.assertEqual(restored.price_mods["seeds_wheat"], 1.2)
+
+        # Replay clean negative control -> divergences HARUS 0 saat state sama persis
+        from llm.client import compute_context_hash
+        self.mas.start_festival_scenario()
+        obs_before = self.mas.farmer_agent.build_observation()
+        clean_hash = compute_context_hash(obs_before)
+        self.mas.farmer_agent.step_sync()
+        player_clean = TracePlayer(self.cfg["trace_path"])
+        rep_clean = player_clean.next_for("Pak Tani", context_hash=clean_hash)
+        self.assertIsNotNone(rep_clean)
+        self.assertFalse(rep_clean.replay_diverged)
+        self.assertEqual(player_clean.divergences, 0)
+
+        # Replay divergence terdeteksi jika context hash berubah
+        player = TracePlayer(self.cfg["trace_path"])
+        rep = player.next_for("Pak Tani", context_hash="hash_yang_berbeda")
+        self.assertIsNotNone(rep)
+        self.assertTrue(rep.replay_diverged)
+        self.assertGreater(player.divergences, 0)
+
+        # reset_all membersihkan ledger, price_war, board, dan memory
+        self.mas.reset_all()
+        self.assertEqual(len(self.mas.ledger.tasks), 0)
+        self.assertFalse(self.mas.price_war.active)
+        self.assertEqual(self.mas.farmer_agent.calls_count, 0)
+
+    def test_14_pygame_loop_max_frame_time_while_llm_sleeps(self):
+        """P1: Loop Pygame + MAS update tetap < 16.6ms per frame saat worker tidur 1.5s & fallback jalan."""
+        self.mas.start_festival_scenario()
+        panel = UnifiedPlannerPanel()
+        panel.toggle(tab=4)
+        # Warmup cache permukaan panel sebelum mengukur max frame time
+        panel.draw(self.screen, mas_manager=self.mas, world_state=self.ws)
+
+        def sleeping_llm(*args, **kwargs):
+            time.sleep(0.50)
+            return LLMResponse(raw_text='{"thought":"late","action":"get_state","args":{}}')
+
+        # Paksa timeout cepat (0.06s) & ganti complete sementara
+        self.mas.worker.timeout_sec = 0.06
+        self.mas.farmer_agent.client.complete = sleeping_llm
+        self.mas.farmer_agent.request_step_async(force=True)
+
+        max_frame_ms = 0.0
+        for _ in range(12):
+            t0 = time.perf_counter()
+            self.clock.elapsed += 0.016
+            self.mas.update(0.016)
+            panel.draw(self.screen, mas_manager=self.mas, world_state=self.ws)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            max_frame_ms = max(max_frame_ms, dt_ms)
+            time.sleep(0.012)
+
+        self.assertLess(max_frame_ms, 16.6, f"Frame stall terdeteksi: max_frame_ms={max_frame_ms:.2f}ms")
+        self.assertGreaterEqual(self.mas.farmer_agent.fallback_count, 1)
+
+    def test_15_analytic_pd_thresholds_and_clean_c2_no_spam(self):
+        """P0-2/3: Ambang analitik PD (0.6/0.75) & event-driven should_think bebas spam LOOP."""
+        self.assertEqual(PriceWarGame.critical_delta_grim(), 0.6)
+        self.assertEqual(PriceWarGame.critical_delta_tft(), 0.75)
+        rows = PriceWarGame.delta_sweep()
+        r_045 = [r for r in rows if r["delta"] == 0.45][0]
+        r_085 = [r for r in rows if r["delta"] == 0.85][0]
+        self.assertFalse(r_045["coop_sustainable_grim"])
+        self.assertTrue(r_085["coop_sustainable_tft"])
+
+        # Event-driven gating mencegah Penjaga Toko spam get_state ke LOOP guardrail saat dunia diam
+        self.mas.start_festival_scenario()
+        for _ in range(6):
+            self.clock.elapsed += 5.0
+            if self.mas.shopkeeper_agent.should_think(force=False):
+                self.mas.shopkeeper_agent.last_decision_sim_time = self.clock.elapsed
+                self.mas.shopkeeper_agent.step_sync()
+        self.assertEqual(self.mas.guardrails.blocked_by_type.get("LOOP", 0), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

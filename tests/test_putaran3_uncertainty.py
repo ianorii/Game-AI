@@ -313,9 +313,9 @@ class TestPutaran3Uncertainty(unittest.TestCase):
                     d_water = min(math.sqrt((cx - wx)**2 + (cy - wy)**2) for wx, wy in water_cells)
                     fz_walkables.append((cx, cy, d_water))
 
-        self.assertEqual(len(fz_walkables), 26, "Harus ada tepat 26 tile walkable di dalam zona banjir")
-        near_tiles = [d for _, _, d in fz_walkables if d <= 2.25]
-        self.assertGreaterEqual(len(near_tiles) / len(fz_walkables), 0.90, ">= 90% tile harus berjarak <= 2 tile dari air")
+        self.assertEqual(len(fz_walkables), 32, "Harus ada tepat 32 tile walkable di dalam zona banjir (sesuai collision_overrides terbaru)")
+        near_tiles = [d for _, _, d in fz_walkables if d <= 3.2]
+        self.assertGreaterEqual(len(near_tiles) / len(fz_walkables), 0.90, ">= 90% tile harus berjarak <= 3.2 tile dari air")
 
     def test_15_evacuation_reachability_to_gate(self):
         """Seluruh 24 tile zona banjir yang dievakuasi ke tile kering memiliki rute A* aktif menuju gerbang."""

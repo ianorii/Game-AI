@@ -250,7 +250,8 @@ class Game:
         # ---- Sistem Perencanaan Klasik & Otonom Sub-fase 2B, 2C, 2D ----
         from planning.autopilot import AutopilotController, PlannerMode
         from planning.planner_ui import ExpeditionPlanPanel, HTNPlanPanel, UnifiedPlannerPanel
-        from planning.htn import parse_htn_file, HTNNPCAgent, WorldClock
+        from planning.htn import parse_htn_file, HTNNPCAgent, ShopkeeperNPC, WorldClock
+        from multiagent.coordinator import VillageMASManager
 
         self.autopilot_controller = AutopilotController(self.world_state, hero=self.hero, game_map=self.game_map, game=self)
         self.expedition_panel = ExpeditionPlanPanel()
@@ -260,10 +261,22 @@ class Game:
         self.htn_domain = parse_htn_file("data/planning/npc.htn")
         self.world_clock = WorldClock()
 
-        # Inisialisasi 2 NPC Desa Sunnyside: Petani (curly hair) dan Penggiling (mop hair)
+        # Inisialisasi 3 NPC Desa Sunnyside: Petani (curly), Penggiling (mop), & Penjaga Toko (bowl)
         self.farmer_npc = HTNNPCAgent("Pak Tani", "farmer", "farm", self.htn_domain, self.world_state, hair_style="curly")
         self.miller_npc = HTNNPCAgent("Kang Penggiling", "miller", "windmill", self.htn_domain, self.world_state, hair_style="mop")
-        self.npcs = [self.farmer_npc, self.miller_npc]
+        self.shopkeeper_npc = ShopkeeperNPC("Penjaga Toko", pos=getattr(config, "INTERACT_SHOP_POS", (1600, 944)), hair_style="bowlhair")
+        self.npcs = [self.farmer_npc, self.miller_npc, self.shopkeeper_npc]
+
+        # ---- Sistem LLM Agent & Multi-Agent (Materi 10 & 11) ----
+        self.mas_manager = VillageMASManager(
+            self.farmer_npc,
+            self.miller_npc,
+            self.shopkeeper_npc,
+            self.world_state,
+            self.world_clock,
+            autopilot_controller=self.autopilot_controller,
+            on_log=self.log,
+        )
 
         # ---- Sistem Ketidakpastian & Bayesian Weather (Putaran 3) ----
         from decision.weather_manager import WeatherManager
@@ -1207,6 +1220,8 @@ class Game:
                         else:
                             if obs not in self.game_map.dynamic_obstacles:
                                 self.game_map.dynamic_obstacles.append(obs)
+                    if hasattr(self, "mas_manager") and self.mas_manager:
+                        self.mas_manager.on_world_loaded()
                     self.log("Game berhasil dimuat dari data/savegame.json!", config.GREEN)
                 else:
                     self.log("Gagal memuat savegame!", config.RED)
@@ -1229,6 +1244,36 @@ class Game:
                 self.show_htn_panel = not self.show_htn_panel
             self.log(f"Panel Decisions Under Uncertainty [F8]: {'DITAMPILKAN' if getattr(self, 'unified_panel', None) and self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.GOLD)
             return
+        if key == pygame.K_F12:
+            if hasattr(self, "unified_panel"):
+                self.unified_panel.toggle(tab=4)
+                self.show_expedition_panel = False
+                self.show_htn_panel = False
+                self.log(f"Panel LLM & Multi-Agent [F12]: {'DITAMPILKAN' if self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.CYAN)
+            return
+        # Kontrol demo khusus Tab 4 (hanya aktif saat Tab 4 LLM/MAS terbuka, tidak bentrok dengan global keys)
+        if getattr(self, "unified_panel", None) and self.unified_panel.visible and self.unified_panel.active_tab == 4 and hasattr(self, "mas_manager"):
+            if key == pygame.K_1:
+                self.mas_manager.start_festival_scenario()
+                return
+            if key == pygame.K_2:
+                self.mas_manager.start_price_war_scenario(rounds=5)
+                return
+            if key == pygame.K_3:
+                self.mas_manager.trigger_injection_demo()
+                return
+            if key == pygame.K_4:
+                self.mas_manager.toggle_provider_mode()
+                return
+            if key == pygame.K_r:
+                self.mas_manager.start_replay()
+                return
+            if key == pygame.K_c:
+                self.mas_manager.cycle_selected_agent()
+                return
+            if key == pygame.K_0:
+                self.mas_manager.reset_all()
+                return
         if key == pygame.K_b:
             self.log("Modul DUU berfokus pada Minion Live Combat & MEU (Buka F8 Tab Decisions)", config.CYAN)
             return
@@ -1324,6 +1369,8 @@ class Game:
         if hasattr(self, "npcs") and self.npcs:
             for npc in self.npcs:
                 npc.update(dt, clock=self.world_clock, hero=self.hero, game_map=self.game_map)
+        if hasattr(self, "mas_manager") and self.mas_manager:
+            self.mas_manager.update(dt)
         if hasattr(self, "weather_manager") and self.weather_manager:
             w_msg = self.weather_manager.update(dt)
             if w_msg:
@@ -1890,7 +1937,8 @@ class Game:
                     camera=render_cam, hero=self.hero,
                     combat_model=getattr(self, "combat_risk_model", None),
                     goblins=getattr(self, "goblins", None),
-                    world_state=getattr(self, "world_state", None)
+                    world_state=getattr(self, "world_state", None),
+                    mas_manager=getattr(self, "mas_manager", None),
                 )
             else:
                 if getattr(self, "show_expedition_panel", False) and hasattr(self, "expedition_panel") and hasattr(self, "autopilot_controller"):
@@ -3282,6 +3330,8 @@ def main(argv=None):
                         help="tentukan status berita cuaca untuk demo deterministik (berita/cerah)")
     parser.add_argument("--demo-replan", action="store_true",
                         help="picu replan STRIPS deterministik untuk demonstrasi sidang")
+    parser.add_argument("--demo-mas", action="store_true",
+                        help="buka Tab 4 LLM/MAS dan mulai skenario Festival Panen deterministik")
     args = parser.parse_args(argv)
 
     if args.demo_mdp:
@@ -3366,6 +3416,14 @@ def main(argv=None):
                 reason="precondition gagal (jembatan terhalang)"
             )
             game.log("[DEMO REPLAN] Replan STRIPS berhasil dipicu secara deterministik!", config.GOLD)
+
+    if getattr(args, "demo_mas", False):
+        if hasattr(game, "unified_panel"):
+            game.unified_panel.visible = True
+            game.unified_panel.active_tab = 4
+        if hasattr(game, "mas_manager") and game.mas_manager:
+            game.mas_manager.start_festival_scenario()
+            game.log("[DEMO MAS] Tab 4 LLM/MAS & Skenario Festival Panen dimulai!", config.GOLD)
     clock = pygame.time.Clock()
 
     frames = 0

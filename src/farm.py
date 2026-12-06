@@ -135,6 +135,18 @@ class FarmManager:
         for p in self.plots:
             p.update(dt)
 
+    def water(self, plot_idx: int = 0) -> Tuple[bool, str]:
+        """Menyiram petak ladang berdasarkan indeks (digunakan oleh operator HTN NPC)."""
+        if 0 <= plot_idx < len(self.plots):
+            return self.plots[plot_idx].water()
+        return False, f"Indeks petak ladang tidak valid: {plot_idx}"
+
+    def harvest(self, inventory: Inventory, plot_idx: int = 0) -> Tuple[bool, str]:
+        """Memanen petak ladang berdasarkan indeks (digunakan oleh operator HTN NPC)."""
+        if 0 <= plot_idx < len(self.plots):
+            return self.plots[plot_idx].harvest(inventory)
+        return False, f"Indeks petak ladang tidak valid: {plot_idx}"
+
     def get_plot_at(self, world_x: float, world_y: float) -> Optional[CropPlot]:
         for p in self.plots:
             if p.rect.collidepoint(world_x, world_y):
