@@ -199,13 +199,13 @@ class TracePlayer:
     def __init__(self, path: str):
         self.path = path
         self.records: List[Dict[str, Any]] = []
-        self._cursor: int = 0
+        self._consumed: set = set()
         self.divergences: int = 0
         self.load()
 
     def load(self) -> int:
         self.records.clear()
-        self._cursor = 0
+        self._consumed.clear()
         self.divergences = 0
         if not self.path or not os.path.exists(self.path):
             return 0
@@ -225,16 +225,15 @@ class TracePlayer:
         return len(self.records)
 
     def reset(self):
-        self._cursor = 0
+        self._consumed.clear()
         self.divergences = 0
 
     def next_for(self, agent_name: str, context_hash: str = "") -> Optional[LLMResponse]:
         if not self.records:
             return None
-        for idx in range(self._cursor, len(self.records)):
-            rec = self.records[idx]
-            if rec.get("agent") == agent_name:
-                self._cursor = idx + 1
+        for idx, rec in enumerate(self.records):
+            if idx not in self._consumed and rec.get("agent") == agent_name:
+                self._consumed.add(idx)
                 rec_hash = rec.get("context_hash", "")
                 diverged = bool(context_hash and rec_hash and context_hash != rec_hash)
                 if diverged:
