@@ -12,10 +12,14 @@ Implementasi SHOP-style Total-Order Forward Decomposition dengan Backtracking:
 
 from dataclasses import dataclass, field
 from typing import List, Dict, Set, Tuple, Optional, Any, Callable
+import logging
 import time
 import math
 import re
 import pygame
+
+
+logger = logging.getLogger(__name__)
 
 import config
 from world_state import WorldState
@@ -531,6 +535,7 @@ class HTNNPCAgent:
         self.lock_manager: Optional[Any] = None
         self.blocked_time: float = 0.0
         self._disabled_worker: bool = False
+        self.callback_error_count: int = 0
 
     def say(self, text: str, duration: float = 4.0):
         """Menampilkan speech bubble singkat di atas kepala NPC (maks. 60 karakter)."""
@@ -928,8 +933,9 @@ class HTNNPCAgent:
             if finished_skill and callable(self.on_task_complete):
                 try:
                     self.on_task_complete(self.name, finished_skill, True, f"Skill '{finished_skill}' selesai")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self.callback_error_count += 1
+                    logger.warning("HTN callback on_task_complete untuk '%s' gagal: %s", self.name, exc)
 
     def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0):
         """Menggambar sprite NPC desa dengan layer Sunnyside, bayangan, nama, dan ikon ekspresi."""

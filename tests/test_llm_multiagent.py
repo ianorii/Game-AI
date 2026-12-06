@@ -3,6 +3,7 @@ tests/test_llm_multiagent.py - Unit Test Terintegrasi untuk Materi 10 (LLM Agent
 """
 
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -555,6 +556,86 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
             time.sleep(0.002)
         self.assertEqual(len(self.mas._reassigned_tasks), 0)
         self.assertEqual(self.mas.ledger.tasks["T3"].owner, "Kang Penggiling")
+
+    def test_17_silent_except_logging_and_agent_error_count(self):
+        """Langkah 2 Batch 3: logging.warning menggantikan except: pass + TraceEntry/Tab4 melacak error_count."""
+        from llm.client import load_llm_config
+        from planning.executor import PlanExecutor
+        from planning.strips import GroundAction
+
+        # 1) load_llm_config pada file korup -> log warning, tetap fallback default
+        bad_cfg = os.path.join(self.tmpdir.name, "bad_config.json")
+        with open(bad_cfg, "w", encoding="utf-8") as f:
+            f.write("{corrupt json")
+        with self.assertLogs("llm.client", level="WARNING") as cm_cfg:
+            cfg = load_llm_config(bad_cfg)
+        self.assertEqual(cfg.get("provider"), "mock")
+        self.assertTrue(any("load_llm_config" in msg for msg in cm_cfg.output))
+
+        # 2) ProceduralMemory file korup -> log warning + error_count > 0
+        bad_htn = os.path.join(self.tmpdir.name, "bad.htn")
+        with open(bad_htn, "w", encoding="utf-8") as f:
+            f.write("method Broken(:invalid\n")
+        proc = ProceduralMemory(htn_path=bad_htn)
+        # Simulasikan error reload paksa via path tak terbaca (direktori)
+        os.makedirs(os.path.join(self.tmpdir.name, "dir_htn"), exist_ok=True)
+        with self.assertLogs("llm.memory", level="WARNING") as cm_mem:
+            proc_bad = ProceduralMemory(htn_path=os.path.join(self.tmpdir.name, "dir_htn"))
+        self.assertGreaterEqual(proc_bad.error_count, 1)
+        self.assertTrue(any("ProceduralMemory" in msg for msg in cm_mem.output))
+
+        # 3) HTN callback error & Agent resp.error -> log warning + TraceEntry.error_count + UI Tab 4 "err:"
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("simulasi callback rusak")
+
+        from planning.htn import HTNTask
+        self.farmer.on_task_complete = _boom
+        self.farmer.forced_goal = "manage_farm"
+        self.farmer.active_operator_queue = [HTNTask("!rest", ("farmer",))]
+        self.farmer.current_op_elapsed = 0.45
+        with self.assertLogs("planning.htn", level="WARNING") as cm_htn:
+            self.farmer.update(0.1, self.clock, game_map=None)
+        self.assertEqual(self.farmer.callback_error_count, 1)
+        self.assertTrue(any("on_task_complete" in msg for msg in cm_htn.output))
+
+        obs = self.mas.farmer_agent.build_observation()
+        tr = self.mas.farmer_agent._apply_response(
+            LLMResponse(raw_text="", error="HTTP 503 test error", latency_ms=2.0), obs
+        )
+        self.assertEqual(tr.status, "FALLBACK")
+        self.assertGreaterEqual(tr.error_count, 2)
+        self.assertIn("HTTP 503", tr.error_reason)
+
+        # Render Tab 4 dengan err > 0 tanpa crash
+        panel = UnifiedPlannerPanel()
+        panel.visible = True
+        panel.active_tab = 4
+        self.mas.selected_agent_name = "Pak Tani"
+        panel.draw(self.screen, mas_manager=self.mas)
+
+        # 4) PlanExecutor & Coordinator replan logging tidak crash saat error
+        ex = PlanExecutor(self.ws)
+        res = ex.execute_action(GroundAction("buy_item", ("seeds_radish",), frozenset(), frozenset(), frozenset()))
+        self.assertIsNotNone(res)
+
+        class _BoomMonitor:
+            world_state = self.ws
+            current_plan = ["dummy"]
+            def trigger_replan(self, **_kw):
+                raise RuntimeError("replan boom")
+
+        class _DummyAuto:
+            monitor = _BoomMonitor()
+
+        self.mas.start_price_war_scenario(rounds=1)
+        self.mas.autopilot_controller = _DummyAuto()
+        self.mas.price_war.submit_stance("farmer", "JAGA")
+        self.mas.price_war.submit_stance("miller", "JAGA")
+        with self.assertLogs("multiagent.coordinator", level="WARNING") as cm_coord:
+            self.mas.update(0.1)
+        self.assertGreaterEqual(self.mas.error_count, 1)
+        self.assertGreaterEqual(self.mas.shopkeeper_agent.total_error_count(), 1)
+        self.assertTrue(any("trigger_replan" in msg for msg in cm_coord.output))
 
 
 if __name__ == "__main__":

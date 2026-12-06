@@ -9,6 +9,7 @@ Alur eksekusi:
 
 from dataclasses import dataclass, field
 import json
+import logging
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -41,6 +42,11 @@ class TraceEntry:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     prompt_chars: int = 0
+    error_count: int = 0
+    error_reason: str = ""
+
+
+AgentTrace = TraceEntry
 
 
 class LLMAgent:
@@ -89,6 +95,8 @@ class LLMAgent:
         self.status: str = "IDLE"  # IDLE, THINKING, EXECUTING, FALLBACK
         self.fallback_count: int = 0
         self.retry_count: int = 0
+        self.error_count: int = 0
+        self.error_reasons: List[str] = []
         self.calls_count: int = 0
         self.decision_calls: int = 0
         self.retry_calls: int = 0
@@ -106,6 +114,19 @@ class LLMAgent:
 
         if self.npc is not None and hasattr(self.npc, "llm_controlled"):
             self.npc.llm_controlled = True
+
+    def record_error(self, reason: str):
+        self.error_count += 1
+        clean = str(reason or "unknown error").strip()[:120]
+        if clean:
+            self.error_reasons.append(clean)
+            if len(self.error_reasons) > 20:
+                self.error_reasons.pop(0)
+
+    def total_error_count(self) -> int:
+        mem_err = self.memory.error_count() if (self.memory and hasattr(self.memory, "error_count")) else 0
+        npc_err = int(getattr(self.npc, "callback_error_count", 0)) if self.npc is not None else 0
+        return int(self.error_count) + int(mem_err) + npc_err
 
     def _build_system_prompt(self) -> str:
         tool_list = [
@@ -366,12 +387,14 @@ class LLMAgent:
 
         # Kasus C: Timeout atau error jaringan -> JANGAN retry, langsung fallback HTN!
         if resp.error:
+            self.record_error(resp.error)
             return self._trigger_fallback(obs, sim_t, resp)
 
         payload = resp.parsed_json or extract_json_object(resp.raw_text)
         # Kasus A: JSON rusak atau schema invalid -> Retry langsung maks 1x dengan repair prompt!
         if payload is None or not isinstance(payload.get("action"), str):
             err_detail = f"Output '{resp.raw_text[:80]}' bukan JSON valid {{thought, action, args}}."
+            self.record_error(err_detail)
             if self._json_repair_attempts == 0 and self.steps_in_cycle < self.guardrails.max_steps_per_cycle and not self.replay_mode:
                 self._json_repair_attempts += 1
                 self._schedule_immediate_retry_async(err_detail, obs)
@@ -500,6 +523,7 @@ class LLMAgent:
 
     def _record_trace(self, sim_t: float, thought: str, action: str, args: Dict[str, Any],
                       obs_text: str, resp: LLMResponse, status: str) -> TraceEntry:
+        last_err = resp.error or (self.error_reasons[-1] if self.error_reasons else "")
         entry = TraceEntry(
             sim_time=sim_t,
             mode_label=self.mode_label,
@@ -512,6 +536,8 @@ class LLMAgent:
             prompt_tokens=resp.prompt_tokens,
             completion_tokens=resp.completion_tokens,
             prompt_chars=self.prompt_chars_history[-1] if self.prompt_chars_history else 0,
+            error_count=self.total_error_count(),
+            error_reason=str(last_err)[:120],
         )
         self.traces.append(entry)
         if len(self.traces) > 20:

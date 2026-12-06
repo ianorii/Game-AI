@@ -20,9 +20,13 @@ Batas Layout:
 """
 
 from typing import Dict, List, Optional, Tuple, Any
+import logging
 import pygame
 import math
 import os
+
+
+logger = logging.getLogger(__name__)
 
 import config
 from asset_catalog import get_asset_catalog
@@ -460,8 +464,8 @@ def _load_best_font(size: int, bold: bool = False, mono: bool = False) -> pygame
         if os.path.exists(p):
             try:
                 return pygame.font.Font(p, size)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("PlannerUI gagal memuat font kandidat '%s': %s", p, exc)
     try:
         if mono:
             return pygame.font.SysFont("monospace,jetbrainsmono,liberationmono", size, bold=bold)
@@ -1363,8 +1367,12 @@ class UnifiedPlannerPanel:
         screen.blit(self._render_cached(self.font_tab4_title, "1. AGENT TRACE", ink_light), (c1_rect.x + 16, c1_rect.y + 8))
         last_tr = agent.traces[-1] if agent and agent.traces else None
         st_str = last_tr.status if last_tr else agent.status
+        err_cnt = agent.total_error_count() if hasattr(agent, "total_error_count") else (last_tr.error_count if last_tr else getattr(agent, "error_count", 0))
         st_head_col = (134, 239, 172) if st_str == "OK" else ((252, 165, 165) if st_str in ("BLOCKED", "FALLBACK") else ink_gold)
         lat_txt = f"{st_str} | {last_tr.latency_ms:.1f}ms" if last_tr else st_str
+        if err_cnt > 0:
+            lat_txt = f"{lat_txt} | err: {err_cnt}"
+            st_head_col = (252, 165, 165)
         lat_surf = self._render_cached(self.font_tab4_label, lat_txt, st_head_col)
         screen.blit(lat_surf, (c1_rect.right - lat_surf.get_width() - 16, c1_rect.y + 8))
 

@@ -10,8 +10,14 @@ formal di src/world_actions.py pada WorldState nyata. Memverifikasi:
 
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Any, Tuple, Set
+import json
+import logging
 import math
+import os
 import time
+
+
+logger = logging.getLogger(__name__)
 
 from world_state import WorldState
 import world_actions
@@ -157,8 +163,8 @@ class PlanExecutor:
                             if it.get("id") == item_id:
                                 item_name = it.get("name", item_id)
                                 break
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("PlanExecutor gagal membaca catalog '%s': %s", catalog_path, exc)
             res = world_actions.buy(self.world_state, item_name, 1)
 
         elif name == "sell_radish":

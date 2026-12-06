@@ -9,8 +9,12 @@ Menghubungkan:
   - Hook sinkronisasi dengan HTNNPCAgent & PlanMonitor tanpa mengganggu 60 FPS
 """
 
+import logging
 import os
 from typing import Any, Callable, Dict, List, Optional, Set
+
+
+logger = logging.getLogger(__name__)
 
 from llm.agent import LLMAgent, PEASSpec
 from llm.client import LLMClient, TracePlayer, load_llm_config
@@ -57,6 +61,7 @@ class VillageMASManager:
         self.price_war = PriceWarGame(max_rounds=5)
         self._fault_demo_active: bool = False
         self._reassigned_tasks: Set[str] = set()
+        self.error_count: int = 0
 
         # Shared knowledge RAG & procedural skills agar ringan memori & konsisten startup
         self.semantic_rag = SemanticRAG()
@@ -206,8 +211,13 @@ class VillageMASManager:
             ag._last_wake_sig = None
             ag.retry_count = 0
             ag.fallback_count = 0
+            ag.error_count = 0
+            ag.error_reasons.clear()
+            if ag.npc is not None and hasattr(ag.npc, "callback_error_count"):
+                ag.npc.callback_error_count = 0
             ag.memory.short_term.reset()
             ag.memory.episodic.reset(clear_file=clear_files)
+        self.error_count = 0
 
     def on_world_loaded(self):
         """Dipanggil saat F6 Load Game untuk membuang in-flight stale worker & sinkronisasi state."""
@@ -439,8 +449,10 @@ class VillageMASManager:
                     if mon and hasattr(mon, "world_state") and mon.current_plan:
                         try:
                             mon.trigger_replan(trigger_reason="harga toko berubah (Perang Harga MAS)")
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            self.error_count += 1
+                            logger.warning("Coordinator gagal trigger_replan autopilot saat Perang Harga: %s", exc)
+                            self.shopkeeper_agent.record_error(f"trigger_replan: {exc}")
 
         # 3. Cek timeout ledger & lock + jalankan kebijakan pemulihan fault deterministik
         expired_msgs = self.ledger.check_timeouts(sim_t)

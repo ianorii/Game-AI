@@ -11,6 +11,7 @@ Provider yang didukung:
 from dataclasses import dataclass, field
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -20,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 
 DEFAULT_CONFIG_PATH = os.path.join("data", "llm", "config.json")
+logger = logging.getLogger(__name__)
 
 
 def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
@@ -44,8 +46,8 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
                 cfg.update(loaded)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("load_llm_config gagal membaca '%s': %s", config_path, exc)
 
     if os.environ.get("LLM_PROVIDER"):
         cfg["provider"] = os.environ["LLM_PROVIDER"].strip()
@@ -87,8 +89,8 @@ def extract_json_object(text: str) -> Optional[Dict[str, Any]]:
         obj = json.loads(cleaned)
         if isinstance(obj, dict):
             return obj
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("extract_json_object parse langsung gagal (%s); mencoba scan kurung kurawal.", exc)
 
     # Cari kurung kurawal pertama hingga terakhir
     start = cleaned.find("{")
@@ -150,8 +152,8 @@ class TraceRecorder:
         try:
             with open(self.path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("TraceRecorder gagal menulis trace ke '%s': %s", self.path, exc)
 
 
 class TracePlayer:
@@ -178,10 +180,11 @@ class TracePlayer:
                         continue
                     try:
                         self.records.append(json.loads(line))
-                    except Exception:
+                    except Exception as exc:
+                        logger.warning("TracePlayer melewati baris JSONL rusak di '%s': %s", self.path, exc)
                         continue
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("TracePlayer gagal membaca file trace '%s': %s", self.path, exc)
         return len(self.records)
 
     def reset(self):

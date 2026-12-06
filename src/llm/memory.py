@@ -14,12 +14,14 @@ Terdiri atas:
 from collections import Counter, deque
 from dataclasses import dataclass, field
 import json
+import logging
 import math
 import os
 import re
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 
+logger = logging.getLogger(__name__)
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9]+")
 
 STOPWORDS = {
@@ -108,6 +110,7 @@ class EpisodicMemory:
         self.max_in_memory = max_in_memory
         self.events: List[EpisodeEvent] = []
         self.lessons: List[str] = []
+        self.error_count: int = 0
         if self.path:
             parent = os.path.dirname(self.path)
             if parent:
@@ -121,8 +124,8 @@ class EpisodicMemory:
             try:
                 with open(self.path, "w", encoding="utf-8"):
                     pass
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("EpisodicMemory gagal membersihkan file '%s': %s", self.path, exc)
 
     def log_event(self, event: EpisodeEvent):
         self.events.append(event)
@@ -136,8 +139,9 @@ class EpisodicMemory:
             try:
                 with open(self.path, "a", encoding="utf-8") as f:
                     f.write(json.dumps(event.to_dict(), ensure_ascii=False) + "\n")
-            except Exception:
-                pass
+            except Exception as exc:
+                self.error_count += 1
+                logger.warning("EpisodicMemory gagal menulis event ke '%s': %s", self.path, exc)
 
     def store_lesson(self, lesson: str, agent: str, sim_time: float = 0.0,
                      round_num: int = 0, source: str = "harness_template"):
@@ -187,6 +191,7 @@ class SemanticRAG:
         self._tf: List[Counter] = []
         self._idf: Dict[str, float] = {}
         self.last_hits: List[Tuple[str, float, str]] = []
+        self.error_count: int = 0
         self.rebuild_from_game_sources()
 
     def rebuild_from_game_sources(self):
@@ -201,8 +206,9 @@ class SemanticRAG:
                     "id": f"loc:{loc_name}",
                     "text": f"Lokasi {loc_name} berada di koordinat dunia {pos} Pulau Sunnyside.",
                 })
-        except Exception:
-            pass
+        except Exception as exc:
+            self.error_count += 1
+            logger.warning("SemanticRAG gagal mengindeks lokasi dari config: %s", exc)
 
         # 2. Item & Harga Toko dari inventory.py & economy.py
         try:
@@ -227,8 +233,9 @@ class SemanticRAG:
                         f"harga jual dasar {price} koin. {defn.get('desc', '')}"
                     ),
                 })
-        except Exception:
-            pass
+        except Exception as exc:
+            self.error_count += 1
+            logger.warning("SemanticRAG gagal mengindeks katalog toko/item: %s", exc)
 
         # 3. Skill HTN nyata dari data/planning/npc.htn
         try:
@@ -245,8 +252,9 @@ class SemanticRAG:
                         "id": f"htn:{task_name}",
                         "text": f"Skill HTN {task_name}: metode tersedia [{m_desc}].",
                     })
-        except Exception:
-            pass
+        except Exception as exc:
+            self.error_count += 1
+            logger.warning("SemanticRAG gagal mengindeks domain HTN '%s': %s", os.path.join("data", "planning", "npc.htn"), exc)
 
         # 4. Aturan ekonomi & Prisoner's Dilemma + knowledge JSON eksternal
         chunks.append({
@@ -333,6 +341,7 @@ class ProceduralMemory:
     def __init__(self, htn_path: str = os.path.join("data", "planning", "npc.htn")):
         self.htn_path = htn_path
         self.skills: Dict[str, Dict[str, Any]] = {}
+        self.error_count: int = 0
         self.reload()
 
     def reload(self):
@@ -353,8 +362,9 @@ class ProceduralMemory:
                             for m in methods
                         ],
                     }
-        except Exception:
-            pass
+        except Exception as exc:
+            self.error_count += 1
+            logger.warning("ProceduralMemory gagal memuat '%s': %s", self.htn_path, exc)
 
     def list_skills_for_role(self, role: str) -> List[Dict[str, Any]]:
         role_map = {
@@ -373,3 +383,10 @@ class AgentMemory:
     episodic: EpisodicMemory
     semantic_rag: SemanticRAG
     procedural: ProceduralMemory
+
+    def error_count(self) -> int:
+        return (
+            int(getattr(self.episodic, "error_count", 0))
+            + int(getattr(self.semantic_rag, "error_count", 0))
+            + int(getattr(self.procedural, "error_count", 0))
+        )
