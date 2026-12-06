@@ -677,6 +677,25 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
                     self.end_headers()
                     body = {"content": [{"type": "text", "text": "bukan json {{{ sama sekali"}], "usage": {"input_tokens": 10, "output_tokens": 5}}
                     self.wfile.write(json.dumps(body).encode("utf-8"))
+                elif mode == "truncated":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    body = {
+                        "stop_reason": "max_tokens",
+                        "content": [{"type": "text", "text": '{"thought": "berpikir sangat panjang dan terpotong'}],
+                        "usage": {"input_tokens": 20, "output_tokens": 512},
+                    }
+                    self.wfile.write(json.dumps(body).encode("utf-8"))
+                elif mode == "truncated_openai":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    body = {
+                        "choices": [{"finish_reason": "length", "message": {"content": '{"thought": "terpotong openai'}}],
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 512},
+                    }
+                    self.wfile.write(json.dumps(body).encode("utf-8"))
                 else:
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
@@ -693,17 +712,19 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         srv_thr.start()
         mock_url = f"http://127.0.0.1:{srv.server_port}/v1/messages"
 
-        old_env = {k: os.environ.get(k) for k in ("LLM_PROVIDER", "LLM_MODEL", "ANTHROPIC_API_KEY", "LLM_ANTHROPIC_URL", "LLM_TIMEOUT_SEC")}
+        old_env = {k: os.environ.get(k) for k in ("LLM_PROVIDER", "LLM_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LLM_ANTHROPIC_URL", "LLM_OPENAI_URL", "LLM_TIMEOUT_SEC", "LLM_MAX_TOKENS")}
         try:
             os.environ["LLM_PROVIDER"] = "anthropic"
             os.environ["LLM_MODEL"] = "claude-test-model-x"
             os.environ["LLM_ANTHROPIC_URL"] = mock_url
             os.environ["LLM_TIMEOUT_SEC"] = "0.15"
+            os.environ["LLM_MAX_TOKENS"] = "512"
             os.environ["ANTHROPIC_API_KEY"] = "sk-ant-dummy-key-123"
 
             cfg = load_llm_config()
             self.assertEqual(cfg["provider"], "anthropic")
             self.assertEqual(cfg["model"], "claude-test-model-x")
+            self.assertEqual(cfg["max_tokens"], 512)
             cfg["trace_path"] = os.path.join(self.tmpdir.name, "http_trace.jsonl")
             cfg["replay_path"] = cfg["trace_path"]
             cfg["episodic_path"] = os.path.join(self.tmpdir.name, "http_ep.jsonl")
@@ -719,6 +740,7 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
             self.assertEqual(state["seen_headers"].get("x-api-key"), "sk-ant-dummy-key-123")
             self.assertEqual(state["seen_headers"].get("anthropic-version"), "2023-06-01")
             self.assertEqual(state["seen_body"].get("model"), "claude-test-model-x")
+            self.assertEqual(state["seen_body"].get("max_tokens"), 512)
             self.assertIn("system", state["seen_body"])
             self.assertEqual(state["seen_body"]["messages"][0]["role"], "user")
 
@@ -749,6 +771,26 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
             tr_bad = ag.step_sync()
             self.assertEqual(tr_bad.status, "FALLBACK")
             self.assertEqual(tr_bad.error_type, "invalid_json")
+
+            # 5b) Truncated (max_tokens / finish_reason length) -> error_type='truncated'
+            state["mode"] = "truncated"
+            tr_trunc = ag.step_sync()
+            self.assertEqual(tr_trunc.status, "FALLBACK")
+            self.assertEqual(tr_trunc.error_type, "truncated")
+
+            os.environ["OPENAI_API_KEY"] = "sk-openai-dummy"
+            os.environ["LLM_MAX_TOKENS"] = "640"
+            cfg_oa = load_llm_config()
+            cfg_oa["provider"] = "openai_compat"
+            cfg_oa["openai_compat_url"] = mock_url
+            cfg_oa["trace_path"] = os.path.join(self.tmpdir.name, "http_oa.jsonl")
+            cfg_oa["replay_path"] = cfg_oa["trace_path"]
+            cfg_oa["episodic_path"] = os.path.join(self.tmpdir.name, "http_oa_ep.jsonl")
+            ag_oa = VillageMASManager(self.farmer, self.miller, self.shopkeeper, self.ws, self.clock, config_dict=cfg_oa).farmer_agent
+            state["mode"] = "truncated_openai"
+            tr_oa_trunc = ag_oa.step_sync()
+            self.assertEqual(state["seen_body"].get("max_tokens"), 640)
+            self.assertEqual(tr_oa_trunc.error_type, "truncated")
 
             # 6) --real-llm fail-fast jika ANTHROPIC_API_KEY kosong & tidak menulis berkas
             tools_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools"))

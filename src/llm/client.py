@@ -34,6 +34,7 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
         "openai_compat_url": "https://api.openai.com/v1/chat/completions",
         "anthropic_url": "https://api.anthropic.com/v1/messages",
         "timeout_sec": 5.0,
+        "max_tokens": 512,
         "decision_interval_sim_sec": 4.0,
         "max_steps_per_cycle": 4,
         "record_trace": True,
@@ -65,6 +66,11 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
             cfg["timeout_sec"] = float(os.environ["LLM_TIMEOUT_SEC"].strip())
         except Exception as exc:
             logger.warning("LLM_TIMEOUT_SEC tidak valid (%s): %s", os.environ.get("LLM_TIMEOUT_SEC"), exc)
+    if os.environ.get("LLM_MAX_TOKENS"):
+        try:
+            cfg["max_tokens"] = max(16, int(os.environ["LLM_MAX_TOKENS"].strip()))
+        except Exception as exc:
+            logger.warning("LLM_MAX_TOKENS tidak valid (%s): %s", os.environ.get("LLM_MAX_TOKENS"), exc)
     return cfg
 
 
@@ -579,8 +585,10 @@ class LLMClient:
             )
         url = self.cfg.get("openai_compat_url", "https://api.openai.com/v1/chat/completions")
         model = self.cfg.get("model", "gpt-4o-mini")
+        max_tokens = max(16, int(self.cfg.get("max_tokens", 512)))
         payload = {
             "model": model,
+            "max_tokens": max_tokens,
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
             "messages": [
@@ -597,9 +605,12 @@ class LLMClient:
             )
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 body = json.loads(r.read().decode("utf-8"))
-            raw = body["choices"][0]["message"]["content"]
+            choice0 = body["choices"][0]
+            raw = choice0["message"]["content"]
+            finish_reason = str(choice0.get("finish_reason", "")).lower()
             usage = body.get("usage", {})
             parsed = extract_json_object(raw)
+            err_type = "truncated" if finish_reason == "length" else ("invalid_json" if parsed is None else None)
             return LLMResponse(
                 raw_text=raw,
                 parsed_json=parsed,
@@ -608,7 +619,7 @@ class LLMClient:
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
                 prompt_tokens=int(usage.get("prompt_tokens", 0)),
                 completion_tokens=int(usage.get("completion_tokens", 0)),
-                error_type="invalid_json" if parsed is None else None,
+                error_type=err_type,
                 is_mock=False,
             )
         except Exception as e:
@@ -627,9 +638,10 @@ class LLMClient:
             )
         url = self.cfg.get("anthropic_url", "https://api.anthropic.com/v1/messages")
         model = self.cfg.get("model", "claude-3-5-haiku-latest")
+        max_tokens = max(16, int(self.cfg.get("max_tokens", 512)))
         payload = {
             "model": model,
-            "max_tokens": 300,
+            "max_tokens": max_tokens,
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }
@@ -648,8 +660,10 @@ class LLMClient:
                 body = json.loads(r.read().decode("utf-8"))
             blocks = body.get("content", [])
             raw = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+            stop_reason = str(body.get("stop_reason", "")).lower()
             usage = body.get("usage", {})
             parsed = extract_json_object(raw)
+            err_type = "truncated" if stop_reason == "max_tokens" else ("invalid_json" if parsed is None else None)
             return LLMResponse(
                 raw_text=raw,
                 parsed_json=parsed,
@@ -658,7 +672,7 @@ class LLMClient:
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
                 prompt_tokens=int(usage.get("input_tokens", 0)),
                 completion_tokens=int(usage.get("output_tokens", 0)),
-                error_type="invalid_json" if parsed is None else None,
+                error_type=err_type,
                 is_mock=False,
             )
         except Exception as e:
