@@ -46,6 +46,9 @@ class VillageMASManager:
         self.farmer_npc = farmer_npc
         self.miller_npc = miller_npc
         self.shopkeeper_npc = shopkeeper_npc
+        for npc_obj in (self.farmer_npc, self.miller_npc, self.shopkeeper_npc):
+            if npc_obj is not None:
+                npc_obj._speech_clock = clock
         self.world_state = world_state
         self.clock = clock
         self.autopilot_controller = autopilot_controller
@@ -188,14 +191,21 @@ class VillageMASManager:
         self.guardrails.blocked_count = 0
         self.guardrails.injection_blocked_count = 0
         self.guardrails.blocked_by_type.clear()
-        for npc_obj in (self.farmer_npc, self.miller_npc):
+        for npc_obj in (self.farmer_npc, self.miller_npc, self.shopkeeper_npc):
             if npc_obj is not None:
-                npc_obj.active_operator_queue = []
-                npc_obj.forced_goal = None
-                npc_obj.current_skill = None
-                npc_obj.status = "IDLE"
-                npc_obj.blocked_time = 0.0
-                npc_obj._disabled_worker = False
+                if hasattr(npc_obj, "clear_speech"):
+                    npc_obj.clear_speech()
+                npc_obj.expression_timer = 0.0
+                if npc_obj is self.shopkeeper_npc:
+                    npc_obj.expression = "rest"
+                else:
+                    npc_obj.expression = "idle"
+                    npc_obj.active_operator_queue = []
+                    npc_obj.forced_goal = None
+                    npc_obj.current_skill = None
+                    npc_obj.status = "IDLE"
+                    npc_obj.blocked_time = 0.0
+                    npc_obj._disabled_worker = False
         for ag in self.agents.values():
             ag.scenario = "DEFAULT"
             ag.replay_mode = False

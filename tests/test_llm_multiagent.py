@@ -1111,6 +1111,43 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         self.assertFalse(ok2)
         self.assertIn("sudah commit", msg2)
 
+    def test_25_reset_and_scenario_clear_stale_speech_and_sim_expiry(self):
+        """Batch 6 Langkah 2: reset_all & ganti skenario kosongkan balon lama; durasi balon ikut waktu simulasi."""
+        for npc_obj in (self.farmer, self.miller, self.shopkeeper):
+            npc_obj.say("Eskalasi T3 lama!", duration=12.0)
+            npc_obj.say("Menggiling gandum antrean!", duration=12.0)
+
+        self.mas.reset_all()
+        for npc_obj in (self.farmer, self.miller, self.shopkeeper):
+            self.assertIsNone(npc_obj.speech_text)
+            self.assertEqual(npc_obj.speech_queue, [])
+            self.assertEqual(npc_obj.speech_timer, 0.0)
+
+        # Pasang balon basi lalu ganti skenario ke Festival -> pekerja bersih & tak ada antrean balon lama
+        for npc_obj in (self.farmer, self.miller, self.shopkeeper):
+            npc_obj.say("Balon basi sebelum festival!", duration=10.0)
+        self.mas.start_festival_scenario()
+        self.assertIsNone(self.farmer.speech_text)
+        self.assertIsNone(self.miller.speech_text)
+        self.assertEqual(self.shopkeeper.speech_queue, [])
+        self.assertNotIn("Balon basi", self.shopkeeper.speech_text or "")
+
+        # Pasang balon basi lalu ganti ke Perang Harga -> pekerja bersih & setelah 4.5s sim semua balon habis
+        self.farmer.say("Balon sebelum PD!", duration=4.0)
+        self.miller.say("Balon miller sebelum PD!", duration=4.0)
+        self.mas.start_price_war_scenario(rounds=5)
+        self.assertIsNone(self.farmer.speech_text)
+        self.assertIsNone(self.miller.speech_text)
+        self.assertEqual(self.shopkeeper.speech_queue, [])
+        self.assertNotIn("Balon", self.shopkeeper.speech_text or "")
+
+        # Tambah balon berdurasi 4.0s pada pekerja lalu majukan simulasi 4.5s -> semua balon hilang
+        self.farmer.say("Uji durasi sim", duration=4.0)
+        self.clock.elapsed += 4.5
+        for npc_obj in (self.farmer, self.miller, self.shopkeeper):
+            npc_obj.update(0.05, clock=self.clock)
+            self.assertIsNone(npc_obj.speech_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -412,6 +412,62 @@ def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
     return pygame.Rect(bx, by, box_w, box_h)
 
 
+def _npc_clear_speech(npc: Any):
+    """Mengosongkan balon ucapan aktif dan antrean NPC."""
+    npc.speech_text = None
+    npc.speech_timer = 0.0
+    npc.speech_queue.clear()
+    npc._speech_expires_sim = None
+
+
+def _npc_say(npc: Any, text: str, duration: float = 4.0):
+    """Menampilkan speech bubble baru atau memasukkannya ke antrean NPC dengan patokan sim_time."""
+    clean = str(text or "").strip()[:60]
+    if not clean:
+        return
+    dur = max(0.2, float(duration))
+    if not npc.speech_text:
+        npc.speech_text = clean
+        npc.speech_timer = dur
+        clk = getattr(npc, "_speech_clock", None)
+        npc._speech_expires_sim = (float(clk.elapsed) + dur) if clk is not None else None
+    else:
+        npc.speech_queue.append((clean, dur))
+
+
+def _npc_advance_speech(npc: Any, dt: float, clock: Optional[Any] = None):
+    """Memajukan timer balon ucapan berdasarkan waktu simulasi (fallback dt bila tanpa clock)."""
+    if clock is not None:
+        npc._speech_clock = clock
+    clk = getattr(npc, "_speech_clock", None)
+    if not npc.speech_text:
+        npc._speech_expires_sim = None
+        return
+    expired = False
+    if clk is not None:
+        cur_t = float(clk.elapsed)
+        if getattr(npc, "_speech_expires_sim", None) is None:
+            npc._speech_expires_sim = cur_t + max(0.0, float(npc.speech_timer))
+        if cur_t >= npc._speech_expires_sim:
+            expired = True
+        else:
+            npc.speech_timer = max(0.0, npc._speech_expires_sim - cur_t)
+    elif npc.speech_timer > 0:
+        npc.speech_timer -= min(dt, 0.1)
+        if npc.speech_timer <= 0:
+            expired = True
+    if expired:
+        if npc.speech_queue:
+            nxt_txt, nxt_dur = npc.speech_queue.pop(0)
+            npc.speech_text = nxt_txt
+            npc.speech_timer = nxt_dur
+            npc._speech_expires_sim = (float(clk.elapsed) + nxt_dur) if clk is not None else None
+        else:
+            npc.speech_text = None
+            npc.speech_timer = 0.0
+            npc._speech_expires_sim = None
+
+
 class ShopkeeperNPC:
     """NPC Penjaga Toko statis/ringan di depan kios toko desa (non-solid, memakai hair_style bowlhair)."""
 
@@ -429,6 +485,8 @@ class ShopkeeperNPC:
         self.speech_text: Optional[str] = None
         self.speech_timer: float = 0.0
         self.speech_queue: List[Tuple[str, float]] = []
+        self._speech_clock: Optional[Any] = None
+        self._speech_expires_sim: Optional[float] = None
         self.status: str = "IDLE"
 
     def feet_hitbox(self) -> pygame.Rect:
@@ -438,29 +496,20 @@ class ShopkeeperNPC:
         hy = int(self.py + config.TILE_SIZE - h - 1)
         return pygame.Rect(hx, hy, w, h)
 
-    def say(self, text: str, duration: float = 4.0):
-        clean = str(text or "").strip()[:60]
-        if not clean:
-            return
-        if not self.speech_text:
-            self.speech_text = clean
-            self.speech_timer = duration
-        else:
-            self.speech_queue.append((clean, duration))
+    def clear_speech(self):
+        """Mengosongkan balon ucapan aktif dan antrean NPC."""
+        _npc_clear_speech(self)
 
-    def update(self, dt: float, **kwargs):
+    def say(self, text: str, duration: float = 4.0):
+        _npc_say(self, text, duration=duration)
+
+    def update(self, dt: float, clock: Optional[Any] = None, **kwargs):
         dt = min(dt, 0.1)
         if self.expression_timer > 0:
             self.expression_timer -= dt
             if self.expression_timer <= 0:
                 self.expression = ExpressionIcon.REST
-        if self.speech_timer > 0:
-            self.speech_timer -= dt
-            if self.speech_timer <= 0:
-                if self.speech_queue:
-                    self.speech_text, self.speech_timer = self.speech_queue.pop(0)
-                else:
-                    self.speech_text = None
+        _npc_advance_speech(self, dt, clock=clock)
 
     def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0,
              max_right: Optional[int] = None):
@@ -542,6 +591,8 @@ class HTNNPCAgent:
         self.speech_text: Optional[str] = None
         self.speech_timer: float = 0.0
         self.speech_queue: List[Tuple[str, float]] = []
+        self._speech_clock: Optional[Any] = None
+        self._speech_expires_sim: Optional[float] = None
         self.flour_delivered: int = 0
         self.crops_harvested: int = 0
         self.animals_fed_count: int = 0
@@ -550,16 +601,13 @@ class HTNNPCAgent:
         self._disabled_worker: bool = False
         self.callback_error_count: int = 0
 
+    def clear_speech(self):
+        """Mengosongkan balon ucapan aktif dan antrean NPC."""
+        _npc_clear_speech(self)
+
     def say(self, text: str, duration: float = 4.0):
         """Menampilkan speech bubble singkat di atas kepala NPC (maks. 60 karakter)."""
-        clean = str(text or "").strip()[:60]
-        if not clean:
-            return
-        if not self.speech_text:
-            self.speech_text = clean
-            self.speech_timer = duration
-        else:
-            self.speech_queue.append((clean, duration))
+        _npc_say(self, text, duration=duration)
 
     def set_goal(self, skill_name: str, clock: Optional[WorldClock] = None) -> Tuple[bool, str]:
         """Mengunci goal HTN spesifik dari luar (mis. LLMAgent). Mengabaikan bila sedang EXECUTING."""
@@ -758,13 +806,7 @@ class HTNNPCAgent:
             if self.expression_timer <= 0:
                 self.expression = ExpressionIcon.IDLE
 
-        if self.speech_timer > 0:
-            self.speech_timer -= dt
-            if self.speech_timer <= 0:
-                if self.speech_queue:
-                    self.speech_text, self.speech_timer = self.speech_queue.pop(0)
-                else:
-                    self.speech_text = None
+        _npc_advance_speech(self, dt, clock=clock)
 
         # Cek interaksi hero (chat jika hero dekat < 45px)
         if hero is not None and hasattr(hero, "px") and hasattr(hero, "py"):
