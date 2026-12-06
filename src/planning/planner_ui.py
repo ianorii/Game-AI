@@ -521,6 +521,22 @@ class UnifiedPlannerPanel:
         self._text_surf_cache: Dict[Tuple[int, str, Tuple[int, int, int]], pygame.Surface] = {}
         self._load_icons()
 
+    def warm_up(self, mas_manager: Optional[Any] = None):
+        """Memanaskan cache UIKit 9-slice dan glif/surface Tab 4 saat startup agar [F12] bebas stutter."""
+        from ui.kit import get_ui_kit
+        get_ui_kit().warm_up()
+        if mas_manager is not None:
+            prev_vis = self.visible
+            prev_tab = self.active_tab
+            try:
+                self.visible = True
+                self.active_tab = 4
+                dummy_surf = pygame.Surface((max(1024, self.rect.right + 10), max(768, self.rect.bottom + 10)), 0, 32)
+                self._draw_llm_mas_tab(dummy_surf, mas_manager)
+            finally:
+                self.visible = prev_vis
+                self.active_tab = prev_tab
+
     def _load_icons(self):
         icon_names = {
             "axe": "UI/axe.png",

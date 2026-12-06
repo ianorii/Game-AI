@@ -162,6 +162,25 @@ class UIKit:
         self._scaled_cache[key] = scaled
         return scaled
 
+    def warm_up(self):
+        """Memanaskan cache sprite LiteUI & ukuran 9-slice umum saat startup sebelum loop utama."""
+        for raw_name in (
+            "Panel.png",
+            "Title Panel 2.png",
+            "Slot.png",
+            "Progress Frame.png",
+            "Progress Bar.png",
+            "Toggle On.png",
+            "Toggle Off.png",
+        ):
+            self._load_raw(raw_name)
+        for sz in ((418, 532), (398, 86), (398, 68), (398, 114), (398, 38), (382, 22), (204, 30), (188, 30)):
+            self.get_nine_slice("Panel.png", sz, scale=1)
+            self.get_nine_slice("Title Panel 2.png", sz, scale=1)
+        self.get_nine_slice("Slot.png", (16, 16), scale=1)
+        self.get_scaled("Toggle On.png", scale=2)
+        self.get_scaled("Toggle Off.png", scale=2)
+
 
 _DEFAULT_KIT: Optional[UIKit] = None
 

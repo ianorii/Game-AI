@@ -73,6 +73,15 @@ class TestUIKit(unittest.TestCase):
         self.assertGreaterEqual(panel.font_tab4_body.get_height(), 13)
         self.assertGreaterEqual(panel.font_tab4_label.get_height(), 12)
 
+    def test_05_warm_up_populates_cache(self):
+        kit = UIKit()
+        self.assertEqual(len(kit._scaled_cache), 0)
+        kit.warm_up()
+        self.assertGreater(len(kit._scaled_cache), 10)
+        panel = UnifiedPlannerPanel()
+        panel.warm_up(mas_manager=None)
+        self.assertFalse(panel.visible)
+
 
 if __name__ == "__main__":
     unittest.main()

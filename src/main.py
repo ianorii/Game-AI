@@ -280,6 +280,7 @@ class Game:
             autopilot_controller=self.autopilot_controller,
             on_log=self.log,
         )
+        self.unified_panel.warm_up(mas_manager=self.mas_manager)
 
         # ---- Sistem Ketidakpastian & Bayesian Weather (Putaran 3) ----
         from decision.weather_manager import WeatherManager
