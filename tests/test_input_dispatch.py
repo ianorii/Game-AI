@@ -347,6 +347,17 @@ class TestInputDispatch(unittest.TestCase):
         self.assertEqual(g.hero.mana, mana0)
         self.assertEqual(g.hero.buff_turns, buff0)
 
+        # Toggle F9 lagi -> mode AUTO dengan active_action == CAST_BUFF TETAP meng-cast buff!
+        g.handle_event(key_event(pygame.K_F9, 0))
+        self.assertEqual(g.planner_mode, "AUTO")
+        active = g.plan_monitor.active_action()
+        self.assertIsNotNone(active)
+        if active.name == "CAST_BUFF":
+            for _ in range(15):
+                g.update(0.1)
+            self.assertEqual(g.hero.mana, mana0 - 1, "Mode AUTO harus tetap meng-cast CAST_BUFF")
+            self.assertGreater(g.hero.buff_turns, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
