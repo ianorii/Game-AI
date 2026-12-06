@@ -810,12 +810,13 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
             self.assertFalse(os.path.exists(no_write_dir))
             self.assertFalse(os.path.exists(no_write_logs))
 
-            # 7) --real-llm sukses ke server lokal -> file bernama provider+model + fallback_rate & json_valid_rate konsisten
+            # 7) --real-llm sukses ke server lokal -> file bernama provider+model+hints+run_id & fallback_rate/json_valid_rate konsisten
             os.environ["ANTHROPIC_API_KEY"] = "sk-ant-dummy-key-123"
             state["mode"] = "ok"
             summary = eval_llm_mas.run_real_llm_capture(n_runs=1, pd_rounds=1, out_dir=no_write_dir, log_dir=no_write_logs)
-            expected_file = os.path.join(no_write_dir, "eval_real_llm_anthropic_claude-test-model-x.json")
-            self.assertTrue(os.path.exists(expected_file))
+            res_path = summary["result_path"]
+            self.assertTrue(os.path.exists(res_path))
+            self.assertIn("eval_real_llm_anthropic_claude-test-model-x_hints-on_", os.path.basename(res_path))
             self.assertEqual(summary["total_calls"], 16)
             self.assertEqual(summary["json_valid_rate"], 1.0)
             self.assertEqual(summary["fallback_rate"], 0.0)
@@ -1280,6 +1281,62 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         # Pesan pasca-commit pada ronde r tetap terbaca di inbox wake ronde berikutnya
         r_msgs = {r: msgs for r, msgs in seen_inboxes if msgs}
         self.assertTrue(any("Post-commit msg R" in m for msgs in r_msgs.values() for m in msgs))
+
+    def test_30_real_llm_unique_filenames_never_overwrite(self):
+        """Batch 7 Langkah 4: berkas hasil/trace/episodik memuat hints + run_id & tidak menimpa berkas lama."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+        tools_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools"))
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import eval_llm_mas
+
+        class _SimpleOKHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                self.rfile.read(length)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                reply = json.dumps({"thought": "ok", "action": "get_state", "args": {}})
+                self.wfile.write(json.dumps({"content": [{"type": "text", "text": reply}], "usage": {"input_tokens": 10, "output_tokens": 5}}).encode("utf-8"))
+
+            def log_message(self, format, *args):
+                return
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _SimpleOKHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        mock_url = f"http://127.0.0.1:{srv.server_port}/v1/messages"
+        old_env = {k: os.environ.get(k) for k in ("LLM_PROVIDER", "LLM_MODEL", "ANTHROPIC_API_KEY", "LLM_ANTHROPIC_URL")}
+        out_dir = os.path.join(self.tmpdir.name, "uniq_out")
+        log_dir = os.path.join(self.tmpdir.name, "uniq_logs")
+        try:
+            os.environ["LLM_PROVIDER"] = "anthropic"
+            os.environ["LLM_MODEL"] = "claude-uniq-test"
+            os.environ["ANTHROPIC_API_KEY"] = "sk-ant-uniq"
+            os.environ["LLM_ANTHROPIC_URL"] = mock_url
+
+            s_on_1 = eval_llm_mas.run_real_llm_capture(n_runs=1, pd_rounds=1, pd_hints=True, run_id="same_id", out_dir=out_dir, log_dir=log_dir)
+            s_on_2 = eval_llm_mas.run_real_llm_capture(n_runs=1, pd_rounds=1, pd_hints=True, run_id="same_id", out_dir=out_dir, log_dir=log_dir)
+            s_off = eval_llm_mas.run_real_llm_capture(n_runs=1, pd_rounds=1, pd_hints=False, run_id="same_id", out_dir=out_dir, log_dir=log_dir)
+
+            self.assertNotEqual(s_on_1["result_path"], s_on_2["result_path"])
+            self.assertNotEqual(s_on_1["trace_path"], s_on_2["trace_path"])
+            self.assertNotEqual(s_on_1["episodic_path"], s_on_2["episodic_path"])
+            self.assertTrue(s_on_2["result_path"].endswith("_2.json"))
+            self.assertIn("_hints-on_", s_on_1["result_path"])
+            self.assertIn("_hints-off_", s_off["result_path"])
+            for s in (s_on_1, s_on_2, s_off):
+                self.assertTrue(os.path.exists(s["result_path"]))
+                self.assertTrue(os.path.exists(s["trace_path"]))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 if __name__ == "__main__":
