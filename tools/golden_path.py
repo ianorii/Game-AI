@@ -25,7 +25,7 @@ if SRC_DIR not in sys.path:
 
 import config
 from asset_loader import AssetManager
-from main import Game
+from main import Game, create_display
 
 
 def make_key_event(key: int, mod: int = 0) -> pygame.event.Event:
@@ -34,21 +34,31 @@ def make_key_event(key: int, mod: int = 0) -> pygame.event.Event:
 
 
 def save_game_screenshot(game: Game, out_path: str, size=(1280, 720)):
-    """Merender frame Game saat ini dan menyimpan PNG tajam tanpa masalah alpha 0."""
+    """Merender frame Game saat ini ke target 1280x720 dengan pillarbox 4:3 persis SDL SCALED."""
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     game.render()
     src_surf = game.screen
-    canvas = pygame.Surface(src_surf.get_size(), 0, 32)
-    canvas.fill((0, 0, 0))
-    canvas.blit(src_surf, (0, 0))
-    if size and canvas.get_size() != size:
-        canvas = pygame.transform.scale(canvas, size)
+    src_w, src_h = src_surf.get_size()
+    opaque = pygame.Surface((src_w, src_h), 0, 32)
+    opaque.fill((0, 0, 0))
+    opaque.blit(src_surf, (0, 0))
+    if size and (src_w, src_h) != size:
+        out_w, out_h = size
+        scale = min(out_w / src_w, out_h / src_h)
+        dst_w = int(round(src_w * scale))
+        dst_h = int(round(src_h * scale))
+        scaled = pygame.transform.scale(opaque, (dst_w, dst_h))
+        canvas = pygame.Surface((out_w, out_h), 0, 32)
+        canvas.fill((0, 0, 0))
+        canvas.blit(scaled, ((out_w - dst_w) // 2, (out_h - dst_h) // 2))
+    else:
+        canvas = opaque
     pygame.image.save(canvas, out_path)
 
 
 def run_golden_path(out_dir: str = os.path.join(ROOT_DIR, "docs", "audit", "golden")) -> int:
     pygame.init()
-    screen = pygame.display.set_mode(config.WINDOW_SIZE)
+    screen = create_display(False)
     assets = AssetManager()
 
     temp_dir = tempfile.TemporaryDirectory()
@@ -239,6 +249,10 @@ def run_golden_path(out_dir: str = os.path.join(ROOT_DIR, "docs", "audit", "gold
         "status": "OK",
         "steps_completed": 8,
         "sequence": ["F12", "1_Festival", "5_Fault", "2_PriceWar", "3_Injection", "4_Toggle", "R_Replay", "0_Reset"],
+        "display_driver": pygame.display.get_driver(),
+        "display_size": list(game.display.get_size()),
+        "screen_size": list(game.screen.get_size()),
+        "offscreen_opaque": bool(game._offscreen),
         "max_frame_ms": round(max_frame_ms, 2),
         "max_frame_stage": max_frame_stage,
         "max_steady_frame_ms": round(max_steady_frame_ms, 2),
