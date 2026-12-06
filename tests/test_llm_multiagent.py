@@ -1414,6 +1414,98 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
                 else:
                     os.environ[k] = v
 
+    def test_32_speech_bubble_lru_cache_64_and_stable_font_key(self):
+        """Batch 8: Cache surface balon LRU max 64 entri dengan font_key stabil (bukan id(font)), tanpa leak, hasil identik."""
+        import gc
+        import tracemalloc
+        import pygame
+        from planning import htn
+
+        pygame.init()
+        pygame.font.init()
+        screen = pygame.Surface((800, 600), pygame.SRCALPHA)
+        font_a = pygame.font.Font(None, 18)
+        font_b = pygame.font.Font(None, 18)
+        self.assertNotEqual(id(font_a), id(font_b))
+
+        htn._BUBBLE_SURFACE_CACHE.clear()
+        try:
+            # 1) Isi penuh sampai 64 entri terlebih dahulu agar baseline heap stabil
+            for i in range(64):
+                htn.draw_speech_bubble(screen, f"Warmup teks unik #{i}", 240, 200, font=font_a, max_right=592)
+            self.assertEqual(len(htn._BUBBLE_SURFACE_CACHE), 64)
+
+            gc.collect()
+            tracemalloc.start()
+            base_cur, _ = tracemalloc.get_traced_memory()
+
+            # Render 200 teks unik -> ukuran cache tetap <= 64 dan memori tidak membengkak
+            for i in range(200):
+                htn.draw_speech_bubble(
+                    screen,
+                    f"Dialog unik panjang ke-{i} untuk uji LRU cache",
+                    240,
+                    200,
+                    font=font_a,
+                    max_right=592,
+                )
+            gc.collect()
+            after_cur, _ = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+
+            self.assertLessEqual(len(htn._BUBBLE_SURFACE_CACHE), 64)
+            self.assertEqual(len(htn._BUBBLE_SURFACE_CACHE), 64)
+            # Delta memori Python setelah warmup 64 entri harus kecil (terbatas, bukan 200x objek cache)
+            self.assertLess(after_cur - base_cur, 128 * 1024)
+
+            # 2) Verifikasi urutan eviksi LRU sejati (hit memindahkan ke MRU, bukan FIFO)
+            htn._BUBBLE_SURFACE_CACHE.clear()
+            htn.draw_speech_bubble(screen, "lru-oldest-kept", 240, 200, font=font_a, max_right=592)
+            for i in range(63):
+                htn.draw_speech_bubble(screen, f"lru-fill-{i}", 240, 200, font=font_a, max_right=592)
+            self.assertEqual(len(htn._BUBBLE_SURFACE_CACHE), 64)
+
+            # Akses ulang "lru-oldest-kept" -> harus naik ke belakang (MRU)
+            htn.draw_speech_bubble(screen, "lru-oldest-kept", 240, 200, font=font_a, max_right=592)
+            # Tambah 1 teks baru -> "lru-fill-0" terdepak, bukan "lru-oldest-kept"
+            htn.draw_speech_bubble(screen, "lru-evictor", 240, 200, font=font_a, max_right=592)
+            cached_texts = [k[0] for k in htn._BUBBLE_SURFACE_CACHE.keys()]
+            self.assertEqual(len(cached_texts), 64)
+            self.assertIn("lru-oldest-kept", cached_texts)
+            self.assertNotIn("lru-fill-0", cached_texts)
+
+            # 3) Verifikasi kunci stabil tanpa id(font) + hasil render identik (cache miss vs hit vs uncached)
+            htn._BUBBLE_SURFACE_CACHE.clear()
+            sample = "Stok gandum cukup, mari kerjasama!"
+            s_miss = pygame.Surface((800, 600), pygame.SRCALPHA)
+            rect_miss = htn.draw_speech_bubble(s_miss, sample, 240, 200, font=font_a, max_right=592)
+            self.assertIsNotNone(rect_miss)
+            self.assertEqual(len(htn._BUBBLE_SURFACE_CACHE), 1)
+            only_key = next(iter(htn._BUBBLE_SURFACE_CACHE.keys()))
+            self.assertNotIn(id(font_a), only_key)
+            self.assertIsInstance(only_key[1], tuple)
+
+            # Pakai instance font berbeda (font_b) dengan spesifikasi sama -> wajib cache hit
+            s_hit = pygame.Surface((800, 600), pygame.SRCALPHA)
+            rect_hit = htn.draw_speech_bubble(s_hit, sample, 240, 200, font=font_b, max_right=592)
+            self.assertEqual(len(htn._BUBBLE_SURFACE_CACHE), 1)
+            self.assertEqual(rect_miss, rect_hit)
+            self.assertEqual(
+                pygame.image.tobytes(s_miss, "RGBA"),
+                pygame.image.tobytes(s_hit, "RGBA"),
+            )
+
+            # Bandingkan juga dengan render segar setelah cache dibersihkan
+            htn._BUBBLE_SURFACE_CACHE.clear()
+            s_fresh = pygame.Surface((800, 600), pygame.SRCALPHA)
+            htn.draw_speech_bubble(s_fresh, sample, 240, 200, font=font_b, max_right=592)
+            self.assertEqual(
+                pygame.image.tobytes(s_hit, "RGBA"),
+                pygame.image.tobytes(s_fresh, "RGBA"),
+            )
+        finally:
+            htn._BUBBLE_SURFACE_CACHE.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

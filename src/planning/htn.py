@@ -10,6 +10,7 @@ Implementasi SHOP-style Total-Order Forward Decomposition dengan Backtracking:
      dan status expression icon (working, confused, chat, rest).
 """
 
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import List, Dict, Set, Tuple, Optional, Any, Callable
 import logging
@@ -330,13 +331,24 @@ def _get_9slice_tiles():
 
 
 _BUBBLE_FONT_CACHE: Optional[Any] = None
-
-
-_BUBBLE_FONT_CACHE: Optional[Any] = None
-_BUBBLE_SURFACE_CACHE: Dict[Tuple[str, int, int], Any] = {}
+_BUBBLE_SURFACE_CACHE_MAX: int = 64
+_BUBBLE_SURFACE_CACHE: "OrderedDict[Tuple[str, Tuple[Any, ...], int], Any]" = OrderedDict()
 _NPC_NAME_FONT_CACHE: Optional[Any] = None
 _NPC_NAME_SURF_CACHE: Dict[Tuple[str, Tuple[int, int, int]], Any] = {}
 _NPC_SHADOW_SURF_CACHE: Optional[Any] = None
+
+
+def _bubble_font_key(font_obj: Any) -> Tuple[Any, ...]:
+    """Kunci font stabil untuk cache balon (tanpa id(font) yang rawan alamat ulang)."""
+    return (
+        getattr(font_obj, "name", None),
+        font_obj.get_height() if hasattr(font_obj, "get_height") else 0,
+        font_obj.get_ascent() if hasattr(font_obj, "get_ascent") else 0,
+        font_obj.get_linesize() if hasattr(font_obj, "get_linesize") else 0,
+        bool(font_obj.get_bold()) if hasattr(font_obj, "get_bold") else False,
+        bool(font_obj.get_italic()) if hasattr(font_obj, "get_italic") else False,
+        font_obj.size("Mg")[0] if hasattr(font_obj, "size") else 0,
+    )
 
 
 def _get_npc_name_surf(name: str, color: Tuple[int, int, int]) -> Any:
@@ -395,9 +407,11 @@ def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
     right_edge = (sw - 4) if max_right is None else min(sw - 4, int(max_right))
     eff_max_width = max(60, min(max_width, max(60, right_edge - 4)))
 
-    cache_key = (str(text), id(f), eff_max_width)
+    cache_key = (str(text), _bubble_font_key(f), eff_max_width)
     surf = _BUBBLE_SURFACE_CACHE.get(cache_key)
-    if surf is None:
+    if surf is not None:
+        _BUBBLE_SURFACE_CACHE.move_to_end(cache_key)
+    else:
         # Bungkus teks maksimal 2 baris agar muat dalam eff_max_width
         words = str(text).strip().split()
         lines: List[str] = []
@@ -461,8 +475,8 @@ def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
             surf.blit(ts, ((box_w - ts.get_width()) // 2, ty))
             ty += line_h + 1
 
-        if len(_BUBBLE_SURFACE_CACHE) >= 64:
-            _BUBBLE_SURFACE_CACHE.pop(next(iter(_BUBBLE_SURFACE_CACHE)))
+        while len(_BUBBLE_SURFACE_CACHE) >= _BUBBLE_SURFACE_CACHE_MAX:
+            _BUBBLE_SURFACE_CACHE.popitem(last=False)
         _BUBBLE_SURFACE_CACHE[cache_key] = surf
 
     box_w, box_h = surf.get_size()
