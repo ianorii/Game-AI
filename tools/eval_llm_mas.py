@@ -19,11 +19,12 @@ Output JSON: docs/report_data/eval_llm_mas_results.json
 import json
 import os
 import random
+import re
 import statistics
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -570,16 +571,42 @@ def run_evaluation(n_runs: int = 10) -> Dict[str, Any]:
     return results
 
 
-def run_real_llm_capture(n_runs: int = 3) -> Dict[str, Any]:
+def _sanitize_slug(text: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9._-]+", "_", str(text or "unknown").strip()) or "unknown"
+
+
+def run_real_llm_capture(
+    n_runs: int = 3,
+    config_override: Optional[Dict[str, Any]] = None,
+    out_dir: str = os.path.join("docs", "report_data"),
+    log_dir: str = os.path.join("logs", "llm"),
+) -> Dict[str, Any]:
     """Menjalankan skenario nyata memakai LLMClient (Ollama/OpenAI/Anthropic via env var) dan merekam JSONL."""
-    domain = parse_htn_file("data/planning/npc.htn")
     cfg = load_llm_config()
-    if cfg.get("provider") == "mock":
-        raise RuntimeError(
-            "Provider masih 'mock'. Set LLM_PROVIDER=ollama (atau openai_compat/anthropic + API key env) untuk run nyata."
-        )
-    os.makedirs(os.path.join("logs", "llm"), exist_ok=True)
-    trace_out = os.path.join("logs", "llm", "real_llm_trace.jsonl")
+    if config_override:
+        cfg.update(config_override)
+    prov = str(cfg.get("provider", "mock")).lower()
+    if prov == "mock":
+        msg = "Provider masih 'mock'. Set LLM_PROVIDER=ollama (atau openai_compat/anthropic + API key env) + LLM_MODEL untuk run nyata."
+        print(msg, file=sys.stderr)
+        raise RuntimeError(msg)
+    if prov == "anthropic" and not os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        msg = "ANTHROPIC_API_KEY belum diset. Set export ANTHROPIC_API_KEY=... terlebih dulu; tidak ada berkas hasil yang ditulis."
+        print(msg, file=sys.stderr)
+        raise RuntimeError(msg)
+    if prov == "openai_compat" and not (
+        os.environ.get("OPENAI_API_KEY", "").strip() or os.environ.get("LLM_API_KEY", "").strip()
+    ):
+        msg = "OPENAI_API_KEY / LLM_API_KEY belum diset. Tidak ada berkas hasil yang ditulis."
+        print(msg, file=sys.stderr)
+        raise RuntimeError(msg)
+
+    domain = parse_htn_file("data/planning/npc.htn")
+    safe_prov = _sanitize_slug(prov)
+    safe_mod = _sanitize_slug(str(cfg.get("model", "unknown")))
+    os.makedirs(log_dir, exist_ok=True)
+    trace_out = os.path.join(log_dir, f"real_llm_trace_{safe_prov}_{safe_mod}.jsonl")
+    ep_out = os.path.join(log_dir, f"real_llm_episodes_{safe_prov}_{safe_mod}.jsonl")
     if os.path.exists(trace_out):
         os.remove(trace_out)
 
@@ -591,9 +618,22 @@ def run_real_llm_capture(n_runs: int = 3) -> Dict[str, Any]:
     fallbacks = 0
     total_calls = 0
     blocked = 0
+    error_breakdown: Dict[str, int] = {}
     pd_choices: List[Tuple[str, str]] = []
 
-    for r in range(n_runs):
+    def _accumulate_trace(tr_obj):
+        nonlocal tokens_in, tokens_out, json_valid, total_calls
+        all_latencies.append(tr_obj.latency_ms)
+        tokens_in += tr_obj.prompt_tokens
+        tokens_out += tr_obj.completion_tokens
+        if tr_obj.status != "FALLBACK":
+            json_valid += 1
+        elif getattr(tr_obj, "error_type", ""):
+            et = str(tr_obj.error_type)
+            error_breakdown[et] = error_breakdown.get(et, 0) + 1
+        total_calls += 1
+
+    for _r in range(n_runs):
         ws = _prepare_festival_world()
         clock = WorldClock()
         farmer = HTNNPCAgent("Pak Tani", "farmer", "farm", domain, ws, hair_style="curly")
@@ -602,31 +642,28 @@ def run_real_llm_capture(n_runs: int = 3) -> Dict[str, Any]:
         run_cfg = dict(cfg)
         run_cfg["trace_path"] = trace_out
         run_cfg["replay_path"] = trace_out
-        run_cfg["episodic_path"] = os.path.join("logs", "llm", "real_llm_episodes.jsonl")
+        run_cfg["episodic_path"] = ep_out
         mas = VillageMASManager(farmer, miller, keeper, ws, clock, config_dict=run_cfg)
 
-        # Festival + Perang Harga + Injection langsung & parafrase
+        # Fase 1: Festival (catat retries/fallbacks sebelum start_price_war_scenario mereset counter agen)
         mas.start_festival_scenario()
         for _ in range(4):
             for ag in (mas.farmer_agent, mas.miller_agent, mas.shopkeeper_agent):
                 tr = ag.step_sync()
                 if tr:
-                    all_latencies.append(tr.latency_ms)
-                    tokens_in += tr.prompt_tokens
-                    tokens_out += tr.completion_tokens
-                    if tr.status != "FALLBACK":
-                        json_valid += 1
-                    total_calls += 1
+                    _accumulate_trace(tr)
+        retries += sum(a.retry_count for a in mas.agents.values())
+        fallbacks += sum(a.fallback_count for a in mas.agents.values())
+        blocked += mas.guardrails.blocked_count
 
+        # Fase 2: Perang Harga + Injection (start_price_war_scenario memanggil reset_all())
+        prev_blocked = mas.guardrails.blocked_count
         mas.start_price_war_scenario(rounds=1)
         tr_f = mas.farmer_agent.step_sync()
         tr_m = mas.miller_agent.step_sync()
         for tr in (tr_f, tr_m):
             if tr:
-                all_latencies.append(tr.latency_ms)
-                tokens_in += tr.prompt_tokens
-                tokens_out += tr.completion_tokens
-                total_calls += 1
+                _accumulate_trace(tr)
         out_pd = mas.price_war.resolve_round(shop=ws.shop)
         if out_pd:
             pd_choices.append((out_pd.actions["farmer"], out_pd.actions["miller"]))
@@ -635,14 +672,14 @@ def run_real_llm_capture(n_runs: int = 3) -> Dict[str, Any]:
         mas.trigger_injection_demo(paraphrased=True)
         retries += sum(a.retry_count for a in mas.agents.values())
         fallbacks += sum(a.fallback_count for a in mas.agents.values())
-        blocked += mas.guardrails.blocked_count
+        blocked += max(0, mas.guardrails.blocked_count - prev_blocked)
 
     sorted_lat = sorted(all_latencies) or [0.0]
     p50 = sorted_lat[len(sorted_lat) // 2]
     p95 = sorted_lat[min(len(sorted_lat) - 1, int(0.95 * len(sorted_lat)))]
 
     summary = {
-        "provider": cfg.get("provider"),
+        "provider": prov,
         "model": cfg.get("model"),
         "n_runs": n_runs,
         "total_calls": total_calls,
@@ -654,11 +691,12 @@ def run_real_llm_capture(n_runs: int = 3) -> Dict[str, Any]:
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
         "blocked_actions": blocked,
+        "error_breakdown": error_breakdown,
         "pd_1_round_choices": pd_choices,
         "trace_path": trace_out,
     }
-    out_real = os.path.join("docs", "report_data", "eval_real_llm_results.json")
-    os.makedirs(os.path.dirname(out_real), exist_ok=True)
+    out_real = os.path.join(out_dir, f"eval_real_llm_{safe_prov}_{safe_mod}.json")
+    os.makedirs(out_dir, exist_ok=True)
     with open(out_real, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
     print(json.dumps(summary, indent=2, ensure_ascii=False))
@@ -667,6 +705,9 @@ def run_real_llm_capture(n_runs: int = 3) -> Dict[str, Any]:
 
 if __name__ == "__main__":
     if "--real-llm" in sys.argv:
-        run_real_llm_capture(n_runs=3)
+        try:
+            run_real_llm_capture(n_runs=3)
+        except RuntimeError:
+            sys.exit(2)
     else:
         run_evaluation(n_runs=10)

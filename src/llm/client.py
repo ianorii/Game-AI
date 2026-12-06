@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -57,6 +58,13 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
         cfg["openai_compat_url"] = (os.environ.get("LLM_OPENAI_URL") or os.environ.get("OPENAI_BASE_URL")).strip()
     if os.environ.get("LLM_OLLAMA_URL"):
         cfg["ollama_url"] = os.environ["LLM_OLLAMA_URL"].strip()
+    if os.environ.get("LLM_ANTHROPIC_URL"):
+        cfg["anthropic_url"] = os.environ["LLM_ANTHROPIC_URL"].strip()
+    if os.environ.get("LLM_TIMEOUT_SEC"):
+        try:
+            cfg["timeout_sec"] = float(os.environ["LLM_TIMEOUT_SEC"].strip())
+        except Exception as exc:
+            logger.warning("LLM_TIMEOUT_SEC tidak valid (%s): %s", os.environ.get("LLM_TIMEOUT_SEC"), exc)
     return cfg
 
 
@@ -71,6 +79,8 @@ class LLMResponse:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     error: Optional[str] = None
+    error_type: Optional[str] = None
+    http_status: Optional[int] = None
     is_mock: bool = False
     is_replay: bool = False
     replay_diverged: bool = False
@@ -148,6 +158,9 @@ class TraceRecorder:
             "latency_ms": round(response.latency_ms, 2),
             "prompt_tokens": response.prompt_tokens,
             "completion_tokens": response.completion_tokens,
+            "error": response.error,
+            "error_type": response.error_type,
+            "http_status": response.http_status,
         }
         try:
             with open(self.path, "a", encoding="utf-8") as f:
@@ -454,6 +467,66 @@ class LLMClient:
             )
         return resp
 
+    def _classify_request_error(self, provider: str, model: str, timeout: float,
+                                elapsed_ms: float, exc: Exception) -> LLMResponse:
+        """Membedakan auth/HTTP status, rate-limit, timeout, dan error jaringan tanpa membocorkan API key/header."""
+        http_status: Optional[int] = None
+        if isinstance(exc, urllib.error.HTTPError):
+            http_status = int(getattr(exc, "code", 0) or 0)
+            body_snip = ""
+            try:
+                body_raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+                body_snip = re.sub(r"sk-[A-Za-z0-9_-]+", "[REDACTED]", body_raw).strip()[:120]
+            except Exception as read_exc:
+                logger.warning("Gagal membaca body HTTPError %s (%s): %s", provider, http_status, read_exc)
+            finally:
+                try:
+                    exc.close()
+                except Exception as close_exc:
+                    logger.warning("Gagal menutup stream HTTPError: %s", close_exc)
+            if http_status in (401, 403):
+                err_type = "auth"
+            elif http_status == 429:
+                err_type = "rate_limit"
+            else:
+                err_type = "http_error"
+            msg = f"{provider} HTTP {http_status}" + (f": {body_snip}" if body_snip else "")
+            return LLMResponse(
+                raw_text="",
+                provider=provider,
+                model=model,
+                latency_ms=elapsed_ms,
+                error=msg,
+                error_type=err_type,
+                http_status=http_status,
+                is_mock=False,
+            )
+
+        reason_obj = getattr(exc, "reason", None)
+        is_timeout = isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(
+            reason_obj, (TimeoutError, socket.timeout)
+        ) or ("timed out" in str(exc).lower())
+        if is_timeout:
+            return LLMResponse(
+                raw_text="",
+                provider=provider,
+                model=model,
+                latency_ms=elapsed_ms,
+                error=f"{provider} timeout ({timeout}s): {exc}",
+                error_type="timeout",
+                is_mock=False,
+            )
+
+        return LLMResponse(
+            raw_text="",
+            provider=provider,
+            model=model,
+            latency_ms=elapsed_ms,
+            error=f"{provider} network error: {exc}",
+            error_type="network",
+            is_mock=False,
+        )
+
     def _call_ollama(self, system_prompt: str, user_prompt: str, timeout: float) -> LLMResponse:
         t0 = time.perf_counter()
         url = self.cfg.get("ollama_url", "http://localhost:11434/api/chat")
@@ -478,31 +551,32 @@ class LLMClient:
                 body = json.loads(r.read().decode("utf-8"))
             raw = body.get("message", {}).get("content", "")
             lat = (time.perf_counter() - t0) * 1000.0
+            parsed = extract_json_object(raw)
             return LLMResponse(
                 raw_text=raw,
-                parsed_json=extract_json_object(raw),
+                parsed_json=parsed,
                 provider="ollama",
                 model=model,
                 latency_ms=lat,
                 prompt_tokens=int(body.get("prompt_eval_count", len(user_prompt) // 4)),
                 completion_tokens=int(body.get("eval_count", len(raw) // 4)),
+                error_type="invalid_json" if parsed is None else None,
                 is_mock=False,
             )
         except Exception as e:
-            return LLMResponse(
-                raw_text="",
-                provider="ollama",
-                model=model,
-                latency_ms=(time.perf_counter() - t0) * 1000.0,
-                error=f"Ollama error: {e}",
-                is_mock=False,
-            )
+            return self._classify_request_error("ollama", model, timeout, (time.perf_counter() - t0) * 1000.0, e)
 
     def _call_openai_compat(self, system_prompt: str, user_prompt: str, timeout: float) -> LLMResponse:
         t0 = time.perf_counter()
         api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY") or ""
         if not api_key:
-            return LLMResponse(raw_text="", provider="openai_compat", model=self.model, error="OPENAI_API_KEY / LLM_API_KEY belum diset")
+            return LLMResponse(
+                raw_text="",
+                provider="openai_compat",
+                model=self.model,
+                error="OPENAI_API_KEY / LLM_API_KEY belum diset",
+                error_type="missing_key",
+            )
         url = self.cfg.get("openai_compat_url", "https://api.openai.com/v1/chat/completions")
         model = self.cfg.get("model", "gpt-4o-mini")
         payload = {
@@ -525,25 +599,32 @@ class LLMClient:
                 body = json.loads(r.read().decode("utf-8"))
             raw = body["choices"][0]["message"]["content"]
             usage = body.get("usage", {})
+            parsed = extract_json_object(raw)
             return LLMResponse(
                 raw_text=raw,
-                parsed_json=extract_json_object(raw),
+                parsed_json=parsed,
                 provider="openai_compat",
                 model=model,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
                 prompt_tokens=int(usage.get("prompt_tokens", 0)),
                 completion_tokens=int(usage.get("completion_tokens", 0)),
+                error_type="invalid_json" if parsed is None else None,
                 is_mock=False,
             )
         except Exception as e:
-            return LLMResponse(raw_text="", provider="openai_compat", model=model,
-                               latency_ms=(time.perf_counter() - t0) * 1000.0, error=f"OpenAI error: {e}")
+            return self._classify_request_error("openai_compat", model, timeout, (time.perf_counter() - t0) * 1000.0, e)
 
     def _call_anthropic(self, system_prompt: str, user_prompt: str, timeout: float) -> LLMResponse:
         t0 = time.perf_counter()
         api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         if not api_key:
-            return LLMResponse(raw_text="", provider="anthropic", model=self.model, error="ANTHROPIC_API_KEY belum diset")
+            return LLMResponse(
+                raw_text="",
+                provider="anthropic",
+                model=self.model,
+                error="ANTHROPIC_API_KEY belum diset",
+                error_type="missing_key",
+            )
         url = self.cfg.get("anthropic_url", "https://api.anthropic.com/v1/messages")
         model = self.cfg.get("model", "claude-3-5-haiku-latest")
         payload = {
@@ -568,17 +649,18 @@ class LLMClient:
             blocks = body.get("content", [])
             raw = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
             usage = body.get("usage", {})
+            parsed = extract_json_object(raw)
             return LLMResponse(
                 raw_text=raw,
-                parsed_json=extract_json_object(raw),
+                parsed_json=parsed,
                 provider="anthropic",
                 model=model,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
                 prompt_tokens=int(usage.get("input_tokens", 0)),
                 completion_tokens=int(usage.get("output_tokens", 0)),
+                error_type="invalid_json" if parsed is None else None,
                 is_mock=False,
             )
         except Exception as e:
-            return LLMResponse(raw_text="", provider="anthropic", model=model,
-                               latency_ms=(time.perf_counter() - t0) * 1000.0, error=f"Anthropic error: {e}")
+            return self._classify_request_error("anthropic", model, timeout, (time.perf_counter() - t0) * 1000.0, e)
 

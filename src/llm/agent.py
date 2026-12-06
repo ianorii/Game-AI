@@ -44,6 +44,8 @@ class TraceEntry:
     prompt_chars: int = 0
     error_count: int = 0
     error_reason: str = ""
+    error_type: str = ""
+    http_status: Optional[int] = None
 
 
 AgentTrace = TraceEntry
@@ -106,6 +108,7 @@ class LLMAgent:
         self._last_wake_sig: Optional[tuple] = None
         self._last_wake_reason: str = "decision"
         self._json_repair_attempts: int = 0
+        self._in_step_sync: bool = False
         self._decision_start_wall: float = 0.0
         self.retry_pending: Optional[str] = None
         self.replay_player: Optional[TracePlayer] = None
@@ -330,34 +333,38 @@ class LLMAgent:
         """Eksekusi sinkron 1 siklus (termasuk immediate retry maks 1x bila JSON/pre-action ditolak)."""
         self._json_repair_attempts = 0
         self._decision_start_wall = time.monotonic()
-        obs = self.build_observation()
-        sys_p, usr_p, lessons = self._assemble_prompts(obs, error_hint=self.retry_pending)
-        self.retry_pending = None
-        self.prompt_chars_history.append(len(sys_p) + len(usr_p))
-        if self.replay_mode and self.replay_player is not None:
-            resp = self.replay_player.next_for(self.name, context_hash=compute_context_hash(obs)) or self.client.mock.generate(self.name, self.role, obs, lessons)
-        else:
-            self.calls_count += 1
-            self.decision_calls += 1
-            resp = self.client.complete(self.name, self.role, sys_p, usr_p, obs, lessons=lessons)
-        tr = self._apply_response(resp, obs)
-        # Jika memicu repair retry langsung di mode sinkron & masih dalam budget
-        if self.retry_pending and not self.replay_mode and self._json_repair_attempts <= 1:
-            obs2 = self.build_observation()
-            sys_p2, usr_p2, lessons2 = self._assemble_prompts(obs2, error_hint=self.retry_pending)
+        self._in_step_sync = True
+        try:
+            obs = self.build_observation()
+            sys_p, usr_p, lessons = self._assemble_prompts(obs, error_hint=self.retry_pending)
             self.retry_pending = None
-            self.prompt_chars_history.append(len(sys_p2) + len(usr_p2))
-            self.calls_count += 1
-            self.retry_calls += 1
-            resp2 = self.client.complete(self.name, self.role, sys_p2, usr_p2, obs2, lessons=lessons2)
-            tr = self._apply_response(resp2, obs2)
-        return tr
+            self.prompt_chars_history.append(len(sys_p) + len(usr_p))
+            if self.replay_mode and self.replay_player is not None:
+                resp = self.replay_player.next_for(self.name, context_hash=compute_context_hash(obs)) or self.client.mock.generate(self.name, self.role, obs, lessons)
+            else:
+                self.calls_count += 1
+                self.decision_calls += 1
+                resp = self.client.complete(self.name, self.role, sys_p, usr_p, obs, lessons=lessons)
+            tr = self._apply_response(resp, obs)
+            # Jika memicu repair retry langsung di mode sinkron & masih dalam budget
+            if self.retry_pending and not self.replay_mode and self._json_repair_attempts <= 1:
+                obs2 = self.build_observation()
+                sys_p2, usr_p2, lessons2 = self._assemble_prompts(obs2, error_hint=self.retry_pending)
+                self.retry_pending = None
+                self.prompt_chars_history.append(len(sys_p2) + len(usr_p2))
+                self.calls_count += 1
+                self.retry_calls += 1
+                resp2 = self.client.complete(self.name, self.role, sys_p2, usr_p2, obs2, lessons=lessons2)
+                tr = self._apply_response(resp2, obs2)
+            return tr
+        finally:
+            self._in_step_sync = False
 
     def _schedule_immediate_retry_async(self, repair_hint: str, obs: Dict[str, Any]):
         """Menjalankan 1x repair retry langsung secara non-blocking dalam anggaran 8s & max_steps."""
         self.retry_count += 1
         self.retry_pending = repair_hint
-        if self.replay_mode or self.client.provider == "mock":
+        if self._in_step_sync or self.replay_mode or self.client.provider == "mock":
             return
         if (time.monotonic() - self._decision_start_wall) >= 8.0:
             return
@@ -394,6 +401,8 @@ class LLMAgent:
         # Kasus A: JSON rusak atau schema invalid -> Retry langsung maks 1x dengan repair prompt!
         if payload is None or not isinstance(payload.get("action"), str):
             err_detail = f"Output '{resp.raw_text[:80]}' bukan JSON valid {{thought, action, args}}."
+            if not getattr(resp, "error_type", None):
+                resp.error_type = "invalid_json"
             self.record_error(err_detail)
             if self._json_repair_attempts == 0 and self.steps_in_cycle < self.guardrails.max_steps_per_cycle and not self.replay_mode:
                 self._json_repair_attempts += 1
@@ -524,6 +533,8 @@ class LLMAgent:
     def _record_trace(self, sim_t: float, thought: str, action: str, args: Dict[str, Any],
                       obs_text: str, resp: LLMResponse, status: str) -> TraceEntry:
         last_err = resp.error or (self.error_reasons[-1] if self.error_reasons else "")
+        err_type = getattr(resp, "error_type", None) or ""
+        http_status = getattr(resp, "http_status", None)
         entry = TraceEntry(
             sim_time=sim_t,
             mode_label=self.mode_label,
@@ -538,6 +549,8 @@ class LLMAgent:
             prompt_chars=self.prompt_chars_history[-1] if self.prompt_chars_history else 0,
             error_count=self.total_error_count(),
             error_reason=str(last_err)[:120],
+            error_type=str(err_type),
+            http_status=http_status,
         )
         self.traces.append(entry)
         if len(self.traces) > 20:

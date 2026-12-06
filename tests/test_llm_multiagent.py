@@ -637,6 +637,153 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         self.assertGreaterEqual(self.mas.shopkeeper_agent.total_error_count(), 1)
         self.assertTrue(any("trigger_replan" in msg for msg in cm_coord.output))
 
+    def test_18_real_llm_client_http_smoke_and_fail_fast(self):
+        """Langkah 3 Batch 3: smoke test server HTTP lokal (200/401/429/timeout/JSON rusak) + fail-fast --real-llm."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+        from llm.client import load_llm_config
+
+        state = {"mode": "ok", "seen_headers": {}, "seen_body": {}, "calls": 0}
+
+        class _MockAnthropicHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw_req = self.rfile.read(length).decode("utf-8")
+                state["calls"] += 1
+                state["seen_headers"] = {k.lower(): v for k, v in self.headers.items()}
+                state["seen_body"] = json.loads(raw_req)
+                mode = state["mode"]
+                if mode == "401":
+                    self.send_response(401)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"invalid x-api-key sk-ant-secret-token"}}')
+                elif mode == "429":
+                    self.send_response(429)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"rate limit exceeded"}}')
+                elif mode == "timeout":
+                    time.sleep(0.35)
+                    try:
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(b"{}")
+                    except OSError:
+                        return
+                elif mode == "bad_json":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    body = {"content": [{"type": "text", "text": "bukan json {{{ sama sekali"}], "usage": {"input_tokens": 10, "output_tokens": 5}}
+                    self.wfile.write(json.dumps(body).encode("utf-8"))
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    reply = json.dumps({"thought": "cek stok", "action": "get_state", "args": {}})
+                    body = {"content": [{"type": "text", "text": reply}], "usage": {"input_tokens": 42, "output_tokens": 11}}
+                    self.wfile.write(json.dumps(body).encode("utf-8"))
+
+            def log_message(self, format, *args):
+                return
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _MockAnthropicHandler)
+        srv_thr = threading.Thread(target=srv.serve_forever, daemon=True)
+        srv_thr.start()
+        mock_url = f"http://127.0.0.1:{srv.server_port}/v1/messages"
+
+        old_env = {k: os.environ.get(k) for k in ("LLM_PROVIDER", "LLM_MODEL", "ANTHROPIC_API_KEY", "LLM_ANTHROPIC_URL", "LLM_TIMEOUT_SEC")}
+        try:
+            os.environ["LLM_PROVIDER"] = "anthropic"
+            os.environ["LLM_MODEL"] = "claude-test-model-x"
+            os.environ["LLM_ANTHROPIC_URL"] = mock_url
+            os.environ["LLM_TIMEOUT_SEC"] = "0.15"
+            os.environ["ANTHROPIC_API_KEY"] = "sk-ant-dummy-key-123"
+
+            cfg = load_llm_config()
+            self.assertEqual(cfg["provider"], "anthropic")
+            self.assertEqual(cfg["model"], "claude-test-model-x")
+            cfg["trace_path"] = os.path.join(self.tmpdir.name, "http_trace.jsonl")
+            cfg["replay_path"] = cfg["trace_path"]
+            cfg["episodic_path"] = os.path.join(self.tmpdir.name, "http_ep.jsonl")
+            mas_http = VillageMASManager(self.farmer, self.miller, self.shopkeeper, self.ws, self.clock, config_dict=cfg)
+            ag = mas_http.farmer_agent
+
+            # 1) Jalur sukses (200) + cek header & bentuk body Anthropic
+            state["mode"] = "ok"
+            tr_ok = ag.step_sync()
+            self.assertEqual(tr_ok.status, "OK")
+            self.assertEqual(tr_ok.prompt_tokens, 42)
+            self.assertEqual(tr_ok.completion_tokens, 11)
+            self.assertEqual(state["seen_headers"].get("x-api-key"), "sk-ant-dummy-key-123")
+            self.assertEqual(state["seen_headers"].get("anthropic-version"), "2023-06-01")
+            self.assertEqual(state["seen_body"].get("model"), "claude-test-model-x")
+            self.assertIn("system", state["seen_body"])
+            self.assertEqual(state["seen_body"]["messages"][0]["role"], "user")
+
+            # 2) HTTP 401 -> fallback, error_type='auth', http_status=401, key tidak bocor
+            state["mode"] = "401"
+            tr_401 = ag.step_sync()
+            self.assertEqual(tr_401.status, "FALLBACK")
+            self.assertEqual(tr_401.error_type, "auth")
+            self.assertEqual(tr_401.http_status, 401)
+            self.assertNotIn("sk-ant-dummy-key-123", tr_401.error_reason)
+            self.assertNotIn("sk-ant-secret-token", tr_401.error_reason)
+
+            # 3) HTTP 429 -> fallback, error_type='rate_limit', http_status=429
+            state["mode"] = "429"
+            tr_429 = ag.step_sync()
+            self.assertEqual(tr_429.status, "FALLBACK")
+            self.assertEqual(tr_429.error_type, "rate_limit")
+            self.assertEqual(tr_429.http_status, 429)
+
+            # 4) Timeout -> fallback, error_type='timeout'
+            state["mode"] = "timeout"
+            tr_to = ag.step_sync()
+            self.assertEqual(tr_to.status, "FALLBACK")
+            self.assertEqual(tr_to.error_type, "timeout")
+
+            # 5) JSON rusak -> retry lalu fallback tanpa crash, error_type='invalid_json'
+            state["mode"] = "bad_json"
+            tr_bad = ag.step_sync()
+            self.assertEqual(tr_bad.status, "FALLBACK")
+            self.assertEqual(tr_bad.error_type, "invalid_json")
+
+            # 6) --real-llm fail-fast jika ANTHROPIC_API_KEY kosong & tidak menulis berkas
+            tools_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools"))
+            if tools_dir not in sys.path:
+                sys.path.insert(0, tools_dir)
+            import eval_llm_mas
+            no_write_dir = os.path.join(self.tmpdir.name, "must_stay_empty")
+            no_write_logs = os.path.join(self.tmpdir.name, "must_stay_empty_logs")
+            os.environ["ANTHROPIC_API_KEY"] = ""
+            with self.assertRaises(RuntimeError):
+                eval_llm_mas.run_real_llm_capture(
+                    n_runs=1,
+                    config_override={"provider": "anthropic", "model": "claude-test-model-x"},
+                    out_dir=no_write_dir,
+                    log_dir=no_write_logs,
+                )
+            self.assertFalse(os.path.exists(no_write_dir))
+            self.assertFalse(os.path.exists(no_write_logs))
+
+            # 7) --real-llm sukses ke server lokal -> file bernama provider+model + fallback_rate & json_valid_rate konsisten
+            os.environ["ANTHROPIC_API_KEY"] = "sk-ant-dummy-key-123"
+            state["mode"] = "ok"
+            summary = eval_llm_mas.run_real_llm_capture(n_runs=1, out_dir=no_write_dir, log_dir=no_write_logs)
+            expected_file = os.path.join(no_write_dir, "eval_real_llm_anthropic_claude-test-model-x.json")
+            self.assertTrue(os.path.exists(expected_file))
+            self.assertEqual(summary["total_calls"], 14)
+            self.assertEqual(summary["json_valid_rate"], 1.0)
+            self.assertEqual(summary["fallback_rate"], 0.0)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()
