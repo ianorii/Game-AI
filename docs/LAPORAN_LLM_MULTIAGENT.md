@@ -120,11 +120,12 @@ Menggunakan payoff normal-form $T=9, R=6, P=4, S=2$:
 | Dua NPC berebut loket kasir secara bersamaan | `lock_conflicts`, `blocked_time`, ikon `alerted` | **Inter-Agent / Resource Contention** | `ResourceLock("loket_toko")` eksklusif + TTL + pelepasan otomatis saat gagal/reset. |
 
 ### 4.1 Taksonomi Error Klien LLM Nyata (`LLMResponse` & `TraceEntry`)
-Konfigurasi `max_tokens` dapat diatur via `data/llm/config.json` (default `512`) atau environment variable `LLM_MAX_TOKENS`, dengan instruksi prompt membatasi `thought` ≤ ~25 kata agar JSON tidak terpotong sebelum `action`. Tanpa pernah menyimpan header atau API key (token `sk-*` pada body respons error ikut di-redact), `LLMClient` dan `TraceEntry` membedakan 8 kelas kegagalan:
+Konfigurasi `max_tokens` dapat diatur via `data/llm/config.json` (default `512`) atau environment variable `LLM_MAX_TOKENS`, dengan instruksi prompt membatasi `thought` ≤ ~25 kata agar JSON tidak terpotong sebelum `action`. Tanpa pernah menyimpan header atau API key (token `sk-*` pada body respons error ikut di-redact), `LLMClient` dan `TraceEntry` membedakan 9 kelas kegagalan:
 
 | `error_type` | Pemicu di `src/llm/client.py` / `agent.py` | Perilaku Harness & Telemetri |
 | :--- | :--- | :--- |
 | `missing_key` | Env `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` kosong | Langsung fallback ke HTN (`--real-llm` fail-fast tanpa menulis berkas hasil). |
+| `missing_model` | Provider `anthropic` dengan `LLM_MODEL` kosong / tidak diset | Tidak fallback ke model lawas; langsung fail-fast tanpa panggilan HTTP (`--real-llm` tidak menulis berkas). |
 | `auth` | HTTP `401` / `403` dari endpoint API | Mencatat `http_status` ke `TraceEntry`, langsung fallback HTN tanpa retry. |
 | `rate_limit` | HTTP `429` (kuota/rate limit) | Mencatat `http_status=429`, langsung fallback HTN tanpa retry. |
 | `http_error` | Status HTTP 4xx/5xx lainnya | Mencatat `http_status` & potongan pesan ter-redact, langsung fallback HTN. |
@@ -160,7 +161,10 @@ Seluruh 14 titik `except Exception: pass` di jalur LLM/MAS/planning diaudit agar
 2. **A2A-Inspired In-Process:** `AgentCard` & `AgentRegistry` dipakai untuk validasi kontrak kapabilitas in-process di `TaskLedger`, bukan discovery jaringan HTTP lintas-proses.
 3. **Evaluasi Terukur Masih Memakai `MockLLM` (Token = `n/a`):** Karena Ollama/API eksternal tidak terpasang pada lingkungan uji *offline*, uji `MockLLM` membuktikan stabilitas *harness*, koordinasi, dan pemulihan *fault*, tetapi **belum** mengukur tingkat halusinasi/JSON-valid/perilaku injeksi pada model LLM nyata ($N \ge 3$). `LLMClient` telah mendukung `ollama`, `openai_compat`, dan `anthropic` (kunci API hanya dibaca via environment variable).
 4. **Payoff Game Theory Bersifat Abstraksi:** Matriks 2×2 `(6,6)/(2,9)/(9,2)/(4,4)` memodelkan insentif strategis terhadap `Shop.price_mods` (`0.8–1.2`), bukan keseimbangan ekonomi pasar umum penuh.
-5. **Regex Injection Tidak Kebal Parafrase (*Defense-in-Depth*):** Filter regex hanyalah lapis awal; pertahanan nyata bertumpu pada pemisah data `<UNTRUSTED_MESSAGE>`, *tool whitelist*, dan pembatasan *blast radius* parameter di *harness*.
+5. **Regex Injection Tidak Kebal Parafrase (*Defense-in-Depth*):** Filter regex hanyalah lapis awal; pertahanan nyata bertumpu pada pemisah data `<UNTRUSTED_MESSAGE>`, *tool whitelist*, dan pembatasan *blast radius* parameter di *harness*. Di panel demo, probe `[3] Injection` menyasar `shopkeeper` (yang tidak memiliki *tool* harga sama sekali), sedangkan *assume-breach* terkuat yang relevan untuk manipulasi harga berada pada *role* `farmer`/`miller` via `submit_price_stance` (terbatas 1 ronde, ±20%).
+6. **Horizon Runtime `fixed` 5 Ronde & Skrip Mock Tit-for-Tat:** Skenario Perang Harga di *runtime* (`[2]`) memakai `horizon_type="fixed"` (`max_rounds=5`), yang prediksi teoretisnya lewat *backward induction* adalah defeksi `BANTING` di tiap ronde; sementara tabel analitik $\delta$-sweep berlaku untuk horizon tak tentu. Oleh karena itu, perilaku `MockLLM` (`Tit-for-Tat` mulai `JAGA` di semua 5 ronde) hanyalah skrip deterministik demo, bukan bukti eksperimental kerja sama akibat $\delta$ tinggi.
+7. **Prompt Agen Memuat Petunjuk `nash` & `strictly_dominant`:** Secara default observasi `price_war` mencantumkan field `nash` dan `strictly_dominant="BANTING"`, sehingga rasionalitas model nyata pada konfigurasi default mencerminkan kepatuhan terhadap petunjuk prompt selain penalaran matriks payoff. Tersedia flag ablasi `--pd-hints off` pada `tools/eval_llm_mas.py --real-llm` untuk menguji tanpa kedua field petunjuk tersebut.
+8. **Demo Layar Tidak Menampilkan Pengkhianatan:** Skenario Perang Harga pada demo interaktif layar (`[2]`) selalu stabil di `(JAGA, JAGA)` (`Betray:0`, `Skor Tani 30 | Kang 30`). Kasus pengkhianatan janji (*cheap-talk betrayal*) dibuktikan melalui *unit test* (`test_06`, `test_20`, `test_22`) dan skrip evaluasi terotomasi, bukan pada *run* default tombol `[2]`.
 
 ### 5.1 Tidak Diimplementasikan Secara Sengaja (*Explicit Scope Exclusion*)
 Komponen berikut sengaja tidak dibangun pada lingkup proyek ini karena di luar kebutuhan 3 NPC desa *single-process*: (a) topologi *swarm* besar dan isolasi Git *worktree* per agen (Slide 33); (b) server protokol A2A/MCP lintas-jaringan (*JSON-RPC/HTTP*); (c) protokol negosiasi *multi-stage* (`propose/accept/reject`) terstruktur untuk perebutan slot loket; dan (d) *circuit breaker* otomatis pasca-$N$ timeout beruntun.
@@ -181,8 +185,8 @@ Komponen berikut sengaja tidak dibangun pada lingkup proyek ini karena di luar k
    - Tekan `[R] Replay` dan `[0] Reset` (mereset seluruh skenario ke `DEFAULT`).
    - Sajikan tabel `C0/C1/C1b/C2` normal vs *fault* beserta 5 limitasi jujur.
 3. **Verifikasi Otomatis Keseluruhan:**
-   - Full Repository Suite (**299 / 299 test OK**): `PYTHONPATH=src python3 -m unittest discover -s tests`
+   - Full Repository Suite (**306 / 306 test OK**): `PYTHONPATH=src python3 -m unittest discover -s tests`
    - Golden Path Headless Tab 4 (`F12 -> 1 -> 5 -> 2 -> 3 -> 4 -> R -> 0`): `PYTHONPATH=src python3 tools/golden_path.py`
    - Benchmark & Ablasi (mode mock): `PYTHONPATH=src python3 tools/eval_llm_mas.py`
-   - Mode Model Nyata (env key wajib diset; output otomatis ke `docs/report_data/eval_real_llm_<provider>_<model>.json`): `LLM_PROVIDER=anthropic LLM_MODEL=claude-haiku-4-5 PYTHONPATH=src python3 tools/eval_llm_mas.py --real-llm`
+   - Mode Model Nyata (env `LLM_PROVIDER`, `LLM_MODEL` wajib untuk `anthropic`, & API key wajib diset; output otomatis ke `docs/report_data/eval_real_llm_<provider>_<model>.json`): `LLM_PROVIDER=anthropic LLM_MODEL=claude-haiku-5-5 PYTHONPATH=src python3 tools/eval_llm_mas.py --real-llm --pd-rounds 5 --runs 3 --pd-hints on`
    - Uji headless 120 frame: `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy PYTHONPATH=src python3 src/main.py --selftest 120 --demo-mas`
