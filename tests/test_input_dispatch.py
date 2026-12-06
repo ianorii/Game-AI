@@ -300,6 +300,18 @@ class TestInputDispatch(unittest.TestCase):
         self.assertFalse(g.unified_panel.visible)
         self.assertTrue(g.overlay.flags["csp"])
 
+    def test_14_tab4_key1_never_triggers_cast_buff(self):
+        g = self.game
+        g.reset(42)
+        g.unified_panel.visible = True
+        g.unified_panel.active_tab = 4
+        mana_before = g.hero.mana
+        buff_before = g.hero.buff_turns
+        g.handle_event(key_event(pygame.K_1, 0))
+        self.assertEqual(g.hero.mana, mana_before)
+        self.assertEqual(g.hero.buff_turns, buff_before)
+        self.assertEqual(g.mas_manager.scenario, "FESTIVAL")
+
 
 if __name__ == "__main__":
     unittest.main()

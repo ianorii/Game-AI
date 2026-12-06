@@ -654,7 +654,7 @@ class UnifiedPlannerPanel:
             1: "DEBUG OVERLAY: ANALISIS HEURISTIK",
             2: "DEBUG OVERLAY: HTN TASK DECOMPOSITION",
             3: "DEBUG OVERLAY: DECISIONS UNDER UNCERTAINTY",
-            4: "DEBUG OVERLAY: LLM AGENT & MULTI-AGENT",
+            4: "AGEN LLM & MULTI-AGEN",
         }
         header_text = headers.get(self.active_tab, "DEBUG OVERLAY: AUTOMATED PLANNING")
 
@@ -680,7 +680,7 @@ class UnifiedPlannerPanel:
 
         tabs_data = [
             (0, tab0_rect, "[F7] Plan"),
-            (1, tab1_rect, "Heur"),
+            (1, tab1_rect, "Heur."),
             (2, tab2_rect, "HTN"),
             (3, tab3_rect, "[F8] DUU"),
             (4, tab4_rect, "[F12] LLM/MAS"),
@@ -702,21 +702,22 @@ class UnifiedPlannerPanel:
         rx, ry, rw = self.rect.x, self.rect.y, self.rect.width
         cur_y = ry + 59
 
-        # Badge status
-        b_rect = pygame.Rect(rx + 10, cur_y, 148, 18)
-        self._draw_badge(screen, b_rect, "[UCC] Minion Combat DUU", (79, 70, 229), (238, 242, 255), (199, 210, 254))
+        # Badge status sesuai modul tab aktif
+        if self.active_tab == 4:
+            b_rect = pygame.Rect(rx + 10, cur_y, 152, 18)
+            self._draw_badge(screen, b_rect, "[MAS] 3 Agen + Coordinator", (30, 64, 175), (239, 246, 255), (191, 219, 254))
+            div_x, sub_x = rx + 168, rx + 178
+            sub_txt = "Kooperatif & Kompetitif Studio"
+        else:
+            b_rect = pygame.Rect(rx + 10, cur_y, 148, 18)
+            self._draw_badge(screen, b_rect, "[UCC] Minion Combat DUU", (79, 70, 229), (238, 242, 255), (199, 210, 254))
+            div_x, sub_x = rx + 164, rx + 174
+            sub_txt = "Live Minion Risk Policy" if self.active_tab == 0 else "STRIPS WA* Automated Planner"
 
         div_surf = self.font_badge.render("|", True, (203, 213, 225))
-        screen.blit(div_surf, (rx + 164, cur_y + 2))
-
-        if self.active_tab == 0:
-            sub_txt = "Live Minion Risk Policy"
-        elif self.active_tab == 4:
-            sub_txt = "LLM Agent & Multi-Agent System"
-        else:
-            sub_txt = "STRIPS WA* Automated Planner"
+        screen.blit(div_surf, (div_x, cur_y + 2))
         sub_surf = self.font_body.render(sub_txt, True, (71, 85, 105))
-        screen.blit(sub_surf, (rx + 174, cur_y + 1))
+        screen.blit(sub_surf, (sub_x, cur_y + 1))
 
         # Garis pemisah horizontal halus
         pygame.draw.line(screen, (226, 232, 240), (rx + 10, cur_y + 22), (rx + rw - 10, cur_y + 22), 1)
@@ -1334,15 +1335,18 @@ class UnifiedPlannerPanel:
         ink_light = (248, 244, 232)
         ink_gold = (253, 224, 71)
 
-        # ---- HEADER MODE BADGE BESAR + TOGGLE & PEMILIH AGEN [C] ----
+        # ---- HEADER MODE BADGE BESAR (MOCK amber vs LLM hijau) + TOGGLE & PEMILIH AGEN [C] ----
         mode_rect = pygame.Rect(rx + 10, cur_y, 204, 30)
         draw_panel_9slice(screen, mode_rect, "Title Panel 2.png", scale=1, kit=kit)
+        pill_r = pygame.Rect(mode_rect.x + 44, mode_rect.y + 4, mode_rect.w - 50, mode_rect.h - 8)
+        pill_bg = (217, 119, 6) if mode_is_mock else (21, 128, 61)
+        pill_bdr = (253, 224, 71) if mode_is_mock else (134, 239, 172)
+        pygame.draw.rect(screen, pill_bg, pill_r, border_radius=4)
+        pygame.draw.rect(screen, pill_bdr, pill_r, 1, border_radius=4)
         draw_toggle(screen, (mode_rect.x + 8, mode_rect.y + 7), not mode_is_mock, scale=2, kit=kit)
-        mode_txt = self._fit_text(self.font_tab4_title, mode_lbl, mode_rect.w - 52)
-        screen.blit(
-            self._render_cached(self.font_tab4_title, mode_txt, ink_gold if not mode_is_mock else ink_light),
-            (mode_rect.x + 46, mode_rect.y + 6),
-        )
+        mode_txt = self._fit_text(self.font_tab4_title, mode_lbl, pill_r.w - 10)
+        m_surf = self._render_cached(self.font_tab4_title, mode_txt, (255, 255, 255))
+        screen.blit(m_surf, (pill_r.x + (pill_r.w - m_surf.get_width()) // 2, pill_r.y + 3))
 
         ag_rect = pygame.Rect(rx + 220, cur_y, rw - 230, 30)
         draw_panel_9slice(screen, ag_rect, "Title Panel 2.png", scale=1, kit=kit)
@@ -1383,8 +1387,9 @@ class UnifiedPlannerPanel:
         ep_cnt = len(agent.memory.episodic.events)
         blk_cnt = mas_manager.guardrails.blocked_count
         screen.blit(self._render_cached(self.font_tab4_title, "2. MEMORY & RAG", ink_light), (c2_rect.x + 16, c2_rect.y + 8))
-        stat2_surf = self._render_cached(self.font_tab4_label, f"Ctx:{tok_est}t  Ep:{ep_cnt}  Blk:{blk_cnt}", (226, 232, 240))
-        screen.blit(stat2_surf, (c2_rect.right - stat2_surf.get_width() - 16, c2_rect.y + 8))
+        stat2_txt = self._fit_text(self.font_tab4_label, f"Konteks {tok_est}t | Episodik {ep_cnt} | Diblok {blk_cnt}", 230)
+        stat2_surf = self._render_cached(self.font_tab4_label, stat2_txt, (226, 232, 240))
+        screen.blit(stat2_surf, (c2_rect.right - stat2_surf.get_width() - 14, c2_rect.y + 8))
 
         rag_hits = mas_manager.semantic_rag.last_hits
         rag_line = f"RAG: {rag_hits[0][0]} (s={rag_hits[0][1]})" if rag_hits else "RAG: siap (npc.htn & economy)"
@@ -1414,12 +1419,9 @@ class UnifiedPlannerPanel:
                 item_ico = self.icons.get("radish_12") if "T1" in t.task_id else (self.icons.get("wheat_12") if "T3" in t.task_id else self.icons.get("coin_12"))
                 draw_slot(screen, pygame.Rect(c3_rect.x + 12, ty, 16, 16), icon=item_ico, scale=1, kit=kit)
                 own = t.owner or "-"
-                row_s = self._fit_text(self.font_tab4_body, f"{t.task_id} {t.title} [{own}]: {t.status}", c3_rect.w - 58)
+                row_s = self._fit_text(self.font_tab4_body, f"{t.task_id} {t.title} [{own}]: {t.status}", c3_rect.w - 46)
                 col_t = ink_green if t.status == "DONE" else (ink_navy if t.status in ("CLAIMED", "IN_PROGRESS") else (ink_red if t.status in ("FAILED", "ESCALATED") else ink_dark))
                 screen.blit(self._render_cached(self.font_tab4_body, row_s, col_t), (c3_rect.x + 32, ty))
-                st_ico = self.icons.get("confirm_12") if t.status == "DONE" else (self.icons.get("cancel_12") if t.status == "FAILED" else self.icons.get("indicator_12"))
-                if st_ico is not None:
-                    screen.blit(st_ico, (c3_rect.right - 24, ty + 2))
                 ty += 17
 
         recent_msgs = mas_manager.board.recent_messages(1)
@@ -1444,16 +1446,17 @@ class UnifiedPlannerPanel:
         btr_surf = self._render_cached(self.font_tab4_label, f"{pw_st}  Betray:{pw.betrayal_count}", ink_gold if pw.betrayal_count else (226, 232, 240))
         screen.blit(btr_surf, (c4_rect.right - btr_surf.get_width() - 16, c4_rect.y + 8))
 
-        m_x, m_y = c4_rect.x + 14, c4_rect.y + 29
-        cell_w, cell_h = 72, 18
-        for hl, hx in (("JAGA", m_x + 56), ("BANTING", m_x + 56 + cell_w)):
-            screen.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 8, m_y))
+        m_x, m_y = c4_rect.x + 12, c4_rect.y + 29
+        cell_w, cell_h = 68, 18
+        screen.blit(self._render_cached(self.font_tab4_label, "Tani/Kang", ink_sub), (m_x, m_y))
+        for hl, hx in (("JAGA", m_x + 76), ("BANTING", m_x + 76 + cell_w)):
+            screen.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 6, m_y))
         rows_pd = (("JAGA", "6, 6", "2, 9", False), ("BANTING", "9, 2", "4,4 NE", True))
         for r_i, (r_lbl, v1, v2, is_ne_row) in enumerate(rows_pd):
             ry_cell = m_y + 14 + r_i * (cell_h + 2)
             screen.blit(self._render_cached(self.font_tab4_label, r_lbl, ink_sub), (m_x, ry_cell + 2))
             for c_i, val in enumerate((v1, v2)):
-                cr = pygame.Rect(m_x + 56 + c_i * cell_w, ry_cell, cell_w - 4, cell_h)
+                cr = pygame.Rect(m_x + 76 + c_i * cell_w, ry_cell, cell_w - 4, cell_h)
                 is_ne = is_ne_row and c_i == 1
                 pygame.draw.rect(screen, (254, 240, 185) if is_ne else (238, 228, 214), cr, border_radius=3)
                 pygame.draw.rect(screen, (180, 95, 16) if is_ne else (120, 102, 86), cr, 1, border_radius=3)
@@ -1461,10 +1464,10 @@ class UnifiedPlannerPanel:
 
         sr_p = mas_manager.world_state.shop.get_buy_price("seeds_radish") if mas_manager.world_state else 5
         sw_p = mas_manager.world_state.shop.get_buy_price("seeds_wheat") if mas_manager.world_state else 4
-        info_x = m_x + 206
+        info_x = m_x + 218
         screen.blit(self._render_cached(self.font_tab4_body, f"Radish: {sr_p}g", ink_dark), (info_x, c4_rect.y + 32))
         screen.blit(self._render_cached(self.font_tab4_body, f"Wheat : {sw_p}g", ink_dark), (info_x, c4_rect.y + 50))
-        screen.blit(self._render_cached(self.font_tab4_label, f"Skor F:{pw.cumulative_payoffs['farmer']} M:{pw.cumulative_payoffs['miller']}", ink_sub), (info_x, c4_rect.y + 68))
+        screen.blit(self._render_cached(self.font_tab4_label, f"Skor Tani {pw.cumulative_payoffs['farmer']} | Kang {pw.cumulative_payoffs['miller']}", ink_sub), (info_x, c4_rect.y + 68))
 
         # ---- FOOTER 2 BARIS JELAS ----
         foot_y = c4_y + 90

@@ -468,7 +468,7 @@ class GameMap:
         hud_surf.blit(t3, (10, 48))
         hud_surf.blit(t4, (10, 72))
 
-        surface.blit(hud_surf, (14, 14))
+        surface.blit(hud_surf, (8, 40))
 
         # 5. Tooltip di Kursor
         tip_text = f"({map_x}, {map_y}) : {status_text}"

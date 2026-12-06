@@ -252,7 +252,7 @@ class DebugOverlay:
                 f"len={len(result.path)}  "
                 f"{'FOUND' if result.found else 'BLOCKED -> best-effort'}",
                 f"OPEN={len(result.open_set)}  CLOSED={len(result.closed_set)}  "
-                f"(Dijkstra patroli monster: oranye)"]
+                f"(Dijkstra: oranye)"]
         rx, ry, rw, rh = config.OVERLAY_PATH_RECT
         self._panel(surface, pygame.Rect(rx, ry, rw, rh))
         for i, line in enumerate(info):

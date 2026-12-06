@@ -1949,7 +1949,8 @@ class Game:
             self.overlay.draw(screen, self)
             self._draw_control_mode(screen)
             editor_active = hasattr(self, "collision_editor") and self.collision_editor.mode != config.EDITOR_MODE_OFF
-            if not editor_active:
+            f1_debug_active = getattr(self, "debug_map_collision", False) or self.overlay.flags.get("path", False)
+            if not editor_active and not f1_debug_active:
                 self._draw_messages(screen)
             self._draw_hud(screen)
             if getattr(self, "near_boss_prompt", False) and not getattr(self, "battle_transition", None):
