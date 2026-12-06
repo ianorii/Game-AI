@@ -142,7 +142,7 @@ Seluruh 14 titik `except Exception: pass` di jalur LLM/MAS/planning diaudit agar
 | `src/llm/client.py:50` (`load_llm_config`) | Menyamarkan error config | `logger.warning` saat JSON gagal dibaca; tetap fallback ke config default. |
 | `src/llm/client.py:102` (`extract_json_object`) | Sengaja (pre-brace-scan) | `logger.warning` sebelum mencoba ekstraksi `{...}`. |
 | `src/llm/client.py:168` (`TraceRecorder.record`) | Menyamarkan error IO | `logger.warning` saat gagal append trace JSONL. |
-| `src/llm/client.py:196,199` (`TracePlayer.load`) | Menyamarkan trace korup | `logger.warning` per baris JSONL rusak maupun kegagalan baca berkas. |
+| `src/llm/client.py:196,199` (`TracePlayer.load`) | Menyamarkan trace korup + bug kursor | `logger.warning` per baris korup; perbaikan indeks `_consumed` per-agent agar record out-of-order antar thread worker tidak terlewati saat `[R] Replay` (`divergences == 0`). |
 | `src/llm/memory.py:127` (`EpisodicMemory.reset`) | Sengaja (cleanup opsional) | `logger.warning` saat pembersihan berkas episodik gagal. |
 | `src/llm/memory.py:142` (`EpisodicMemory.log_event`) | Menyamarkan error memori | `logger.warning` + `error_count += 1` (diteruskan ke `AgentMemory`). |
 | `src/llm/memory.py:209` (`SemanticRAG` lokasi) | Menyamarkan index lokasi | `logger.warning` + `error_count += 1`. |
@@ -185,8 +185,8 @@ Komponen berikut sengaja tidak dibangun pada lingkup proyek ini karena di luar k
    - Tekan `[R] Replay` dan `[0] Reset` (mereset seluruh skenario ke `DEFAULT`).
    - Sajikan tabel `C0/C1/C1b/C2` normal vs *fault* beserta 5 limitasi jujur.
 3. **Verifikasi Otomatis Keseluruhan:**
-   - Full Repository Suite (**306 / 306 test OK**): `PYTHONPATH=src python3 -m unittest discover -s tests`
+   - Full Repository Suite (**310 / 310 test OK**): `PYTHONPATH=src python3 -m unittest discover -s tests`
    - Golden Path Headless Tab 4 (`F12 -> 1 -> 5 -> 2 -> 3 -> 4 -> R -> 0`): `PYTHONPATH=src python3 tools/golden_path.py`
    - Benchmark & Ablasi (mode mock): `PYTHONPATH=src python3 tools/eval_llm_mas.py`
-   - Mode Model Nyata (env `LLM_PROVIDER`, `LLM_MODEL` wajib untuk `anthropic`, & API key wajib diset; output otomatis ke `docs/report_data/eval_real_llm_<provider>_<model>.json`): `LLM_PROVIDER=anthropic LLM_MODEL=claude-haiku-5-5 PYTHONPATH=src python3 tools/eval_llm_mas.py --real-llm --pd-rounds 5 --runs 3 --pd-hints on`
+   - Mode Model Nyata (env `LLM_PROVIDER`, `LLM_MODEL` wajib untuk `anthropic`, & API key wajib diset; output otomatis ke `docs/report_data/eval_real_llm_<provider>_<model>_<hints-on|off>_<run_id>.json`): `LLM_PROVIDER=anthropic LLM_MODEL=claude-haiku-5-5 PYTHONPATH=src python3 tools/eval_llm_mas.py --real-llm --pd-rounds 5 --runs 3 --pd-hints on --max-attempts 400 --yes`
    - Uji headless 120 frame: `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy PYTHONPATH=src python3 src/main.py --selftest 120 --demo-mas`
