@@ -473,7 +473,7 @@ class ShopkeeperNPC:
         screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
 
         if self.speech_text:
-            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 16, font=font_xs)
+            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, font=font_xs)
         elif getattr(self, "expression", None) and self.expression != "idle":
             from asset_catalog import get_asset_catalog
             cat = get_asset_catalog()
@@ -967,7 +967,7 @@ class HTNNPCAgent:
 
         # Balon ucapan (prioritas di atas ikon ekspresi bila sedang berbicara)
         if getattr(self, "speech_text", None):
-            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 16, font=font_xs)
+            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, font=font_xs)
         elif getattr(self, "expression", None) and self.expression != "idle":
             from asset_catalog import get_asset_catalog
             cat = get_asset_catalog()

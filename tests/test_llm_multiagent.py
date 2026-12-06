@@ -786,6 +786,21 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
                 else:
                     os.environ[k] = v
 
+    def test_19_speech_bubble_clears_npc_name_label(self):
+        """Batch 4 Langkah 3: anchor speech bubble berada di atas label nama NPC (tidak menutupi teks nama)."""
+        from unittest.mock import patch
+        calls = []
+        self.shopkeeper.say("Eskalasi T3 (ESCALATED)!", duration=3.0)
+        self.farmer.say("Ambil T3!", duration=3.0)
+        with patch("planning.htn.draw_speech_bubble", side_effect=lambda _s, _t, ax, ay, **_kw: calls.append((ax, ay))):
+            self.shopkeeper.draw(self.screen, (0, 0), 0.0)
+            self.farmer.draw(self.screen, (0, 0), 0.0)
+        self.assertEqual(len(calls), 2)
+        draw_y_shop = int(self.shopkeeper.py - 42)
+        draw_y_farmer = int(self.farmer.py - 42)
+        self.assertLessEqual(calls[0][1], draw_y_shop - 22)
+        self.assertLessEqual(calls[1][1], draw_y_farmer - 22)
+
 
 if __name__ == "__main__":
     unittest.main()
