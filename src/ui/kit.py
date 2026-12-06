@@ -174,7 +174,7 @@ class UIKit:
             "Toggle Off.png",
         ):
             self._load_raw(raw_name)
-        for sz in ((418, 532), (398, 86), (398, 68), (398, 114), (398, 38), (382, 22), (204, 30), (188, 30)):
+        for sz in ((418, 532), (398, 84), (398, 64), (398, 109), (398, 104), (398, 38), (382, 20), (204, 30), (188, 30)):
             self.get_nine_slice("Panel.png", sz, scale=1)
             self.get_nine_slice("Title Panel 2.png", sz, scale=1)
         self.get_nine_slice("Slot.png", (16, 16), scale=1)

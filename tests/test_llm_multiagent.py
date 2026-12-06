@@ -843,6 +843,29 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         self.assertLessEqual(calls[0][1], draw_y_shop - 22)
         self.assertLessEqual(calls[1][1], draw_y_farmer - 22)
 
+    def test_20_pd_last_round_line_commit_reveal_safe(self):
+        """Batch 4 Langkah 6c: 'Ronde terakhir' tidak bocor sebelum resolve_round dan muncul sesudahnya."""
+        panel = UnifiedPlannerPanel()
+        panel.visible = True
+        panel.active_tab = 4
+        self.mas.start_price_war_scenario(rounds=2)
+        self.mas.price_war.record_promise("miller", "JAGA")
+        # Submit sepihak oleh Pak Tani sebelum Kang Penggiling -> belum resolve!
+        self.mas.price_war.submit_stance("farmer", "JAGA")
+        panel._text_surf_cache.clear()
+        panel.draw(self.screen, mas_manager=self.mas)
+        rendered_before = [k[1] for k in panel._text_surf_cache.keys()]
+        self.assertTrue(any("belum ada ronde selesai" in t for t in rendered_before))
+        self.assertFalse(any("Tani JAGA | Kang" in t for t in rendered_before))
+
+        # Setelah Kang Penggiling submit + resolve_round -> ronde terakhir tampil beserta label ingkar
+        self.mas.price_war.submit_stance("miller", "BANTING")
+        self.mas.price_war.resolve_round(shop=self.ws.shop)
+        panel._text_surf_cache.clear()
+        panel.draw(self.screen, mas_manager=self.mas)
+        rendered_after = [k[1] for k in panel._text_surf_cache.keys()]
+        self.assertTrue(any("Ronde terakhir: Tani JAGA | Kang BANTING (Kang ingkar)" in t for t in rendered_after))
+
 
 if __name__ == "__main__":
     unittest.main()

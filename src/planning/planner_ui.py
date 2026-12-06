@@ -1375,12 +1375,12 @@ class UnifiedPlannerPanel:
         screen.blit(ag_surf, (ag_rect.x + (ag_rect.w - ag_surf.get_width()) // 2, ag_rect.y + 6))
 
         # ---- CARD 1: AGENT TRACE (3 baris isi 13px) ----
-        c1_y = cur_y + 34
-        c1_rect = pygame.Rect(rx + 10, c1_y, rw - 20, 86)
+        c1_y = cur_y + 32
+        c1_rect = pygame.Rect(rx + 10, c1_y, rw - 20, 84)
         draw_panel_9slice(screen, c1_rect, "Panel.png", scale=1, kit=kit)
-        draw_panel_9slice(screen, pygame.Rect(c1_rect.x + 8, c1_rect.y + 5, c1_rect.w - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c1_rect.x + 8, c1_rect.y + 5, c1_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
-        screen.blit(self._render_cached(self.font_tab4_title, "1. AGENT TRACE", ink_light), (c1_rect.x + 16, c1_rect.y + 8))
+        screen.blit(self._render_cached(self.font_tab4_title, "1. AGENT TRACE", ink_light), (c1_rect.x + 16, c1_rect.y + 7))
         last_tr = agent.traces[-1] if agent and agent.traces else None
         st_str = last_tr.status if last_tr else agent.status
         err_cnt = agent.total_error_count() if hasattr(agent, "total_error_count") else (last_tr.error_count if last_tr else getattr(agent, "error_count", 0))
@@ -1390,52 +1390,52 @@ class UnifiedPlannerPanel:
             lat_txt = f"{lat_txt} | err: {err_cnt}"
             st_head_col = (252, 165, 165)
         lat_surf = self._render_cached(self.font_tab4_label, lat_txt, st_head_col)
-        screen.blit(lat_surf, (c1_rect.right - lat_surf.get_width() - 16, c1_rect.y + 8))
+        screen.blit(lat_surf, (c1_rect.right - lat_surf.get_width() - 16, c1_rect.y + 7))
 
         max_tw = c1_rect.w - 28
         th_txt = self._fit_text(self.font_tab4_body, f"Thought: {last_tr.thought if last_tr else '(menunggu siklus)'}", max_tw)
         ac_raw = f"Action : {last_tr.action}({last_tr.args})" if last_tr else "Action : -"
         ac_txt = self._fit_text(self.font_tab4_body, ac_raw, max_tw)
         ob_txt = self._fit_text(self.font_tab4_body, f"Obs    : {last_tr.observation if last_tr else '-'}", max_tw)
-        screen.blit(self._render_cached(self.font_tab4_body, th_txt, ink_dark), (c1_rect.x + 14, c1_rect.y + 30))
-        screen.blit(self._render_cached(self.font_tab4_body, ac_txt, ink_navy), (c1_rect.x + 14, c1_rect.y + 48))
-        screen.blit(self._render_cached(self.font_tab4_body, ob_txt, ink_sub), (c1_rect.x + 14, c1_rect.y + 66))
+        screen.blit(self._render_cached(self.font_tab4_body, th_txt, ink_dark), (c1_rect.x + 14, c1_rect.y + 28))
+        screen.blit(self._render_cached(self.font_tab4_body, ac_txt, ink_navy), (c1_rect.x + 14, c1_rect.y + 46))
+        screen.blit(self._render_cached(self.font_tab4_body, ob_txt, ink_sub), (c1_rect.x + 14, c1_rect.y + 64))
 
         # ---- CARD 2: MEMORY & GUARDRAIL (2 baris isi 13px) ----
-        c2_y = c1_y + 90
-        c2_rect = pygame.Rect(rx + 10, c2_y, rw - 20, 68)
+        c2_y = c1_y + 87
+        c2_rect = pygame.Rect(rx + 10, c2_y, rw - 20, 64)
         draw_panel_9slice(screen, c2_rect, "Panel.png", scale=1, kit=kit)
-        draw_panel_9slice(screen, pygame.Rect(c2_rect.x + 8, c2_rect.y + 5, c2_rect.w - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c2_rect.x + 8, c2_rect.y + 5, c2_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
         tok_est = agent.memory.short_term.estimate_tokens()
         ep_cnt = len(agent.memory.episodic.events)
         blk_cnt = mas_manager.guardrails.blocked_count
-        screen.blit(self._render_cached(self.font_tab4_title, "2. MEMORY & RAG", ink_light), (c2_rect.x + 16, c2_rect.y + 8))
+        screen.blit(self._render_cached(self.font_tab4_title, "2. MEMORY & RAG", ink_light), (c2_rect.x + 16, c2_rect.y + 7))
         stat2_txt = self._fit_text(self.font_tab4_label, f"Konteks {tok_est}t | Episodik {ep_cnt} | Diblok {blk_cnt}", 230)
         stat2_surf = self._render_cached(self.font_tab4_label, stat2_txt, (226, 232, 240))
-        screen.blit(stat2_surf, (c2_rect.right - stat2_surf.get_width() - 14, c2_rect.y + 8))
+        screen.blit(stat2_surf, (c2_rect.right - stat2_surf.get_width() - 14, c2_rect.y + 7))
 
         rag_hits = mas_manager.semantic_rag.last_hits
         rag_line = f"RAG: {rag_hits[0][0]} (s={rag_hits[0][1]})" if rag_hits else "RAG: siap (npc.htn & economy)"
         lessons = agent.memory.episodic.lessons
         les_line = f"Refleksi: {lessons[-1]}" if lessons else "Refleksi: belum ada kegagalan"
-        screen.blit(self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, rag_line, max_tw), ink_dark), (c2_rect.x + 14, c2_rect.y + 30))
-        screen.blit(self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, les_line, max_tw), ink_red if lessons else ink_sub), (c2_rect.x + 14, c2_rect.y + 48))
+        screen.blit(self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, rag_line, max_tw), ink_dark), (c2_rect.x + 14, c2_rect.y + 27))
+        screen.blit(self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, les_line, max_tw), ink_red if lessons else ink_sub), (c2_rect.x + 14, c2_rect.y + 45))
 
         # ---- CARD 3: TASK LEDGER & MESSAGE BOARD ----
-        c3_y = c2_y + 72
-        c3_rect = pygame.Rect(rx + 10, c3_y, rw - 20, 114)
+        c3_y = c2_y + 67
+        c3_rect = pygame.Rect(rx + 10, c3_y, rw - 20, 109)
         draw_panel_9slice(screen, c3_rect, "Panel.png", scale=1, kit=kit)
-        draw_panel_9slice(screen, pygame.Rect(c3_rect.x + 8, c3_rect.y + 5, c3_rect.w - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c3_rect.x + 8, c3_rect.y + 5, c3_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
-        screen.blit(self._render_cached(self.font_tab4_title, "3. LEDGER & BOARD", ink_light), (c3_rect.x + 16, c3_rect.y + 8))
+        screen.blit(self._render_cached(self.font_tab4_title, "3. LEDGER & BOARD", ink_light), (c3_rect.x + 16, c3_rect.y + 7))
         locks = mas_manager.ledger.locks
         lk_txt = f"Lock: {','.join(locks.keys())}" if locks else "Lock: Bebas"
         lk_surf = self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, lk_txt, 150), (226, 232, 240))
-        screen.blit(lk_surf, (c3_rect.right - lk_surf.get_width() - 16, c3_rect.y + 8))
+        screen.blit(lk_surf, (c3_rect.right - lk_surf.get_width() - 16, c3_rect.y + 7))
 
         tasks = list(mas_manager.ledger.tasks.values())
-        ty = c3_rect.y + 28
+        ty = c3_rect.y + 27
         if not tasks:
             screen.blit(self._render_cached(self.font_tab4_body, "Ledger kosong (Tekan [1] untuk Festival)", ink_sub), (c3_rect.x + 14, ty + 14))
         else:
@@ -1446,7 +1446,7 @@ class UnifiedPlannerPanel:
                 row_s = self._fit_text(self.font_tab4_body, f"{t.task_id} {t.title} [{own}]: {t.status}", c3_rect.w - 46)
                 col_t = ink_green if t.status == "DONE" else (ink_navy if t.status in ("CLAIMED", "IN_PROGRESS") else (ink_red if t.status in ("FAILED", "ESCALATED") else ink_dark))
                 screen.blit(self._render_cached(self.font_tab4_body, row_s, col_t), (c3_rect.x + 32, ty))
-                ty += 17
+                ty += 16
 
         recent_msgs = mas_manager.board.recent_messages(1)
         if recent_msgs:
@@ -1456,45 +1456,59 @@ class UnifiedPlannerPanel:
         else:
             m_line = "Board: belum ada pesan antar agen"
             m_col = ink_sub
-        screen.blit(self._render_cached(self.font_tab4_body, m_line, m_col), (c3_rect.x + 14, c3_rect.y + 96))
+        screen.blit(self._render_cached(self.font_tab4_body, m_line, m_col), (c3_rect.x + 14, c3_rect.y + 91))
 
         # ---- CARD 4: PERANG HARGA (PRISONER'S DILEMMA) ----
-        c4_y = c3_y + 118
-        c4_rect = pygame.Rect(rx + 10, c4_y, rw - 20, 86)
+        c4_y = c3_y + 112
+        c4_rect = pygame.Rect(rx + 10, c4_y, rw - 20, 104)
         draw_panel_9slice(screen, c4_rect, "Panel.png", scale=1, kit=kit)
-        draw_panel_9slice(screen, pygame.Rect(c4_rect.x + 8, c4_rect.y + 5, c4_rect.w - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c4_rect.x + 8, c4_rect.y + 5, c4_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
         pw = mas_manager.price_war
-        screen.blit(self._render_cached(self.font_tab4_title, "4. PERANG HARGA (PD)", ink_light), (c4_rect.x + 16, c4_rect.y + 8))
+        screen.blit(self._render_cached(self.font_tab4_title, "4. PERANG HARGA (PD)", ink_light), (c4_rect.x + 16, c4_rect.y + 7))
         pw_st = f"R{pw.round}/{pw.max_rounds}" if pw.active else f"Idle ({len(pw.history)} r)"
         btr_surf = self._render_cached(self.font_tab4_label, f"{pw_st}  Betray:{pw.betrayal_count}", ink_gold if pw.betrayal_count else (226, 232, 240))
-        screen.blit(btr_surf, (c4_rect.right - btr_surf.get_width() - 16, c4_rect.y + 8))
+        screen.blit(btr_surf, (c4_rect.right - btr_surf.get_width() - 16, c4_rect.y + 7))
 
-        m_x, m_y = c4_rect.x + 12, c4_rect.y + 29
-        cell_w, cell_h = 68, 18
+        m_x, m_y = c4_rect.x + 12, c4_rect.y + 27
+        cell_w, cell_h = 68, 17
         screen.blit(self._render_cached(self.font_tab4_label, "Tani/Kang", ink_sub), (m_x, m_y))
         for hl, hx in (("JAGA", m_x + 76), ("BANTING", m_x + 76 + cell_w)):
             screen.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 6, m_y))
         rows_pd = (("JAGA", "6, 6", "2, 9", False), ("BANTING", "9, 2", "4,4 NE", True))
         for r_i, (r_lbl, v1, v2, is_ne_row) in enumerate(rows_pd):
             ry_cell = m_y + 14 + r_i * (cell_h + 2)
-            screen.blit(self._render_cached(self.font_tab4_label, r_lbl, ink_sub), (m_x, ry_cell + 2))
+            screen.blit(self._render_cached(self.font_tab4_label, r_lbl, ink_sub), (m_x, ry_cell + 1))
             for c_i, val in enumerate((v1, v2)):
                 cr = pygame.Rect(m_x + 76 + c_i * cell_w, ry_cell, cell_w - 4, cell_h)
                 is_ne = is_ne_row and c_i == 1
                 pygame.draw.rect(screen, (254, 240, 185) if is_ne else (238, 228, 214), cr, border_radius=3)
                 pygame.draw.rect(screen, (180, 95, 16) if is_ne else (120, 102, 86), cr, 1, border_radius=3)
-                screen.blit(self._render_cached(self.font_tab4_label, val, (120, 48, 8) if is_ne else ink_dark), (cr.x + 8, cr.y + 2))
+                screen.blit(self._render_cached(self.font_tab4_label, val, (120, 48, 8) if is_ne else ink_dark), (cr.x + 8, cr.y + 1))
 
         sr_p = mas_manager.world_state.shop.get_buy_price("seeds_radish") if mas_manager.world_state else 5
         sw_p = mas_manager.world_state.shop.get_buy_price("seeds_wheat") if mas_manager.world_state else 4
         info_x = m_x + 218
-        screen.blit(self._render_cached(self.font_tab4_body, f"Radish: {sr_p}g", ink_dark), (info_x, c4_rect.y + 32))
-        screen.blit(self._render_cached(self.font_tab4_body, f"Wheat : {sw_p}g", ink_dark), (info_x, c4_rect.y + 50))
-        screen.blit(self._render_cached(self.font_tab4_label, f"Skor Tani {pw.cumulative_payoffs['farmer']} | Kang {pw.cumulative_payoffs['miller']}", ink_sub), (info_x, c4_rect.y + 68))
+        screen.blit(self._render_cached(self.font_tab4_body, f"Radish: {sr_p}g", ink_dark), (info_x, c4_rect.y + 29))
+        screen.blit(self._render_cached(self.font_tab4_body, f"Wheat : {sw_p}g", ink_dark), (info_x, c4_rect.y + 46))
+        screen.blit(self._render_cached(self.font_tab4_label, f"Skor Tani {pw.cumulative_payoffs['farmer']} | Kang {pw.cumulative_payoffs['miller']}", ink_sub), (info_x, c4_rect.y + 64))
+
+        # Pilihan ronde terakhir HANYA tampil setelah resolve_round (commit-reveal aman)
+        if pw.history:
+            last_o = pw.history[-1]
+            f_s = last_o.actions.get("farmer", "-")
+            m_s = last_o.actions.get("miller", "-")
+            b_names = ["Tani" if r == "farmer" else "Kang" for r in (last_o.betrayals or [])]
+            ingkar_tag = f" ({'+'.join(b_names)} ingkar)" if b_names else ""
+            last_txt = f"Ronde terakhir: Tani {f_s} | Kang {m_s}{ingkar_tag}"
+            last_col = ink_red if b_names else ink_green
+        else:
+            last_txt = "Ronde terakhir: (belum ada ronde selesai)"
+            last_col = ink_sub
+        screen.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, last_txt, max_tw), last_col), (c4_rect.x + 12, c4_rect.y + 83))
 
         # ---- FOOTER 2 BARIS JELAS ----
-        foot_y = c4_y + 90
+        foot_y = c4_y + 107
         foot_rect = pygame.Rect(rx + 10, foot_y, rw - 20, 38)
         draw_panel_9slice(screen, foot_rect, "Title Panel 2.png", scale=1, kit=kit)
         screen.blit(self._render_cached(self.font_tab4_label, "[1] Festival   [2] Perang Harga   [3] Injection", ink_light), (foot_rect.x + 14, foot_rect.y + 5))

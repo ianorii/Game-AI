@@ -78,6 +78,8 @@ def ground_problem(domain: DomainAST, problem: ProblemAST,
         pruned_actions = _prune_backward_relevance(init_predicates, goal_predicates, grounded_actions)
     else:
         pruned_actions = grounded_actions
+    # Urutkan aksi secara deterministik agar hasil planner bebas dari PYTHONHASHSEED
+    pruned_actions = sorted(pruned_actions, key=lambda a: (a.name, a.params))
 
     return PlanningProblem(
         initial_state=STRIPSState(facts=init_predicates),

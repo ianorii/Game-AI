@@ -450,7 +450,7 @@ class GameMap:
         cause_class = self._determine_cause_class(map_x, map_y, walkable_here)
 
         # 4. Panel HUD Kiri Atas
-        hud_w, hud_h = 360, 95
+        hud_w, hud_h = 370, 108
         hud_surf = pygame.Surface((hud_w, hud_h), pygame.SRCALPHA)
         hud_surf.fill((16, 22, 32, 225))
         pygame.draw.rect(hud_surf, (60, 160, 240), hud_surf.get_rect(), 1)
@@ -461,12 +461,14 @@ class GameMap:
         t1 = self.debug_font.render("[F1] WALKABLE MASK DEBUG: AKTIF", True, (80, 230, 120))
         t2 = self.debug_font_small.render(f"Kursor Map: ({map_x}, {map_y})  |  Tile: ({tile_gx}, {tile_gy})", True, (220, 230, 245))
         t3 = self.debug_font.render(f"Status: {status_text}  [{cause_class}]", True, status_color)
-        t4 = self.debug_font_small.render("Klik Kiri untuk cetak koordinat ke konsol (overrides.json)", True, (255, 220, 70))
+        t4 = self.debug_font_small.render("Klik Kiri: cetak koordinat ke konsol", True, (255, 220, 70))
+        t5 = self.debug_font_small.render("(format data/collision_overrides.json)", True, (200, 210, 225))
 
         hud_surf.blit(t1, (10, 8))
         hud_surf.blit(t2, (10, 28))
         hud_surf.blit(t3, (10, 48))
-        hud_surf.blit(t4, (10, 72))
+        hud_surf.blit(t4, (10, 70))
+        hud_surf.blit(t5, (10, 87))
 
         surface.blit(hud_surf, (8, 40))
 

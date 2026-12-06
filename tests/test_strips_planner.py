@@ -212,7 +212,7 @@ class TestSTRIPSPlanner(unittest.TestCase):
         res = search_weighted_astar_hff(prob, weight=2.0, use_helpful_actions=True, timeout_sec=15.0)
         self.assertTrue(res.success)
 
-        executor = PlanExecutor(ws)
+        executor = PlanExecutor(ws, rng_seed=42)
         report = executor.execute_plan(res.plan, advance_crops=True)
 
         self.assertTrue(report.success, f"Eksekusi gagal: {report.failure_reason}")
