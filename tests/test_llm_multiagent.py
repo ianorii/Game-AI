@@ -1036,11 +1036,11 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
             # Verifikasi CLI flags --real-llm --pd-rounds 5 --runs 2
             from unittest.mock import patch
             with patch.object(eval_llm_mas, "run_real_llm_capture", return_value={}) as m_cap:
-                eval_llm_mas.main(["--real-llm", "--pd-rounds", "5", "--runs", "2"])
-                m_cap.assert_called_once_with(n_runs=2, pd_rounds=5, pd_hints=True)
+                eval_llm_mas.main(["--real-llm", "--pd-rounds", "5", "--runs", "2", "--yes"])
+                m_cap.assert_called_once_with(n_runs=2, pd_rounds=5, pd_hints=True, max_attempts=400, auto_confirm=True)
             with patch.object(eval_llm_mas, "run_real_llm_capture", return_value={}) as m_off:
-                eval_llm_mas.main(["--real-llm", "--pd-rounds", "5", "--runs", "1", "--pd-hints", "off"])
-                m_off.assert_called_once_with(n_runs=1, pd_rounds=5, pd_hints=False)
+                eval_llm_mas.main(["--real-llm", "--pd-rounds", "5", "--runs", "1", "--pd-hints", "off", "--max-attempts", "150"])
+                m_off.assert_called_once_with(n_runs=1, pd_rounds=5, pd_hints=False, max_attempts=150, auto_confirm=False)
         finally:
             srv.shutdown()
             srv.server_close()
@@ -1329,6 +1329,82 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
             for s in (s_on_1, s_on_2, s_off):
                 self.assertTrue(os.path.exists(s["result_path"]))
                 self.assertTrue(os.path.exists(s["trace_path"]))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_31_real_llm_cost_guard_max_attempts_and_confirmation(self):
+        """Batch 7 Langkah 5: --max-attempts menolak estimasi berlebih, potong parsial exit non-nol, & konfirmasi wajib."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+        from unittest.mock import patch
+        tools_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools"))
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import eval_llm_mas
+
+        calls = {"n": 0}
+
+        class _RetryThenOKHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                self.rfile.read(length)
+                calls["n"] += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                # Panggilan ganjil JSON rusak -> paksa retry sehingga total_attempts melebihi estimasi!
+                if calls["n"] % 2 == 1:
+                    text = "rusak json {"
+                else:
+                    text = json.dumps({"thought": "ok", "action": "get_state", "args": {}})
+                self.wfile.write(json.dumps({"content": [{"type": "text", "text": text}], "usage": {"input_tokens": 10, "output_tokens": 5}}).encode("utf-8"))
+
+            def log_message(self, format, *args):
+                return
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _RetryThenOKHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        mock_url = f"http://127.0.0.1:{srv.server_port}/v1/messages"
+        old_env = {k: os.environ.get(k) for k in ("LLM_PROVIDER", "LLM_MODEL", "ANTHROPIC_API_KEY", "LLM_ANTHROPIC_URL")}
+        out_dir = os.path.join(self.tmpdir.name, "cost_out")
+        log_dir = os.path.join(self.tmpdir.name, "cost_logs")
+        try:
+            os.environ["LLM_PROVIDER"] = "anthropic"
+            os.environ["LLM_MODEL"] = "claude-cost-test"
+            os.environ["ANTHROPIC_API_KEY"] = "sk-ant-cost"
+            os.environ["LLM_ANTHROPIC_URL"] = mock_url
+
+            # 1) Estimasi 1 run x 1 ronde = 16 > max_attempts=10 -> ditolak seketika sebelum HTTP atau tulis berkas
+            with self.assertRaises(RuntimeError):
+                eval_llm_mas.run_real_llm_capture(n_runs=1, pd_rounds=1, max_attempts=10, out_dir=out_dir, log_dir=log_dir)
+            self.assertEqual(calls["n"], 0)
+            self.assertFalse(os.path.exists(out_dir))
+
+            # 2) Konfirmasi ditolak ('n') tanpa --yes -> ditolak sebelum HTTP
+            with patch("builtins.input", return_value="n"):
+                with self.assertRaises(RuntimeError):
+                    eval_llm_mas.run_real_llm_capture(n_runs=1, pd_rounds=1, max_attempts=20, auto_confirm=False, out_dir=out_dir, log_dir=log_dir)
+            self.assertEqual(calls["n"], 0)
+
+            # 3) Saat runtime melampaui max_attempts=18 karena retry JSON rusak -> hentikan parsial & exit code non-nol di CLI
+            with patch("builtins.input", return_value="y"):
+                partial_sum = eval_llm_mas.run_real_llm_capture(n_runs=1, pd_rounds=1, max_attempts=18, auto_confirm=False, out_dir=out_dir, log_dir=log_dir)
+            self.assertTrue(partial_sum["aborted_max_attempts"])
+            self.assertTrue(partial_sum["partial"])
+            self.assertLessEqual(partial_sum["total_attempts"], 19)
+            self.assertTrue(os.path.exists(partial_sum["result_path"]))
+
+            # 4) Verifikasi CLI exit code non-nol saat aborted_max_attempts=True
+            with patch.object(eval_llm_mas, "run_real_llm_capture", return_value={"aborted_max_attempts": True}):
+                with self.assertRaises(SystemExit) as cm_exit:
+                    eval_llm_mas.main(["--real-llm", "--yes", "--max-attempts", "18"])
+                self.assertNotEqual(cm_exit.exception.code, 0)
         finally:
             srv.shutdown()
             srv.server_close()

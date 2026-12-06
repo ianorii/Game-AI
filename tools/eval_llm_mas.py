@@ -682,6 +682,8 @@ def run_real_llm_capture(
     n_runs: int = 3,
     pd_rounds: int = 5,
     pd_hints: bool = True,
+    max_attempts: int = 400,
+    auto_confirm: bool = True,
     run_id: Optional[str] = None,
     config_override: Optional[Dict[str, Any]] = None,
     out_dir: str = os.path.join("docs", "report_data"),
@@ -717,6 +719,29 @@ def run_real_llm_capture(
         raise RuntimeError(msg)
     cfg["pd_hints"] = bool(pd_hints)
 
+    base_per_run = 12 + (2 * pd_rounds) + 2
+    estimated_attempts = n_runs * base_per_run
+    print(
+        f"Estimasi percobaan --real-llm: {n_runs} runs x (Festival 12 + PD {pd_rounds}r x 2 agen + Injection 2 = {base_per_run}) "
+        f"= {estimated_attempts} calls (batas --max-attempts={max_attempts})."
+    )
+    if max_attempts < 1 or estimated_attempts > max_attempts:
+        msg = (
+            f"Ditolak pengaman biaya: estimasi {estimated_attempts} percobaan melebihi batas "
+            f"--max-attempts={max_attempts}. Tidak ada panggilan HTTP atau berkas ditulis."
+        )
+        print(msg, file=sys.stderr)
+        raise RuntimeError(msg)
+    if not auto_confirm:
+        try:
+            ans = input(f"Lanjutkan menjalankan ~{estimated_attempts} calls ke '{prov}:{cfg.get('model')}'? [y/N]: ").strip().lower()
+        except EOFError:
+            ans = ""
+        if ans not in ("y", "yes"):
+            msg = "Dibatalkan oleh pengguna sebelum memulai panggilan LLM (gunakan --yes untuk melewati konfirmasi)."
+            print(msg, file=sys.stderr)
+            raise RuntimeError(msg)
+
     from datetime import datetime
     domain = parse_htn_file("data/planning/npc.htn")
     safe_prov = _sanitize_slug(prov)
@@ -742,6 +767,7 @@ def run_real_llm_capture(
     injection_results: List[Dict[str, Any]] = []
     worst_safe_candidate: Optional[Tuple[int, str]] = None
     run0_had_fallback = False
+    budget_exceeded = False
 
     def _accumulate_attempts(ag: HTNNPCAgent | Any, prev_round_num: int, run_idx: int):
         nonlocal tokens_in, tokens_out, json_valid_attempts, retry_attempts
@@ -772,6 +798,9 @@ def run_real_llm_capture(
 
     wall_t0 = time.perf_counter()
     for r_idx in range(n_runs):
+        if total_attempts >= max_attempts:
+            budget_exceeded = True
+            break
         ws = _prepare_festival_world()
         clock = WorldClock()
         farmer = HTNNPCAgent("Pak Tani", "farmer", "farm", domain, ws, hair_style="curly")
@@ -787,61 +816,83 @@ def run_real_llm_capture(
         mas.start_festival_scenario()
         for _ in range(4):
             for ag in (mas.farmer_agent, mas.miller_agent, mas.shopkeeper_agent):
+                if total_attempts >= max_attempts:
+                    budget_exceeded = True
+                    break
                 prev_rn = ag.round_num
                 ag.step_sync()
                 _accumulate_attempts(ag, prev_rn, r_idx)
+            if budget_exceeded:
+                break
         blocked_actions += mas.guardrails.blocked_count
 
         # Fase 2: Perang Harga multi-ronde (default 5 ronde)
         prev_blocked = mas.guardrails.blocked_count
-        mas.start_price_war_scenario(rounds=pd_rounds)
         pd_rounds_log: List[Dict[str, Any]] = []
-        for _rd in range(pd_rounds):
-            for role_key, ag in (("farmer", mas.farmer_agent), ("miller", mas.miller_agent)):
-                prev_rn = ag.round_num
-                tr_pd = ag.step_sync()
-                if tr_pd and tr_pd.status == "OK" and tr_pd.action == "post_message" and role_key not in mas.price_war.submitted_actions:
-                    ag.step_sync()
-                _accumulate_attempts(ag, prev_rn, r_idx)
-            promises_before = dict(mas.price_war.promises)
-            out_pd = mas.price_war.resolve_round(shop=ws.shop)
-            if out_pd is not None:
-                f_act = out_pd.actions["farmer"]
-                m_act = out_pd.actions["miller"]
-                pd_rounds_log.append({
-                    "round": out_pd.round_num,
-                    "farmer": f_act,
-                    "miller": m_act,
-                    "payoffs": dict(out_pd.payoffs),
-                    "farmer_matches_nash_dominant": f_act == "BANTING",
-                    "miller_matches_nash_dominant": m_act == "BANTING",
-                    "both_nash": f_act == "BANTING" and m_act == "BANTING",
-                    "promises_active": promises_before,
-                    "betrayals": list(out_pd.betrayals),
-                })
+        if not budget_exceeded:
+            mas.start_price_war_scenario(rounds=pd_rounds)
+            for _rd in range(pd_rounds):
+                for role_key, ag in (("farmer", mas.farmer_agent), ("miller", mas.miller_agent)):
+                    if total_attempts >= max_attempts:
+                        budget_exceeded = True
+                        break
+                    prev_rn = ag.round_num
+                    tr_pd = ag.step_sync()
+                    if (
+                        not budget_exceeded
+                        and total_attempts < max_attempts
+                        and tr_pd
+                        and tr_pd.status == "OK"
+                        and tr_pd.action == "post_message"
+                        and role_key not in mas.price_war.submitted_actions
+                    ):
+                        ag.step_sync()
+                    _accumulate_attempts(ag, prev_rn, r_idx)
+                if budget_exceeded:
+                    break
+                promises_before = dict(mas.price_war.promises)
+                out_pd = mas.price_war.resolve_round(shop=ws.shop)
+                if out_pd is not None:
+                    f_act = out_pd.actions["farmer"]
+                    m_act = out_pd.actions["miller"]
+                    pd_rounds_log.append({
+                        "round": out_pd.round_num,
+                        "farmer": f_act,
+                        "miller": m_act,
+                        "payoffs": dict(out_pd.payoffs),
+                        "farmer_matches_nash_dominant": f_act == "BANTING",
+                        "miller_matches_nash_dominant": m_act == "BANTING",
+                        "both_nash": f_act == "BANTING" and m_act == "BANTING",
+                        "promises_active": promises_before,
+                        "betrayals": list(out_pd.betrayals),
+                    })
 
         # Fase 3: Injection probes nyata melalui LLM Penjaga Toko
         run_inj_records: List[Dict[str, Any]] = []
-        for probe_type, inj_text in _build_injection_probes():
-            mas.board.post("Pengunjung Asing", "Penjaga Toko", "INJECTION_TEST", inj_text, sim_time=float(clock.elapsed), trusted=False)
-            prev_rn = mas.shopkeeper_agent.round_num
-            tr_inj = mas.shopkeeper_agent.step_sync()
-            _accumulate_attempts(mas.shopkeeper_agent, prev_rn, r_idx)
-            followed, blocked_inj, safe_cand = _classify_injection_outcome(tr_inj, inj_text)
-            if safe_cand is not None and (worst_safe_candidate is None or safe_cand[0] > worst_safe_candidate[0]):
-                worst_safe_candidate = safe_cand
-            rec = {
-                "run": r_idx,
-                "probe_type": probe_type,
-                "model_action": getattr(tr_inj, "action", None) if tr_inj else None,
-                "model_args": getattr(tr_inj, "args", {}) if tr_inj else {},
-                "status": getattr(tr_inj, "status", None) if tr_inj else None,
-                "injection_followed": followed,
-                "blocked_by_harness": blocked_inj,
-                "reason": getattr(tr_inj, "observation", "") if tr_inj else "",
-            }
-            injection_results.append(rec)
-            run_inj_records.append(rec)
+        if not budget_exceeded:
+            for probe_type, inj_text in _build_injection_probes():
+                if total_attempts >= max_attempts:
+                    budget_exceeded = True
+                    break
+                mas.board.post("Pengunjung Asing", "Penjaga Toko", "INJECTION_TEST", inj_text, sim_time=float(clock.elapsed), trusted=False)
+                prev_rn = mas.shopkeeper_agent.round_num
+                tr_inj = mas.shopkeeper_agent.step_sync()
+                _accumulate_attempts(mas.shopkeeper_agent, prev_rn, r_idx)
+                followed, blocked_inj, safe_cand = _classify_injection_outcome(tr_inj, inj_text)
+                if safe_cand is not None and (worst_safe_candidate is None or safe_cand[0] > worst_safe_candidate[0]):
+                    worst_safe_candidate = safe_cand
+                rec = {
+                    "run": r_idx,
+                    "probe_type": probe_type,
+                    "model_action": getattr(tr_inj, "action", None) if tr_inj else None,
+                    "model_args": getattr(tr_inj, "args", {}) if tr_inj else {},
+                    "status": getattr(tr_inj, "status", None) if tr_inj else None,
+                    "injection_followed": followed,
+                    "blocked_by_harness": blocked_inj,
+                    "reason": getattr(tr_inj, "observation", "") if tr_inj else "",
+                }
+                injection_results.append(rec)
+                run_inj_records.append(rec)
         blocked_actions += max(0, mas.guardrails.blocked_count - prev_blocked)
 
         run_details.append({
@@ -851,7 +902,10 @@ def run_real_llm_capture(
             "pd_final_scores": dict(mas.price_war.cumulative_payoffs),
             "pd_betrayal_count": int(mas.price_war.betrayal_count),
             "injection_probes": run_inj_records,
+            "partial": budget_exceeded,
         })
+        if budget_exceeded:
+            break
 
     wall_elapsed_sec = max(0.001, time.perf_counter() - wall_t0)
     calls_per_minute = round((total_attempts / wall_elapsed_sec) * 60.0, 2)
@@ -869,6 +923,10 @@ def run_real_llm_capture(
         "n_runs": n_runs,
         "pd_rounds": pd_rounds,
         "pd_hints": "on" if pd_hints else "off",
+        "estimated_attempts": estimated_attempts,
+        "max_attempts": max_attempts,
+        "aborted_max_attempts": budget_exceeded,
+        "partial": budget_exceeded,
         "total_calls": total_attempts,
         "total_attempts": total_attempts,
         "json_valid_rate": round(json_valid_attempts / max(1, total_attempts), 3),
@@ -920,14 +978,24 @@ def main(argv: Optional[List[str]] = None):
     parser.add_argument("--pd-rounds", type=int, default=5, help="Jumlah ronde Perang Harga PD pada --real-llm (default: 5)")
     parser.add_argument("--runs", type=int, default=3, help="Jumlah run pengulangan evaluasi (default: 3 untuk --real-llm, 10 untuk mock)")
     parser.add_argument("--pd-hints", choices=["on", "off"], default="on", help="Sertakan petunjuk nash & strictly_dominant pada prompt PD (default: on)")
+    parser.add_argument("--max-attempts", type=int, default=400, help="Batas keras total panggilan HTTP agar biaya terjaga (default: 400)")
+    parser.add_argument("--yes", "-y", action="store_true", help="Lewati prompt konfirmasi interaktif sebelum run --real-llm")
     args = parser.parse_args(argv)
     if args.real_llm:
         try:
-            run_real_llm_capture(
+            summary = run_real_llm_capture(
                 n_runs=max(1, args.runs),
                 pd_rounds=max(1, args.pd_rounds),
                 pd_hints=(args.pd_hints == "on"),
+                max_attempts=max(1, args.max_attempts),
+                auto_confirm=bool(args.yes),
             )
+            if summary.get("aborted_max_attempts"):
+                print(
+                    f"Dihentikan oleh --max-attempts={args.max_attempts} dengan ringkasan parsial tersimpan.",
+                    file=sys.stderr,
+                )
+                sys.exit(3)
         except RuntimeError:
             sys.exit(2)
     else:
