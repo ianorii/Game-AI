@@ -1205,6 +1205,43 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         self.assertNotIn('"nash"', usr_off)
         self.assertIn("payoff_matrix", usr_off)
 
+    def test_28_scenario_transition_clears_all_cross_scenario_bubbles(self):
+        """Batch 7 Langkah 2: ganti PD->Festival & Festival->PD tidak menyisakan balon skenario lama pada t=0s & t=2s."""
+        self.mas.cfg["pd_round_min_sim_sec"] = 0.0
+        self.mas.start_price_war_scenario(rounds=5)
+        for _ in range(3):
+            self.mas.farmer_agent.step_sync()
+            self.mas.miller_agent.step_sync()
+            self.mas.price_war.resolve_round(shop=self.ws.shop)
+            self.shopkeeper.say("R3: Radish 5g, Wheat 4g", duration=4.0)
+
+        # Transisi Perang Harga -> Festival -> cek t=0 dan t=2.0s sim
+        self.mas.start_festival_scenario()
+        for t_advance in (0.0, 2.0):
+            if t_advance > 0:
+                self.clock.elapsed += t_advance
+                for npc_obj in (self.farmer, self.miller, self.shopkeeper):
+                    npc_obj.update(0.05, clock=self.clock)
+            for npc_obj in (self.farmer, self.miller, self.shopkeeper):
+                txt = (npc_obj.speech_text or "") + " " + " ".join(q[0] for q in npc_obj.speech_queue)
+                for bad in ("JAGA", "BANTING", "Radish", "Wheat", "Perang Harga"):
+                    self.assertNotIn(bad, txt)
+
+        # Sebaliknya: Festival/Fault -> Perang Harga -> cek t=0 dan t=2.0s sim
+        self.farmer.say("Menggiling gandum!", duration=8.0)
+        self.miller.say("Panen selesai!", duration=8.0)
+        self.shopkeeper.say("Eskalasi T3 dialihkan!", duration=8.0)
+        self.mas.start_price_war_scenario(rounds=5)
+        for t_advance in (0.0, 2.0):
+            if t_advance > 0:
+                self.clock.elapsed += t_advance
+                for npc_obj in (self.farmer, self.miller, self.shopkeeper):
+                    npc_obj.update(0.05, clock=self.clock)
+            for npc_obj in (self.farmer, self.miller, self.shopkeeper):
+                txt = (npc_obj.speech_text or "") + " " + " ".join(q[0] for q in npc_obj.speech_queue)
+                for bad in ("Festival", "Eskalasi", "gandum", "Panen"):
+                    self.assertNotIn(bad, txt)
+
 
 if __name__ == "__main__":
     unittest.main()
