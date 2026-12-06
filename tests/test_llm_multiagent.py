@@ -540,6 +540,8 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
 
         # (c) reset_all membersihkan seluruh status fault & reassign
         self.mas.reset_all()
+        self.assertEqual(self.mas.scenario, "DEFAULT")
+        self.assertEqual(self.mas.farmer_agent.scenario, "DEFAULT")
         self.assertFalse(self.miller._disabled_worker)
         self.assertFalse(self.mas._fault_demo_active)
         self.assertEqual(len(self.mas._reassigned_tasks), 0)

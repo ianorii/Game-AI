@@ -177,6 +177,7 @@ class VillageMASManager:
     def reset_all(self, clear_files: bool = False):
         """Mereset bersih seluruh state MAS, memori, lock, harga toko, dan epoch worker."""
         self.worker.bump_epoch()
+        self.scenario = "DEFAULT"
         self.price_war.stop()
         if self.world_state and hasattr(self.world_state, "shop"):
             self.world_state.shop.reset_price_mods()
@@ -196,6 +197,7 @@ class VillageMASManager:
                 npc_obj.blocked_time = 0.0
                 npc_obj._disabled_worker = False
         for ag in self.agents.values():
+            ag.scenario = "DEFAULT"
             ag.replay_mode = False
             ag.steps_in_cycle = 0
             ag.recent_signatures.clear()
