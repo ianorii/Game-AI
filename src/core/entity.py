@@ -629,17 +629,24 @@ class Boss(Entity):
                 surface.blit(icon, icon_rect)
                 top_y = icon_rect.top - 4
 
-            # 5. Label Nama Boss di atas boss
-            font = pygame.font.Font(None, 16)
-            name_surf = font.render(self.name, True, (255, 215, 110))
-            bw, bh = name_surf.get_width() + 10, name_surf.get_height() + 4
+            # 5. Label Nama Boss di atas boss (surface di-cache agar tidak font.render tiap frame)
+            cache_key = str(self.name)
+            badge = getattr(self, "_cached_boss_badge", None)
+            if badge is None or badge[0] != cache_key:
+                font = pygame.font.Font(None, 16)
+                name_surf = font.render(cache_key, True, (255, 215, 110))
+                bw, bh = name_surf.get_width() + 10, name_surf.get_height() + 4
+                badge_surf = pygame.Surface((bw, bh), pygame.SRCALPHA)
+                badge_surf.fill((15, 10, 20, 210))
+                pygame.draw.rect(badge_surf, (180, 50, 70), (0, 0, bw, bh), 1)
+                badge_surf.blit(name_surf, (5, 2))
+                badge = (cache_key, badge_surf)
+                self._cached_boss_badge = badge
+            badge_surf = badge[1]
+            bw, bh = badge_surf.get_size()
             bx = draw_x + config.TILE_SIZE // 2 - bw // 2
             by = top_y - bh
-            bg = pygame.Surface((bw, bh), pygame.SRCALPHA)
-            bg.fill((15, 10, 20, 210))
-            surface.blit(bg, (bx, by))
-            pygame.draw.rect(surface, (180, 50, 70), (bx, by, bw, bh), 1)
-            surface.blit(name_surf, (bx + 5, by + 2))
+            surface.blit(badge_surf, (bx, by))
 
 
 # ==============================================================================

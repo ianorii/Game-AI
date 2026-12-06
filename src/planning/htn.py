@@ -332,6 +332,37 @@ def _get_9slice_tiles():
 _BUBBLE_FONT_CACHE: Optional[Any] = None
 
 
+_BUBBLE_FONT_CACHE: Optional[Any] = None
+_BUBBLE_SURFACE_CACHE: Dict[Tuple[str, int, int], Any] = {}
+_NPC_NAME_FONT_CACHE: Optional[Any] = None
+_NPC_NAME_SURF_CACHE: Dict[Tuple[str, Tuple[int, int, int]], Any] = {}
+_NPC_SHADOW_SURF_CACHE: Optional[Any] = None
+
+
+def _get_npc_name_surf(name: str, color: Tuple[int, int, int]) -> Any:
+    """Mengambil surface label nama & shadow NPC yang sudah di-cache."""
+    global _NPC_NAME_FONT_CACHE
+    import pygame
+    if _NPC_NAME_FONT_CACHE is None:
+        _NPC_NAME_FONT_CACHE = pygame.font.Font(None, 14)
+    key = (str(name), color)
+    surf = _NPC_NAME_SURF_CACHE.get(key)
+    if surf is None:
+        surf = _NPC_NAME_FONT_CACHE.render(str(name), True, color)
+        _NPC_NAME_SURF_CACHE[key] = surf
+    return surf
+
+
+def _get_npc_shadow_surf() -> Any:
+    global _NPC_SHADOW_SURF_CACHE
+    import pygame
+    if _NPC_SHADOW_SURF_CACHE is None:
+        s = pygame.Surface((28, 12), pygame.SRCALPHA)
+        pygame.draw.ellipse(s, (0, 0, 0, 90), (0, 0, 28, 12))
+        _NPC_SHADOW_SURF_CACHE = s
+    return _NPC_SHADOW_SURF_CACHE
+
+
 def _get_bubble_font() -> Any:
     """Memuat font balon ucapan 12 px logis (cached) agar terbaca jelas dari jauh."""
     global _BUBBLE_FONT_CACHE
@@ -354,7 +385,7 @@ def _get_bubble_font() -> Any:
 def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
                        font: Optional[Any] = None, max_width: int = 208,
                        max_right: Optional[int] = None) -> Optional[Any]:
-    """Menggambar balon percakapan ringkas (maks. 2 baris) di atas kepala NPC memakai 9-slice Sunnyside."""
+    """Menggambar balon percakapan ringkas (maks. 2 baris) di atas kepala NPC memakai 9-slice Sunnyside (surface cached)."""
     import pygame
     if not text or screen is None:
         return None
@@ -364,73 +395,82 @@ def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
     right_edge = (sw - 4) if max_right is None else min(sw - 4, int(max_right))
     eff_max_width = max(60, min(max_width, max(60, right_edge - 4)))
 
-    # Bungkus teks maksimal 2 baris agar muat dalam eff_max_width
-    words = str(text).strip().split()
-    lines: List[str] = []
-    curr: List[str] = []
-    for w in words:
-        cand = " ".join(curr + [w])
-        if f.size(cand)[0] <= eff_max_width - 14 or not curr:
-            curr.append(w)
-        else:
+    cache_key = (str(text), id(f), eff_max_width)
+    surf = _BUBBLE_SURFACE_CACHE.get(cache_key)
+    if surf is None:
+        # Bungkus teks maksimal 2 baris agar muat dalam eff_max_width
+        words = str(text).strip().split()
+        lines: List[str] = []
+        curr: List[str] = []
+        for w in words:
+            cand = " ".join(curr + [w])
+            if f.size(cand)[0] <= eff_max_width - 16 or not curr:
+                curr.append(w)
+            else:
+                lines.append(" ".join(curr))
+                curr = [w]
+                if len(lines) >= 2:
+                    break
+        if curr and len(lines) < 2:
             lines.append(" ".join(curr))
-            curr = [w]
-            if len(lines) >= 2:
-                break
-    if curr and len(lines) < 2:
-        lines.append(" ".join(curr))
-    elif curr and len(lines) == 2:
-        # Potong halus baris kedua bila melebihi
-        second = lines[1]
-        while second and f.size(second + "...")[0] > eff_max_width - 14:
-            second = second[:-1]
-        lines[1] = second + "..."
+        elif curr and len(lines) == 2:
+            second = lines[1]
+            while second and f.size(second + "...")[0] > eff_max_width - 16:
+                second = second[:-1]
+            lines[1] = second + "..."
 
-    for idx_ln, ln in enumerate(lines):
-        if f.size(ln)[0] > eff_max_width - 14:
-            trimmed = ln
-            while trimmed and f.size(trimmed + "...")[0] > eff_max_width - 14:
-                trimmed = trimmed[:-1]
-            lines[idx_ln] = (trimmed + "...") if trimmed else ln[:4]
+        for idx_ln, ln in enumerate(lines):
+            if f.size(ln)[0] > eff_max_width - 16:
+                trimmed = ln
+                while trimmed and f.size(trimmed + "...")[0] > eff_max_width - 16:
+                    trimmed = trimmed[:-1]
+                lines[idx_ln] = (trimmed + "...") if trimmed else ln[:4]
 
-    if not lines:
-        return None
+        if not lines:
+            return None
 
-    text_w = max(f.size(ln)[0] for ln in lines)
-    line_h = f.get_height()
-    box_w = max(44, min(eff_max_width, text_w + 16))
-    box_h = max(24, len(lines) * (line_h + 1) + 12)
+        text_w = max(f.size(ln)[0] for ln in lines)
+        line_h = f.get_height()
+        box_w = max(44, min(eff_max_width, text_w + 18))
+        box_h = max(24, len(lines) * (line_h + 1) + 12)
 
+        surf = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
+        tiles = _get_9slice_tiles()
+        if tiles:
+            corner_w = tiles["tl"].get_width()
+            corner_h = tiles["tl"].get_height()
+            inner_w = max(1, box_w - corner_w * 2)
+            inner_h = max(1, box_h - corner_h * 2)
+            surf.blit(tiles["tl"], (0, 0))
+            surf.blit(pygame.transform.scale(tiles["tc"], (inner_w, corner_h)), (corner_w, 0))
+            surf.blit(tiles["tr"], (corner_w + inner_w, 0))
+            surf.blit(pygame.transform.scale(tiles["lc"], (corner_w, inner_h)), (0, corner_h))
+            surf.blit(pygame.transform.scale(tiles["c"], (inner_w, inner_h)), (corner_w, corner_h))
+            surf.blit(pygame.transform.scale(tiles["rc"], (corner_w, inner_h)), (corner_w + inner_w, corner_h))
+            surf.blit(tiles["bl"], (0, corner_h + inner_h))
+            surf.blit(pygame.transform.scale(tiles["bc"], (inner_w, corner_h)), (corner_w, corner_h + inner_h))
+            surf.blit(tiles["br"], (corner_w + inner_w, corner_h + inner_h))
+        else:
+            bg_rect = pygame.Rect(0, 0, box_w, box_h)
+            pygame.draw.rect(surf, (250, 250, 245), bg_rect, border_radius=6)
+            pygame.draw.rect(surf, (55, 65, 81), bg_rect, 1, border_radius=6)
+
+        ty = 6
+        for ln in lines:
+            ts = f.render(ln, True, (24, 32, 48))
+            surf.blit(ts, ((box_w - ts.get_width()) // 2, ty))
+            ty += line_h + 1
+
+        if len(_BUBBLE_SURFACE_CACHE) >= 64:
+            _BUBBLE_SURFACE_CACHE.pop(next(iter(_BUBBLE_SURFACE_CACHE)))
+        _BUBBLE_SURFACE_CACHE[cache_key] = surf
+
+    box_w, box_h = surf.get_size()
     bx = int(anchor_x - box_w // 2)
     by = int(anchor_y - box_h)
     bx = max(4, min(right_edge - box_w, bx))
     by = max(4, min(sh - box_h - 4, by))
-
-    tiles = _get_9slice_tiles()
-    if tiles:
-        corner_w = tiles["tl"].get_width()
-        corner_h = tiles["tl"].get_height()
-        inner_w = max(1, box_w - corner_w * 2)
-        inner_h = max(1, box_h - corner_h * 2)
-        screen.blit(tiles["tl"], (bx, by))
-        screen.blit(pygame.transform.scale(tiles["tc"], (inner_w, corner_h)), (bx + corner_w, by))
-        screen.blit(tiles["tr"], (bx + corner_w + inner_w, by))
-        screen.blit(pygame.transform.scale(tiles["lc"], (corner_w, inner_h)), (bx, by + corner_h))
-        screen.blit(pygame.transform.scale(tiles["c"], (inner_w, inner_h)), (bx + corner_w, by + corner_h))
-        screen.blit(pygame.transform.scale(tiles["rc"], (corner_w, inner_h)), (bx + corner_w + inner_w, by + corner_h))
-        screen.blit(tiles["bl"], (bx, by + corner_h + inner_h))
-        screen.blit(pygame.transform.scale(tiles["bc"], (inner_w, corner_h)), (bx + corner_w, by + corner_h + inner_h))
-        screen.blit(tiles["br"], (bx + corner_w + inner_w, by + corner_h + inner_h))
-    else:
-        bg_rect = pygame.Rect(bx, by, box_w, box_h)
-        pygame.draw.rect(screen, (250, 250, 245), bg_rect, border_radius=6)
-        pygame.draw.rect(screen, (55, 65, 81), bg_rect, 1, border_radius=6)
-
-    ty = by + 6
-    for ln in lines:
-        ts = f.render(ln, True, (24, 32, 48))
-        screen.blit(ts, (bx + (box_w - ts.get_width()) // 2, ty))
-        ty += line_h + 1
+    screen.blit(surf, (bx, by))
     return pygame.Rect(bx, by, box_w, box_h)
 
 
@@ -547,13 +587,10 @@ class ShopkeeperNPC:
         draw_x = int(self.px - cam_x - 24)
         draw_y = int(self.py - cam_y - 42)
 
-        shadow_surf = pygame.Surface((28, 12), pygame.SRCALPHA)
-        pygame.draw.ellipse(shadow_surf, (0, 0, 0, 90), (0, 0, 28, 12))
-        screen.blit(shadow_surf, (draw_x + 10, draw_y + 36))
+        screen.blit(_get_npc_shadow_surf(), (draw_x + 10, draw_y + 36))
         screen.blit(frame_surf, (draw_x, draw_y))
 
-        font_xs = pygame.font.Font(None, 14)
-        name_surf = font_xs.render(self.name, True, (185, 235, 255))
+        name_surf = _get_npc_name_surf(self.name, (185, 235, 255))
         screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
 
         if self.speech_text:
@@ -1031,16 +1068,13 @@ class HTNNPCAgent:
         draw_x = int(self.px - cam_x - 24)
         draw_y = int(self.py - cam_y - 42)
 
-        # Bayangan kaki
-        shadow_surf = pygame.Surface((28, 12), pygame.SRCALPHA)
-        pygame.draw.ellipse(shadow_surf, (0, 0, 0, 90), (0, 0, 28, 12))
-        screen.blit(shadow_surf, (draw_x + 10, draw_y + 36))
+        # Bayangan kaki (cached)
+        screen.blit(_get_npc_shadow_surf(), (draw_x + 10, draw_y + 36))
 
         screen.blit(frame_surf, (draw_x, draw_y))
 
-        # Label nama NPC
-        font_xs = pygame.font.Font(None, 14)
-        name_surf = font_xs.render(self.name, True, (240, 235, 180))
+        # Label nama NPC (cached)
+        name_surf = _get_npc_name_surf(self.name, (240, 235, 180))
         screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
 
         # Balon ucapan (prioritas di atas ikon ekspresi bila sedang berbicara)

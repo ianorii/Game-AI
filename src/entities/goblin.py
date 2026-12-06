@@ -470,10 +470,14 @@ class Goblin:
             flash_surf = mask.to_surface(setcolor=(255, 255, 255, alpha), unsetcolor=(0, 0, 0, 0))
             surface.blit(flash_surf, (draw_x, draw_y))
 
-        # 4. Indikator & Bar HP Mini di Atas Kepala
+        # 4. Indikator & Bar HP Mini di Atas Kepala (surface ★ ELITE di-cache)
         if getattr(self, "is_elite", False) and self.state != self.STATE_DEAD and self.hp > 0:
-            font_xs = pygame.font.Font(None, 13)
-            star_s = font_xs.render("★ ELITE", True, (245, 158, 11))
+            cls = type(self)
+            star_s = getattr(cls, "_cached_elite_surf", None)
+            if star_s is None:
+                font_xs = pygame.font.Font(None, 13)
+                star_s = font_xs.render("★ ELITE", True, (245, 158, 11))
+                cls._cached_elite_surf = star_s
             surface.blit(star_s, (draw_x + (config.TILE_SIZE - star_s.get_width()) // 2, draw_y - 14))
 
         if self.hp < self.max_hp and self.state != self.STATE_DEAD and self.hp > 0:

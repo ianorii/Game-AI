@@ -522,9 +522,13 @@ class UnifiedPlannerPanel:
         self._load_icons()
 
     def warm_up(self, mas_manager: Optional[Any] = None):
-        """Memanaskan cache UIKit 9-slice dan glif/surface Tab 4 saat startup agar [F12] bebas stutter."""
+        """Memanaskan cache UIKit 9-slice, bubble NPC, dan glif/surface Tab 4 saat startup agar [F12] bebas stutter."""
         from ui.kit import get_ui_kit
+        from planning.htn import _get_bubble_font, _get_9slice_tiles, _get_npc_shadow_surf
         get_ui_kit().warm_up()
+        _get_bubble_font()
+        _get_9slice_tiles()
+        _get_npc_shadow_surf()
         if mas_manager is not None:
             prev_vis = self.visible
             prev_tab = self.active_tab
