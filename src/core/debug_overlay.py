@@ -1,16 +1,16 @@
 """
-debug_overlay.py - Sistem Visualisasi Debug (F1 - F5 & F12)
+debug_overlay.py - Sistem Visualisasi Debug (F1 - F4, Shift+F5 & Shift+F12)
 
-  [F1] Pathfinding  : node jalur A* (garis hijau), OPEN list (kuning),
-                      CLOSED list (merah).
-  [F2] CSP           : kotak transparan hijau = sel valid, merah = sel yang
-                      melanggar aturan CSP + panel daftar constraint aktif.
-  [F3] Local Search  : panel statistik Simulated Annealing (Current Temp,
-                      Current Score, Best Score, dll).
-  [F4] Adversarial   : pohon nilai Minimax (skor evaluasi aksi +10/-5 di
-                      atas kepala Boss + pohon nilai lengkap).
-  [F5] Planning      : teks urutan aksi STRIPS pahlawan secara real-time.
-  [F12] Toggle All   : nyalakan/matikan seluruh overlay sekaligus.
+  [F1] Pathfinding      : node jalur A* (garis hijau), OPEN list (kuning),
+                          CLOSED list (merah).
+  [F2] CSP              : kotak transparan hijau = sel valid, merah = sel yang
+                          melanggar aturan CSP + panel daftar constraint aktif.
+  [F3] Local Search     : panel statistik Simulated Annealing (Current Temp,
+                          Current Score, Best Score, dll).
+  [F4] Adversarial      : pohon nilai Minimax (skor evaluasi aksi +10/-5 di
+                          atas kepala Boss + pohon nilai lengkap).
+  [Shift+F5] Planning   : teks urutan aksi STRIPS pahlawan secara real-time.
+  [Shift+F12] Toggle All: nyalakan/matikan seluruh overlay sekaligus.
 
 LAYOUT PANEL (PENTING)
     Semua teks/bar debug TIDAK lagi digambar di koordinat (0, 0) yang menutupi
@@ -18,9 +18,9 @@ LAYOUT PANEL (PENTING)
 
         pojok kiri atas   : indikator CONTROL MODE + log pesan (main.py)
         pojok kanan atas  : legenda overlay aktif, lalu panel CSP [F2]
-        pojok kiri bawah : panel STRIPS [F5] & Local Search [F3] (bertumpuk)
-        bawah tengah     : ringkasan A* [F1]
-        pojok kanan bawah: pohon Minimax [F4]
+        pojok kiri bawah  : panel STRIPS [Shift+F5] & Local Search [F3] (bertumpuk)
+        bawah tengah      : ringkasan A* [F1]
+        pojok kanan bawah : pohon Minimax [F4]
 """
 
 import pygame
@@ -528,7 +528,7 @@ class DebugOverlay:
             rect = self._left_rect(w, h)
         status_color = {"OK": config.GREEN, "PLAN FAILURE": config.RED,
                         "NO PLAN": config.RED}.get(monitor.status, config.YELLOW)
-        self._panel(surface, rect, "AUTOMATED PLANNING - STRIPS [F5]")
+        self._panel(surface, rect, "AUTOMATED PLANNING - STRIPS [Shift+F5]")
         self.text(surface, f"Status: {monitor.status}    Re-plan: {monitor.replan_count}",
                   (rect.x + 8, rect.y + 24), status_color, self._font_small)
         for i, (state, action) in enumerate(steps):

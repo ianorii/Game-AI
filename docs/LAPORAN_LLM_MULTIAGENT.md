@@ -141,7 +141,7 @@ Komponen berikut sengaja tidak dibangun pada lingkup proyek ini karena di luar k
    *(Atau jalankan game biasa lalu tekan **`F12`** untuk Tab 4 `LLM/MAS`.)*
 2. **Alur Demo Disarankan:**
    - Tunjukkan label mode (`MOCK` vs `LLM:model` saat `[4]` ditekan) -> klik/tekan `[1] Fest` untuk memperlihatkan *TaskLedger* T1–T4 + *MessageBoard*.
-   - Simulasikan *fault* (`test_10`/`test_11` atau *timeout* `[F6]`) -> tunjukkan `ESCALATED` & `BLOCKED (loket_toko)`.
+   - Simulasikan *fault* (`test_10`/`test_11` atau *Load Game* `[F6]` saat worker aktif) -> tunjukkan `ESCALATED` & `BLOCKED (loket_toko)`.
    - Tekan `[2] PD` untuk Perang Harga (*Commit-Reveal*, matriks payoff, perubahan harga di Toko).
    - Tekan `[3] Inj` untuk memperlihatkan blokir guardrail + pembatasan *blast radius*.
    - Sajikan tabel `C0/C1/C1b/C2` normal vs *fault* beserta 5 limitasi jujur.

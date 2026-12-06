@@ -202,7 +202,7 @@ MOVE_KEYS = {
 }
 
 #: tombol untuk berpindah mode kontrol
-CONTROL_TOGGLE_KEYS = ("SPACE", "TAB")
+CONTROL_TOGGLE_KEYS = ("TAB",)
 
 #: label indikator mode kontrol (pojok atas layar)
 CONTROL_MODE_LABEL = {
@@ -495,7 +495,7 @@ OVERLAY_LABELS = {
     "csp": "F2 CONSTRAINT SATISFACTION",
     "local": "F3 LOCAL SEARCH (SA)",
     "minimax": "F4 ADVERSARIAL (MINIMAX)",
-    "plan": "F5 AUTOMATED PLANNING (STRIPS)",
+    "plan": "Shift+F5 AUTOMATED PLANNING (STRIPS)",
 }
 
 # ---------------------------------------------------------------------------
@@ -509,7 +509,7 @@ OVERLAY_LOCAL_RECT = (8, 42, 330, 168)        # F3 Local Search (kiri bawah)
 OVERLAY_CSP_X = 548                           # F2 CSP (kanan atas, di bawah legenda)
 OVERLAY_CSP_W = 470
 OVERLAY_CSP_Y = 44
-OVERLAY_PLAN_X = 8                            # F5 STRIPS (kiri bawah)
+OVERLAY_PLAN_X = 8                            # Shift+F5 STRIPS (kiri bawah)
 OVERLAY_PLAN_W = 340
 OVERLAY_PATH_RECT = (356, 586, 330, 46)       # F1 ringkasan A* (bawah tengah)
 OVERLAY_MINIMAX_RECT = (694, 406, 322, 226)   # F4 Minimax (kanan bawah)

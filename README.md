@@ -4,8 +4,8 @@ Game 2D top-down (Pygame) bertema *Dungeon Overseer* vs *Hero AI* dengan
 **dunia open-world 96x72 tile** (3072x2304 px, sekitar 9 layar), bukan lagi satu
 ruangan labirin.  
 Peran pemain adalah **Dungeon Overseer**: menempatkan jebakan & monster untuk menghambat Hero.  
-Hero bisa dikendalikan **manual** (WASD / tombol panah) atau **otomatis** oleh AI
-(A* + rencana **STRIPS**) — mode-nya ditukar dengan **SPACE / TAB**.  
+Hero bisa dikendalikan **manual** (WASD / tombol panah), menyerang monster terdekat (**SPACE**), atau **otomatis** oleh AI
+(A* + rencana **STRIPS**) — mode-nya ditukar dengan **TAB**.  
 Kamera mengikuti Hero, dan HUD menampilkan **minimap dunia**, nama wilayah, serta
 tujuan perjalanan menuju Core.  
 Ketika Hero menyentuh Boss, masuk ke **turn-based battle** yang menggunakan **Minimax + Alpha-Beta Pruning**.
@@ -127,24 +127,27 @@ python src/main.py --autopilot
 | Tombol | Fungsi |
 |---|---|
 | **W / A / S / D** atau **UP / DOWN / LEFT / RIGHT** | Gerak manual Hero (ditekan = berjalan terus, satu tile demi satu tile) |
-| **SPACE** / **TAB** | Tukar **Mode Manual** ⇄ **Mode AI Auto-Pilot** (A* + STRIPS) |
-| **LMB** | Pasang item terpilih (`1/2/3`) di tile kosong |
+| **TAB** | Tukar **Mode Manual** ⇄ **Mode AI Auto-Pilot** (A* + STRIPS) |
+| **SPACE** | Serang musuh terdekat di Explore (atau respawn saat Game Over) |
+| **E** | Interaksi NPC, Ladang, Sapi, Memancing, Papan Cuaca, Tebang/Tambang, Boss |
+| **I** | Buka / Tutup Inventori |
+| **LMB** | Interaksi / Serang / Pasang item terpilih (`1/2/3`) di tile kosong |
 | **RMB** | Hapus item/jebakan/monster yang dipasang Overseer |
-| **1** | Pilih `Fire Trap` (energi 2) |
-| **2** | Pilih `Ice Trap` (energi 2) |
-| **3** | Pilih `Ice Monster` (energi 5) |
+| **1 / 2 / 3** | Pilih `Fire Trap` / `Ice Trap` / `Ice Monster` (saat Tab 4 tertutup) |
 | **O** | **SA auto-optimise** layout (Simulated Annealing) |
 | **F5** | Simpan state game ke `data/savegame.json` |
 | **F6** | Muat state game dari `data/savegame.json` |
 | **F7** | Toggle Unified Planner Panel (Tab 0: Ekspedisi STRIPS) |
-| **F8** | Toggle Unified Planner Panel (Tab 2: HTN - opsional, belum aktif) |
-| **F9** | Toggle Mode Perencana: `OFF` -> `AUTO` -> `ADVISOR` -> `OFF` |
+| **F8** | Toggle Unified Planner Panel (Tab 3: Decisions Under Uncertainty) |
+| **F12** | Toggle Unified Planner Panel (Tab 4: LLM & Multi-Agent System) |
+| **F9** | Toggle Mode Perencana: `OFF` -> `ADVISOR` -> `AUTO` -> `OFF` |
 | **F10** | Jeda / Lanjut Autopilot (`PAUSED` ⇄ `NAVIGATING`). Bila Hero digerakkan manual dengan WASD, Autopilot otomatis terjeda dan **tetap terjeda** hingga ditekan F10 |
+| **N** | Jalankan 1 langkah ekspedisi manual (Presenter Step) |
+| **G** | Toggle visualisasi graf spasial peta |
 | **P** | Pause/Resume Game |
-| **R** | Reset dunia & state (seed sama — layout identik) |
-| **N** | Generate dunia baru dengan seed acak |
-| **F11** / **Alt+Enter** | Toggle fullscreen / windowed (kanvas 1024x768 di-scale ke layar) |
-| **ESC** | Keluar game |
+| **R** | Reset game (bila Tab 4 tertutup; saat Tab 4 terbuka `R` memutar Replay JSONL) |
+| **F11** / **Alt+Enter** | Toggle fullscreen / windowed (aktif walau modal terbuka) |
+| **ESC** | Tutup modal aktif atau keluar game |
 
 - Indikator **CONTROL MODE** tampil di pojok kiri atas area peta:
   `CONTROL MODE: [MANUAL - WASD]` atau `CONTROL MODE: [AI AUTO-PILOT - A*]`.
@@ -168,27 +171,28 @@ Boss menggunakan **Minimax + Alpha-Beta depth 3** untuk memilih aksinya.
 
 | Tombol | Fungsi |
 |---|---|
-| **1** | Physical Attack (damage biasa, tanpa biaya) |
-| **2** | Cast Magic / Shield (BUFF bila ada mana, otomatis jadi GUARD bila mana habis) |
-| **3** | Use Item (Shield Potion: pulih HP + blok 60% damage) |
-| **↑** | Physical Attack (alternatif tombol angka) |
-| **→** | Cast Magic / Shield |
-| **↓** | Use Item / Defend |
-| **←** | Physical Attack |
-| **A / H / G / B** | Shortcut lama: Attack / Heavy Strike / Guard / Cast Magic |
+| **1** / **Numpad 1** | Physical Attack (`ATTACK`) |
+| **2** / **Numpad 2** | Gunakan Health Potion (`POTION`) |
+| **3** / **Numpad 3** | Bertahan (`DEFEND`) |
+| **← / ↑** | Navigasi menu aksi ke kiri |
+| **→ / ↓** | Navigasi menu aksi ke kanan |
+| **Enter / SPACE** | Eksekusi aksi menu terpilih |
+| **F3** | Toggle panel AI Adversarial Thinking |
+| **F4** | Toggle modal perbandingan Loadout CSP (`PrepUI`) |
 
-> Jika pemain diam saat giliran Hero di battle, Hero akan menjalankan aksi otomatis
-> mengikuti strategi `BUFF -> GUARD(darurat) -> HEAVY -> ATTACK`.
+> Info lengkap seluruh keybinding dan prioritas dispatch tersedia di `docs/KEYMAP.md`.
 
-### Debug Overlay
+### Debug Overlay & Alat Pengembang
 | Tombol | Tampilan |
 |---|---|
-| **F1** | **Pathfinding** - jalur A* Hero, `OPEN` (kuning), `CLOSED` (merah), jalur patroli monster (oranye) |
+| **F1** | **Pathfinding + Combat Debug** - jalur A* Hero, `OPEN`/`CLOSED`, walkable mask, hitbox |
 | **F2** | **CSP** - grid audit aturan R1-R3 (valid/invalid), energi Core, daftar constraint |
-| **F3** | **SA** - progres Simulated Annealing (T, accept/reject, best score) |
-| **F4** | **Minimax** - pohon nilai Boss + alpha/beta + skor tiap cabang aksi |
-| **F5** | **STRIPS** - aksi aktif, plan saat ini, status re-plan |
-| **F12** | Toggle semua overlay |
+| **F3** | **SA (Explore)** - progres Simulated Annealing (T, accept/reject, best score) |
+| **F4** | **Minimax (Explore)** - pohon nilai Boss + alpha/beta + skor tiap cabang aksi |
+| **Shift+F5** | **STRIPS** - aksi aktif, plan saat ini, status re-plan |
+| **Shift+F12** | Toggle semua debug overlay |
+| **Shift+F1** | **Collision Editor** (`OFF -> VIEW -> EDIT -> OFF`) |
+| **Shift+F2** | Toggle visualisasi spawn points musuh |
 
 #### Layout Panel Overlay (semua semi-transparan, tidak menutupi map)
 
@@ -199,7 +203,7 @@ Boss menggunakan **Minimax + Alpha-Beta depth 3** untuk memilih aksinya.
 |                                                              |
 |                        AREA PETA (1024 x 640)                 |
 |                                                              |
-| [STRIPS F5]                                              [MINIMAX F4]
+| [STRIPS Shift+F5]                                        [MINIMAX F4]
 | [LOCAL SEARCH F3]           [RINGKASAN A* F1]                   |
 +--------------------------------------------------------------+
 ```
@@ -219,7 +223,7 @@ Boss menggunakan **Minimax + Alpha-Beta depth 3** untuk memilih aksinya.
 | `ai/local_search.py` | **Simulated Annealing** | Tombol **O** mengoptimasi layout Overseer untuk memaksimalkan kesulitan. Progres ditampilkan di F3. |
 | `ai/adversarial.py` | **Minimax + Alpha-Beta Pruning** | Boss menghitung aksi terbaik dengan kedalaman 3. Evaluasi dari sudut pandang Boss. Skor tiap aksi & pohon pencarian ditampilkan di F4. |
 | `src/planning/` | **Automated Planning (STRIPS, Regression, Planning Graph, HTN)** | Ekspedisi otonom: Forward Search (BFS, UCS, A* $h_{\max}$, WA* $h_{\text{FF}}$, A* $h_{\text{level}}$), Backward Subgoal Regression (Slide 27), Planning Graph dengan Mutex (Slide 31–35), Plan Monitor & Adaptive Replan. Serta **HTN SHOP-style** untuk rutinitas mandiri 2 NPC desa (Pak Tani & Kang Penggiling). Panel F7 & F8, Mode F9 (OFF/AUTO/ADVISOR). |
-| `src/decision/` | **Decisions Under Uncertainty (Multi-Armed Bandit & Live Combat Policy)** | Keputusan di bawah ketidakpastian: Multi-Armed Bandit (MAB 5 Spot), Thompson Sampling, UCB1 (Batas Penyesalan $O(\ln T)$), Konjugat Beta-Binomial, serta Kebijakan Risiko Pertempuran Live Combat (MEU). Akses via [F8] & [B] Jurnal Nelayan. |
+| `src/decision/` | **Decisions Under Uncertainty (Multi-Armed Bandit & Live Combat Policy)** | Keputusan di bawah ketidakpastian: Multi-Armed Bandit (MAB 5 Spot), Thompson Sampling, UCB1 (Batas Penyesalan $O(\ln T)$), Konjugat Beta-Binomial, serta Kebijakan Risiko Pertempuran Live Combat (MEU). Akses via [F8] Tab Decisions. |
 
 ### CLI Demonstrasi Decisions Under Uncertainty (Materi Kuliah Slide 3–23)
 Tersedia opsi CLI mandiri untuk mengecek perhitungan matematis & simulasi MDP:
@@ -316,7 +320,7 @@ sebelum battle (jebakan/monster) sangat besar pengaruhnya. Kedua ujung kemenanga
   Pygame.
 - **Dunia:** 96x72 tile dibangkitkan prosedural dan deterministik dari `seed`.
   Spawn→Core selalu dicek *reachability*-nya, dan monster/ruins ditempatkan pada
-  sel yang valid. `[R]` mereproduksi dunia yang sama; `[N]` membuat dunia baru.
+  sel yang valid. `[R]` me-reset permainan pada seed yang sama.
 - **Aksesibilitas:** semua aset sudah ada di folder `assets/`; paket sumber
   Sunnyside tidak diperlukan untuk bermain. Jika atlas hilang, `asset_loader.py`
   tetap menyediakan fallback berwarna agar game tidak crash.
@@ -327,9 +331,9 @@ sebelum battle (jebakan/monster) sangat besar pengaruhnya. Kedua ujung kemenanga
 |---|---|
 | Jendela hitam / crash saat start | Pastikan `pygame` terinstall. Coba `SDL_VIDEODRIVER=dummy` untuk debug. |
 | "TileSheet" error / aset hilang | Jalankan `python tools/import_sunnyside.py --pack /path/ke/paket`, atau biarkan fallback berjalan (game tetap bisa dimainkan). |
-| Hero tidak bergerak | Mode default adalah **MANUAL** — tekan WASD/panah, atau tekan **SPACE** untuk beralih ke AI Auto-Pilot. |
-| Battle langsung dimenangkan/dikalahkan | Atur strategi battle (gunakan BUFF + HEAVY, GUARD saat HP rendah). Lihat overlay F4. |
-| FPS rendah dengan semua overlay | Matikan beberapa overlay (F1–F5) atau biarkan F12 off; caching sudah diterapkan. |
+| Hero tidak bergerak | Mode default adalah **MANUAL** — tekan WASD/panah, atau tekan **TAB** untuk beralih ke AI Auto-Pilot. |
+| Battle langsung dimenangkan/dikalahkan | Atur strategi battle (`1/2/3`, perhatikan mana & potion). Lihat panel AI `F3` / modal `F4`. |
+| FPS rendah dengan semua overlay | Matikan beberapa overlay (`F1`–`F4`, `Shift+F5`) atau matikan semua lewat `Shift+F12`; caching sudah diterapkan. |
 
 **Mulai bermain:** `python src/main.py`  
-Amati AI bekerja lewat **F1–F5** untuk melihat perbedaan nyata tiap algoritma.
+Amati AI bekerja lewat **F1–F4 / Shift+F5 / F7 / F8 / F12** untuk melihat perbedaan nyata tiap algoritma.

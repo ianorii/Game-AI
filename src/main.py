@@ -7,16 +7,17 @@ Game 2D top-down (Pygame) yang mengintegrasikan seluruh modul AI:
   - CSP                : validasi penempatan jebakan/monster       (overlay F2)
   - Simulated Annealing: auto-optimise layout dungeon  [O]        (overlay F3)
   - Minimax + A-Beta   : Boss turn-based battle                   (overlay F4)
-  - STRIPS Planning    : rencana Hero + dynamic re-plan            (overlay F5)
+  - STRIPS Planning    : rencana Hero + dynamic re-plan            (overlay Shift+F5)
 
 PLAYER CONTROLLER:
   - [W][A][S][D] / [UP][DOWN][LEFT][RIGHT] : gerak manual (mode default)
-  - [SPACE] / [TAB] : tukar Mode Manual <-> Mode AI Auto-Pilot (A*)
+  - [TAB]   : tukar Mode Manual <-> Mode AI Auto-Pilot (A*)
+  - [SPACE] : serang musuh terdekat (Explore) / eksekusi menu (Battle) / respawn (Game Over)
   - Indikator mode kontrol tampil di pojok kiri atas area peta.
 
 BATTLE MODE:
-  - [1] Physical Attack, [2] Cast Magic / Shield, [3] Use Item
-  - atau tombol panah: [UP]=Attack [KANAN]=Magic [BAWAH]=Item [KIRI]=Attack
+  - [1] Physical Attack, [2] Health Potion, [3] Defend
+  - Panah [<-]/[->] navigasi menu, [Enter]/[SPACE] eksekusi aksi terpilih.
   - Giliran Boss diselesaikan oleh Minimax + Alpha-Beta pruning.
 
 Cara menjalankan:
@@ -362,7 +363,7 @@ class Game:
         self.zone_name = self.current_zone
         self.log("ELDORIA: dunia terbuka - jelajahi desa, hutan, dan sungai!",
                  config.GREEN)
-        self.log("[SPACE] Auto-Pilot A*  |  [WASD/panah] gerak manual",
+        self.log("[SPACE] Serang  |  [TAB] Mode AI  |  [WASD/panah] gerak manual",
                  config.CYAN)
         self.log("Cari Core di RERUNTUHAN OBSIDIAN KEEP (timur laut).",
                  config.YELLOW)
@@ -465,7 +466,7 @@ class Game:
 
     # --------------------------------------------------- mode kontrol
     def toggle_control_mode(self):
-        """[SPACE]/[TAB]: tukar Mode Manual <-> Mode AI Auto-Pilot (A*)."""
+        """[TAB]: tukar Mode Manual <-> Mode AI Auto-Pilot (A*)."""
         if self.control_mode == config.CONTROL_MANUAL:
             self.control_mode = config.CONTROL_AUTOPILOT
             self.hero.manual_mode = False
@@ -2392,7 +2393,7 @@ class Game:
                 closest = min(config.BANDIT_FISHING_SPOTS, key=lambda sp: math.hypot(hero_x - sp["pos"][0], hero_y - sp["pos"][1]))
                 spot_name = closest["name"]
             text = f"Memancing di {spot_name}"
-            sub = "Tekan [E] Lempar Umpan · Tekan [B] Jurnal Analisis Bandit"
+            sub = "Tekan [E] Lempar Umpan · [F8] Tab Decisions"
         elif ttype == "TREE":
             text = "Tebang Pohon"
             sub = "Bahan baku membuat kunci gerbang reruntuhan"
@@ -3039,10 +3040,10 @@ class Game:
         lx = 550
         screen.blit(self._txt("KONTROL CEPAT", config.GOLD, self.font_s), (lx, y0 + 10))
         legend = [
-            ("[F7] Planning  | [F8] Uncertainty", config.CYAN),
+            ("[F7] Planning  | [F8] DUU | [F12] LLM", config.CYAN),
             ("[G] Spatial    | [N] Step Aksi", config.GOLD),
             ("[TAB] Mode AI  | [E] Interaksi", config.GREEN),
-            ("[H] Bantuan Kontrol Lengkap", config.GREY),
+            ("[SPACE] Serang | [P] Pause | [R] Reset", config.GREY),
         ]
         for i, (line, color) in enumerate(legend):
             screen.blit(self._txt(line, color, self.font_xs), (lx, y0 + 34 + i * 20))

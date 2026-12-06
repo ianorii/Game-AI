@@ -1150,7 +1150,7 @@ class BattleUI:
         surf = self._txt(msg, config.WHITE, self.font_body)
         screen.blit(surf, surf.get_rect(center=(config.WINDOW_SIZE[0] // 2,
                                                 config.WINDOW_SIZE[1] // 2)))
-        hint = "Tekan [R] untuk respawn di desa  |  [N] level baru  |  [ESC] keluar"
+        hint = "Tekan [R / SPACE / ENTER] untuk respawn di desa  |  [ESC] keluar"
         surf = self._txt(hint, config.CYAN, self.font_small)
         screen.blit(surf, surf.get_rect(center=(config.WINDOW_SIZE[0] // 2,
                                                 config.WINDOW_SIZE[1] // 2 + 45)))
