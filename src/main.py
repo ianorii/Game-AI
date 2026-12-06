@@ -121,6 +121,8 @@ def create_display(fullscreen=False):
     flags = 0
     if hasattr(pygame, "SCALED") and os.environ.get("SDL_VIDEODRIVER") != "dummy":
         flags |= pygame.SCALED
+        if not fullscreen and hasattr(pygame, "RESIZABLE"):
+            flags |= pygame.RESIZABLE
     if fullscreen:
         flags |= pygame.FULLSCREEN
     try:

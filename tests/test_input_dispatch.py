@@ -267,6 +267,21 @@ class TestInputDispatch(unittest.TestCase):
                 self.assertEqual(mock_save.call_count, 0, f"Modal {m} membocorkan F5 ke save_game")
                 self.assertEqual(mock_reset.call_count, 0, f"Modal {m} membocorkan R ke reset")
 
+    def test_12_logical_mouse_clicks_on_tabs_and_shop(self):
+        g = self.game
+        g.unified_panel.toggle(tab=0)
+        rx, ry = g.unified_panel.rect.x, g.unified_panel.rect.y
+        g.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (rx + 230, ry + 40), "button": 1}))
+        self.assertEqual(g.unified_panel.active_tab, 3)
+        g.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (rx + 330, ry + 40), "button": 1}))
+        self.assertEqual(g.unified_panel.active_tab, 4)
+
+        g.shop_ui.is_open = True
+        g.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": g.shop_ui.tab_sell_rect.center, "button": 1}))
+        self.assertEqual(g.shop_ui.active_tab, "SELL")
+        g.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": g.shop_ui.tab_buy_rect.center, "button": 1}))
+        self.assertEqual(g.shop_ui.active_tab, "BUY")
+
 
 if __name__ == "__main__":
     unittest.main()
