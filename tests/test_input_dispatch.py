@@ -327,6 +327,26 @@ class TestInputDispatch(unittest.TestCase):
             g.handle_event(key_event(pygame.K_5, 0))
             self.assertEqual(mock_fault.call_count, 1)
 
+    def test_16_manual_mode_120_frames_never_casts_buff(self):
+        g = self.game
+        g.reset(42)
+        self.assertEqual(g.control_mode, config.CONTROL_MANUAL)
+        self.assertEqual(g.planner_mode, "OFF")
+        mana0 = g.hero.mana
+        buff0 = g.hero.buff_turns
+        for _ in range(120):
+            g.update(0.1)
+        self.assertEqual(g.hero.mana, mana0, "Mode MANUAL 120 frame tidak boleh memicu auto CAST_BUFF")
+        self.assertEqual(g.hero.buff_turns, buff0)
+
+        # Even ADVISOR mode must NOT auto-consume mana
+        g.handle_event(key_event(pygame.K_F9, 0))
+        self.assertEqual(g.planner_mode, "ADVISOR")
+        for _ in range(30):
+            g.update(0.1)
+        self.assertEqual(g.hero.mana, mana0)
+        self.assertEqual(g.hero.buff_turns, buff0)
+
 
 if __name__ == "__main__":
     unittest.main()

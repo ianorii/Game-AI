@@ -1704,7 +1704,10 @@ class Game:
                 self.end_game("HERO")
 
     def _plan_auto_actions(self, dt):
-        """Hero mengeksekusi langkah STRIPS non-battle (restore/cast buff)."""
+        """Hero mengeksekusi langkah STRIPS non-battle (restore/cast buff) hanya saat Autopilot aktif."""
+        if getattr(self, "planner_mode", "OFF") != "AUTO" and self.control_mode != config.CONTROL_AUTOPILOT:
+            self.auto_buff_timer = 0.0
+            return
         active = self.plan_monitor.active_action()
         if active and active.name in ("RESTORE_MANA", "CAST_BUFF") \
                 and self.state == config.STATE_EXPLORATION:
