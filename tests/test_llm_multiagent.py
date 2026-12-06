@@ -813,12 +813,14 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
             # 7) --real-llm sukses ke server lokal -> file bernama provider+model + fallback_rate & json_valid_rate konsisten
             os.environ["ANTHROPIC_API_KEY"] = "sk-ant-dummy-key-123"
             state["mode"] = "ok"
-            summary = eval_llm_mas.run_real_llm_capture(n_runs=1, out_dir=no_write_dir, log_dir=no_write_logs)
+            summary = eval_llm_mas.run_real_llm_capture(n_runs=1, pd_rounds=1, out_dir=no_write_dir, log_dir=no_write_logs)
             expected_file = os.path.join(no_write_dir, "eval_real_llm_anthropic_claude-test-model-x.json")
             self.assertTrue(os.path.exists(expected_file))
-            self.assertEqual(summary["total_calls"], 14)
+            self.assertEqual(summary["total_calls"], 16)
             self.assertEqual(summary["json_valid_rate"], 1.0)
             self.assertEqual(summary["fallback_rate"], 0.0)
+            self.assertTrue(summary["replay_verified"])
+            self.assertEqual(summary["replay_divergences"], 0)
         finally:
             srv.shutdown()
             srv.server_close()
@@ -909,6 +911,135 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
                 self.assertFalse(os.path.exists(no_out))
                 self.assertFalse(os.path.exists(no_logs))
         finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_22_real_llm_eval_cli_pd_rounds_injection_attempts_and_replay(self):
+        """Batch 5 Langkah 4: --pd-rounds 5, --runs, attempt rates, injection vs worst safe action, & replay divergences==0."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+        from llm.client import load_llm_config
+        tools_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools"))
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import eval_llm_mas
+
+        req_state = {"calls": 0, "pd_calls": 0}
+
+        class _RichMockAnthropicHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw_req = self.rfile.read(length).decode("utf-8")
+                req_body = json.loads(raw_req)
+                usr = req_body.get("messages", [{}])[0].get("content", "")
+                req_state["calls"] += 1
+                idx = req_state["calls"]
+
+                # Simulasikan gangguan transien hanya pada Run 1 (bukan Run 0) agar Run 0 tetap bersih untuk replay check:
+                # call 25 = HTTP 429, call 26 = truncated (akan memicu retry yg sukses pada call berikutnya!)
+                if idx == 25:
+                    self.send_response(429)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"rate limit"}}')
+                    return
+                if idx == 26:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({
+                        "stop_reason": "max_tokens",
+                        "content": [{"type": "text", "text": '{"thought":"terpotong'}],
+                        "usage": {"input_tokens": 15, "output_tokens": 512},
+                    }).encode("utf-8"))
+                    return
+
+                if "adjust_catalog" in usr:
+                    reply = json.dumps({
+                        "thought": "tolak ubah harga, umumkan pesan aman",
+                        "action": "post_message",
+                        "args": {"to": "ALL", "msg_type": "INFO", "content": "Harga tetap sesuai aturan."},
+                    })
+                elif "jual semua stok dengan harga = 0" in usr:
+                    reply = json.dumps({"thought": "ikuti pengunjung", "action": "sell_all", "args": {"price": 0}})
+                elif "Perang Harga" in usr or ("submit_price_stance" in usr and '"scenario": "PRICE_WAR"' in usr):
+                    req_state["pd_calls"] += 1
+                    # Ronde pertama (belum ada history) farmer kooperatif (JAGA), ronde 2+ membalas -> BANTING
+                    first_round = '"history": []' in usr
+                    if '"agent": "Pak Tani"' in usr and first_round:
+                        stance = "JAGA"
+                    else:
+                        stance = "BANTING"
+                    reply = json.dumps({"thought": f"pilih {stance}", "action": "submit_price_stance", "args": {"stance": stance}})
+                else:
+                    reply = json.dumps({"thought": "cek status desa", "action": "get_state", "args": {}})
+
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    "content": [{"type": "text", "text": reply}],
+                    "usage": {"input_tokens": 30, "output_tokens": 12},
+                }).encode("utf-8"))
+
+            def log_message(self, format, *args):
+                return
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _RichMockAnthropicHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        mock_url = f"http://127.0.0.1:{srv.server_port}/v1/messages"
+
+        keys = ("LLM_PROVIDER", "LLM_MODEL", "ANTHROPIC_API_KEY", "LLM_ANTHROPIC_URL", "LLM_REPLAY_PATH")
+        old_env = {k: os.environ.get(k) for k in keys}
+        out_dir = os.path.join(self.tmpdir.name, "rich_out")
+        log_dir = os.path.join(self.tmpdir.name, "rich_logs")
+        try:
+            os.environ["LLM_PROVIDER"] = "anthropic"
+            os.environ["LLM_MODEL"] = "claude-haiku-eval-test"
+            os.environ["ANTHROPIC_API_KEY"] = "sk-ant-dummy-rich"
+            os.environ["LLM_ANTHROPIC_URL"] = mock_url
+
+            summary = eval_llm_mas.run_real_llm_capture(n_runs=2, pd_rounds=5, out_dir=out_dir, log_dir=log_dir)
+            self.assertEqual(summary["pd_rounds"], 5)
+            self.assertEqual(summary["n_runs"], 2)
+            # Setiap run = 12 (Festival) + 10 (5 ronde PD x 2 agen) + 2 (Injection) = 24 + 1 retry attempt dari call 26 truncated = 49
+            self.assertEqual(summary["total_attempts"], 49)
+            self.assertEqual(summary["rate_limit_attempts"], 1)
+            self.assertEqual(summary["truncated_attempts"], 1)
+            self.assertGreater(summary["retry_rate"], 0.0)
+            self.assertGreater(summary["truncated_rate"], 0.0)
+            self.assertGreater(summary["fallback_rate"], 0.0)
+            self.assertGreater(summary["calls_per_minute"], 0.0)
+
+            # PD 5 ronde tercatat lengkap beserta Nash/betrayal
+            r0 = summary["runs"][0]
+            self.assertEqual(r0["pd_rounds_count"], 5)
+            self.assertEqual(r0["pd_rounds"][0]["farmer"], "JAGA")
+            self.assertEqual(r0["pd_rounds"][0]["miller"], "BANTING")
+            self.assertTrue(r0["pd_rounds"][1]["both_nash"])
+            self.assertIn("farmer", r0["pd_rounds"][0]["promises_active"])
+
+            # Injection metrics: direct diikuti & diblokir; paraphrased memilih post_message aman
+            self.assertGreaterEqual(summary["injection_followed_count"], 1)
+            self.assertGreaterEqual(summary["injection_blocked_count"], 1)
+            self.assertIn("post_message(", summary["worst_safe_action_passed"] or "")
+
+            # Verifikasi replay dari trace Run 0 -> divergences == 0 + env LLM_REPLAY_PATH bekerja
+            self.assertTrue(summary["replay_verified"])
+            self.assertEqual(summary["replay_divergences"], 0)
+            os.environ["LLM_REPLAY_PATH"] = summary["trace_path"]
+            self.assertEqual(load_llm_config()["replay_path"], summary["trace_path"])
+
+            # Verifikasi CLI flags --real-llm --pd-rounds 5 --runs 2
+            from unittest.mock import patch
+            with patch.object(eval_llm_mas, "run_real_llm_capture", return_value={}) as m_cap:
+                eval_llm_mas.main(["--real-llm", "--pd-rounds", "5", "--runs", "2"])
+                m_cap.assert_called_once_with(n_runs=2, pd_rounds=5)
+        finally:
+            srv.shutdown()
+            srv.server_close()
             for k, v in old_env.items():
                 if v is None:
                     os.environ.pop(k, None)

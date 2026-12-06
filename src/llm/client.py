@@ -71,6 +71,8 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
         cfg["ollama_url"] = os.environ["LLM_OLLAMA_URL"].strip()
     if os.environ.get("LLM_ANTHROPIC_URL"):
         cfg["anthropic_url"] = os.environ["LLM_ANTHROPIC_URL"].strip()
+    if os.environ.get("LLM_REPLAY_PATH"):
+        cfg["replay_path"] = os.environ["LLM_REPLAY_PATH"].strip()
     if os.environ.get("LLM_TIMEOUT_SEC"):
         try:
             cfg["timeout_sec"] = float(os.environ["LLM_TIMEOUT_SEC"].strip())
@@ -478,7 +480,7 @@ class LLMClient:
         else:
             resp = self.mock.generate(agent_name, role, observation, lessons=lessons)
 
-        if self.recorder is not None and not resp.error:
+        if self.recorder is not None and not resp.error and not resp.error_type and resp.parsed_json is not None:
             self.recorder.record(
                 agent_name=agent_name,
                 context_key=f"{role}:{observation.get('scenario', 'DEFAULT')}",
