@@ -261,7 +261,15 @@ class LLMAgent:
         sim_t = float(self.clock.elapsed) if self.clock else 0.0
         sig = self._compute_wake_sig()
         if self.scenario == "PRICE_WAR" and self.price_war is not None:
-            if not self.price_war.active or self.role not in ("farmer", "miller"):
+            if not self.price_war.active:
+                if force:
+                    for m in unread_new:
+                        self._seen_msg_ids.add(m.msg_id)
+                    self._last_wake_reason = "decision"
+                    self._last_wake_sig = sig
+                    return True
+                return False
+            if self.role not in ("farmer", "miller"):
                 if force or unread_new:
                     for m in unread_new:
                         self._seen_msg_ids.add(m.msg_id)
@@ -271,11 +279,11 @@ class LLMAgent:
                 return False
             submitted_roles = self.price_war.snapshot().get("submitted_roles", {})
             if self.role in ("farmer", "miller") and submitted_roles.get(self.role, False):
-                # Agen sudah commit stance untuk ronde berjalan: tunggu resolve_round atau inbox baru
-                if force or unread_new:
+                # Agen sudah commit stance untuk ronde berjalan: tahan bangun (termasuk pesan masuk baru) sampai resolve_round
+                if force:
                     for m in unread_new:
                         self._seen_msg_ids.add(m.msg_id)
-                    self._last_wake_reason = "event" if unread_new else "decision"
+                    self._last_wake_reason = "decision"
                     self._last_wake_sig = sig
                     return True
                 return False

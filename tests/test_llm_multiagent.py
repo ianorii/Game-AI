@@ -1242,6 +1242,45 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
                 for bad in ("Festival", "Eskalasi", "gandum", "Panen"):
                     self.assertNotIn(bad, txt)
 
+    def test_29_pd_post_commit_message_does_not_wake_until_resolve_round(self):
+        """Batch 7 Langkah 3: pesan masuk pasca-commit tidak membangunkan agen sampai resolve_round (<=1 call/ronde)."""
+        self.mas.cfg["pd_round_min_sim_sec"] = 0.0
+        orig_complete = self.mas.client.complete
+        seen_inboxes = []
+
+        def staggered_and_spy(agent_name, role, system_prompt, user_prompt, observation, **kw):
+            if role == "farmer":
+                seen_inboxes.append((observation.get("price_war", {}).get("round"), [m.get("content") for m in observation.get("inbox", [])]))
+            if role == "miller":
+                time.sleep(0.03)
+            return orig_complete(agent_name, role, system_prompt, user_prompt, observation, **kw)
+
+        self.mas.client.complete = staggered_and_spy
+        self.mas.start_price_war_scenario(rounds=5)
+        injected_for_rounds = set()
+
+        for _ in range(360):
+            self.clock.elapsed += 0.05
+            self.mas.update(0.05)
+            snap = self.mas.price_war.snapshot()
+            cur_r = snap.get("round", 0)
+            if snap.get("active") and snap["submitted_roles"].get("farmer") and not snap["submitted_roles"].get("miller") and cur_r not in injected_for_rounds:
+                injected_for_rounds.add(cur_r)
+                self.mas.board.post("Kang Penggiling", "Pak Tani", "PROMISE", f"Post-commit msg R{cur_r}", sim_time=self.clock.elapsed)
+            time.sleep(0.004)
+            if len(self.mas.price_war.history) >= 5 and not self.mas.price_war.active:
+                break
+
+        self.assertEqual(len(self.mas.price_war.history), 5)
+        self.assertGreaterEqual(len(injected_for_rounds), 3)
+        self.assertLessEqual(self.mas.farmer_agent.calls_count, 5)
+        self.assertLessEqual(self.mas.miller_agent.calls_count, 5)
+        self.assertEqual(self.mas.farmer_agent.retry_count, 0)
+        self.assertEqual(self.mas.guardrails.blocked_count, 0)
+        # Pesan pasca-commit pada ronde r tetap terbaca di inbox wake ronde berikutnya
+        r_msgs = {r: msgs for r, msgs in seen_inboxes if msgs}
+        self.assertTrue(any("Post-commit msg R" in m for msgs in r_msgs.values() for m in msgs))
+
 
 if __name__ == "__main__":
     unittest.main()
