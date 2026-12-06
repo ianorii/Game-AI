@@ -36,7 +36,6 @@ class DebugOverlay:
         pygame.K_F2: "csp",
         pygame.K_F3: "local",
         pygame.K_F4: "minimax",
-        pygame.K_F5: "plan",
     }
 
     def __init__(self):
@@ -58,13 +57,17 @@ class DebugOverlay:
             self._font_small = pygame.font.Font(None, 17)
             self._font_big = pygame.font.Font(None, 26)
 
-    def handle_key(self, key):
-        """Proses tombol F1..F5 / F12. True bila tombol terkonsumsi."""
-        if key in self.KEYS:
+    def handle_key(self, key, mod=0):
+        """Proses tombol F1..F4 / Shift+F5 / Shift+F12. True bila tombol terkonsumsi."""
+        shift = bool(mod & pygame.KMOD_SHIFT)
+        if not shift and key in self.KEYS:
             name = self.KEYS[key]
             self.flags[name] = not self.flags[name]
             return True
-        if key == pygame.K_F12:
+        if shift and key == pygame.K_F5:
+            self.flags["plan"] = not self.flags["plan"]
+            return True
+        if shift and key == pygame.K_F12:
             self.toggle_all()
             return True
         return False

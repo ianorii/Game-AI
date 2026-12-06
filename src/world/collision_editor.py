@@ -859,12 +859,12 @@ class CollisionEditor:
             screen.blit(info_surf, (px + 10, py + 30))
 
             # Baris 3: Shortcut Ringkas
-            hint_str = "[Klik L] Block  [Klik R] Walk  [C] Clear  [H] Bantuan"
+            hint_str = "[L/R] Kuas [C] Clear [H] Help [Shift+F1] Exit"
             hint_surf = self.font_tiny.render(hint_str, True, (170, 180, 205))
             screen.blit(hint_surf, (px + 10, py + 52))
         else:
             # Hint mode lihat
-            hint_str = "F1: Beralih ke EDIT | Klik/Kamera normal"
+            hint_str = "Shift+F1: Beralih ke EDIT | Klik/Kamera normal"
             hint_surf = self.font_tiny.render(hint_str, True, (170, 180, 205))
             screen.blit(hint_surf, (px + 10, py + 26))
 
@@ -903,7 +903,7 @@ class CollisionEditor:
         screen.blit(title, (mx + (mw - title.get_width()) // 2, my + 14))
 
         shortcuts = [
-            ("F1", "Toggle mode: OFF -> LIHAT -> EDIT -> OFF"),
+            ("Shift+F1", "Toggle mode: OFF -> LIHAT -> EDIT -> OFF"),
             ("Klik Kiri (Tahan & Seret)", "Ubah tile jadi BLOCKED (Oranye)"),
             ("Klik Kanan (Tahan & Seret)", "Ubah tile jadi WALKABLE (Hijau)"),
             ("Shift + Seret Mouse", "Isi area persegi panjang (Box Fill)"),

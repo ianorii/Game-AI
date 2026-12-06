@@ -993,10 +993,27 @@ class Game:
             self.running = False
             return
 
+        # Fullscreen selalu aktif termasuk saat Editor EDIT / modal terbuka
+        if event.type == pygame.KEYDOWN:
+            self.keys_held.add(event.key)
+            if event.key == pygame.K_F11 or (event.key == pygame.K_RETURN and (event.mod & pygame.KMOD_ALT)):
+                self.toggle_fullscreen()
+                return
+        elif event.type == pygame.KEYUP:
+            self.keys_held.discard(event.key)
+
         # Collision Editor: Ambil alih event saat mode EDIT aktif (mencegah bentrok aksi game)
         if hasattr(self, "collision_editor") and self.collision_editor.mode == config.EDITOR_MODE_EDIT:
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_F1 and (event.mod & pygame.KMOD_SHIFT):
+                new_mode = self.collision_editor.toggle_mode((self.cam_x, self.cam_y))
+                self.log(f"[Shift+F1] Mode Collision Editor: {new_mode}", config.CYAN)
+                if new_mode == config.EDITOR_MODE_OFF:
+                    self.recompute_hero_path()
+                return
             if self.collision_editor.handle_event(event, self.camera, self.hero):
                 self.recompute_hero_path()
+                return
+            if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
                 return
 
         # Penanganan event Layar Persiapan (CSP Loadout)
@@ -1038,14 +1055,7 @@ class Game:
                 return
 
         if event.type == pygame.KEYDOWN:
-            # catat tombol yang ditekan (dipakai mode MANUAL: gerak.hero)
-            self.keys_held.add(event.key)
-            if event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT:
-                self.toggle_fullscreen()
-            else:
-                self._on_key(event.key)
-        elif event.type == pygame.KEYUP:
-            self.keys_held.discard(event.key)
+            self._on_key(event.key, mod=event.mod)
         elif event.type == pygame.MOUSEMOTION:
             if self.state == config.STATE_BATTLE:
                 self.battle_ui.handle_mouse_motion(event.pos)
@@ -1106,32 +1116,97 @@ class Game:
         """Konversi posisi mouse layar -> sel dunia (memperhitungkan kamera)."""
         return self.tile_map.cell_at_screen(pos, self.camera)
 
-    def _on_key(self, key):
-        if key == pygame.K_F1:
-            if hasattr(self, "collision_editor") and self.collision_editor:
-                new_mode = self.collision_editor.toggle_mode((self.cam_x, self.cam_y))
-                self.debug_map_collision = (new_mode != config.EDITOR_MODE_OFF)
-                self.log(f"[F1] Mode Collision Editor: {new_mode}", config.CYAN)
-                if new_mode == config.EDITOR_MODE_OFF:
-                    self.recompute_hero_path()
-            return
-        if key == pygame.K_F2:
-            self.debug_show_spawns = not getattr(self, "debug_show_spawns", False)
-            state_str = "AKTIF" if self.debug_show_spawns else "NONAKTIF"
-            self.log(f"[F2] Tampilan Spawn Points Musuh: {state_str}", config.CYAN)
-            return
-        if key == getattr(ccfg, "ATTACK_KEY", pygame.K_SPACE):
-            if self.state == config.STATE_EXPLORATION and not self.paused:
-                if not getattr(self, "near_interaction_target", None) and self.hero.can_attack():
-                    self._trigger_player_attack()
-            return
-        if key == pygame.K_F11:
-            self.toggle_fullscreen()
-            return
-        if key == pygame.K_F4:
-            if self.state in (config.STATE_BATTLE, config.STATE_BATTLE_PREP):
-                self.prep_ui.show_f4_modal = not self.prep_ui.show_f4_modal
+    def _on_key(self, key, mod=0):
+        shift = bool(mod & pygame.KMOD_SHIFT)
+
+        # 1. Kontrol demo khusus Tab 4 (prioritas di atas F-key/reset R agar R & 0-4 tidak bocor)
+        if getattr(self, "unified_panel", None) and self.unified_panel.visible and self.unified_panel.active_tab == 4 and hasattr(self, "mas_manager"):
+            if key == pygame.K_1:
+                self.mas_manager.start_festival_scenario()
                 return
+            if key == pygame.K_2:
+                self.mas_manager.start_price_war_scenario(rounds=5)
+                return
+            if key == pygame.K_3:
+                self.mas_manager.trigger_injection_demo()
+                return
+            if key == pygame.K_4:
+                self.mas_manager.toggle_provider_mode()
+                return
+            if key == pygame.K_r:
+                self.mas_manager.start_replay()
+                return
+            if key == pygame.K_c:
+                self.mas_manager.cycle_selected_agent()
+                return
+            if key == pygame.K_0:
+                self.mas_manager.reset_all()
+                return
+
+        # 2. F-key global (hanya F-key polos, Shift+F* dialihkan ke sub-handler berikutnya)
+        if not shift and key == pygame.K_F5:
+            if hasattr(self, "world_state") and self.world_state:
+                ok = self.world_state.save_game()
+                self.log("Game disimpan ke data/savegame.json!" if ok else "Gagal menyimpan game!", config.GREEN if ok else config.RED)
+            return
+        if not shift and key == pygame.K_F6:
+            if hasattr(self, "world_state") and self.world_state:
+                ok = self.world_state.load_game()
+                if ok:
+                    if self.game_map:
+                        obs = self.world_state.gate.collision_rect
+                        if self.world_state.gate.is_open:
+                            if obs in self.game_map.dynamic_obstacles:
+                                self.game_map.dynamic_obstacles.remove(obs)
+                        else:
+                            if obs not in self.game_map.dynamic_obstacles:
+                                self.game_map.dynamic_obstacles.append(obs)
+                    if hasattr(self, "mas_manager") and self.mas_manager:
+                        self.mas_manager.on_world_loaded()
+                    self.log("Game berhasil dimuat dari data/savegame.json!", config.GREEN)
+                else:
+                    self.log("Gagal memuat savegame!", config.RED)
+            return
+        if not shift and key == pygame.K_F7:
+            if hasattr(self, "unified_panel"):
+                self.unified_panel.toggle(tab=0)
+                self.show_expedition_panel = self.unified_panel.visible and (self.unified_panel.active_tab == 0)
+                self.show_htn_panel = False
+            else:
+                self.show_expedition_panel = not self.show_expedition_panel
+            self.log(f"Panel Planning Inspector [F7]: {'DITAMPILKAN' if getattr(self, 'unified_panel', None) and self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.CYAN)
+            return
+        if not shift and key == pygame.K_F8:
+            if hasattr(self, "unified_panel"):
+                self.unified_panel.toggle(tab=3)
+                self.show_expedition_panel = False
+                self.show_htn_panel = False
+            else:
+                self.show_htn_panel = not self.show_htn_panel
+            self.log(f"Panel Decisions Under Uncertainty [F8]: {'DITAMPILKAN' if getattr(self, 'unified_panel', None) and self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.GOLD)
+            return
+        if not shift and key == pygame.K_F9:
+            if hasattr(self, "autopilot_controller"):
+                self.planner_mode = self.autopilot_controller.toggle_mode()
+            else:
+                modes = ["OFF", "ADVISOR", "AUTO"]
+                cur_i = modes.index(self.planner_mode) if self.planner_mode in modes else 0
+                self.planner_mode = modes[(cur_i + 1) % len(modes)]
+            self.log(f"Mode Automated Planner: {self.planner_mode}", config.GOLD)
+            return
+        if not shift and key == pygame.K_F10:
+            if hasattr(self, "autopilot_controller"):
+                paused = self.autopilot_controller.toggle_pause()
+                self.presenter_paused = paused
+                self.log(f"Autopilot Planner: {'DIJEDA' if paused else 'DILANJUTKAN'}", config.GOLD)
+            return
+        if not shift and key == pygame.K_F12:
+            if hasattr(self, "unified_panel"):
+                self.unified_panel.toggle(tab=4)
+                self.show_expedition_panel = False
+                self.show_htn_panel = False
+                self.log(f"Panel LLM & Multi-Agent [F12]: {'DITAMPILKAN' if self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.CYAN)
+            return
         if key == pygame.K_ESCAPE:
             if getattr(self, "inventory_ui", None) and self.inventory_ui.is_open:
                 self.inventory_ui.is_open = False
@@ -1154,9 +1229,26 @@ class Game:
                 self.collision_editor.save_overrides(is_autosave=True)
             self.running = False
             return
+
+        # 3. F1-F4 + varian Shift (Alat dev Shift+F1/F2, Battle F3/F4, DebugOverlay F1-F4 & Shift+F5/F12)
+        if shift and key == pygame.K_F1:
+            if hasattr(self, "collision_editor") and self.collision_editor:
+                new_mode = self.collision_editor.toggle_mode((self.cam_x, self.cam_y))
+                self.log(f"[Shift+F1] Mode Collision Editor: {new_mode}", config.CYAN)
+                if new_mode == config.EDITOR_MODE_OFF:
+                    self.recompute_hero_path()
+            return
+        if shift and key == pygame.K_F2:
+            self.debug_show_spawns = not getattr(self, "debug_show_spawns", False)
+            state_str = "AKTIF" if self.debug_show_spawns else "NONAKTIF"
+            self.log(f"[Shift+F2] Tampilan Spawn Points Musuh: {state_str}", config.CYAN)
+            return
         if self.state == config.STATE_BATTLE:
-            if key == pygame.K_F3:
+            if not shift and key == pygame.K_F3:
                 self.battle_ui.show_ai_panel = not self.battle_ui.show_ai_panel
+                return
+            if not shift and key == pygame.K_F4:
+                self.prep_ui.show_f4_modal = not self.prep_ui.show_f4_modal
                 return
             if self.battle_ui.is_animating():
                 return
@@ -1180,15 +1272,14 @@ class Game:
                 else:
                     self.log("Aksi terpilih tidak tersedia (POTION habis)!", config.RED)
             return
-        if self.overlay.handle_key(key):
+        if not shift and key == pygame.K_F4 and self.state == config.STATE_BATTLE_PREP:
+            self.prep_ui.show_f4_modal = not self.prep_ui.show_f4_modal
             return
-        if key == pygame.K_r:
-            self.reset(self.seed)
-            self.log("Game di-restart (posisi awal & HP penuh)", config.CYAN)
+        if self.overlay.handle_key(key, mod=mod):
+            self.debug_map_collision = bool(self.overlay.flags.get("path", False))
             return
-        if key == pygame.K_p and self.state != config.STATE_GAME_OVER:
-            self.paused = not self.paused
-            return
+
+        # 4. GAME_OVER & Gameplay
         if self.state == config.STATE_GAME_OVER:
             if key in (pygame.K_r, pygame.K_SPACE, pygame.K_RETURN):
                 if getattr(self, "game_over", None) == "OVERSEER":
@@ -1198,81 +1289,22 @@ class Game:
                     self.reset(self.seed)
                     return
             return
+        if key == getattr(ccfg, "ATTACK_KEY", pygame.K_SPACE):
+            if self.state == config.STATE_EXPLORATION and not self.paused:
+                if not getattr(self, "near_interaction_target", None) and self.hero.can_attack():
+                    self._trigger_player_attack()
+            return
+        if key == pygame.K_r:
+            self.reset(self.seed)
+            self.log("Game di-restart (posisi awal & HP penuh)", config.CYAN)
+            return
+        if key == pygame.K_p:
+            self.paused = not self.paused
+            return
         # ---- mode EXPLORE ----
         if key == pygame.K_i:
             if not getattr(self.shop_ui, "is_open", False) and not getattr(self.workshop_ui, "is_open", False):
                 self.inventory_ui.toggle()
-                return
-        if key == pygame.K_F5:
-            if hasattr(self, "world_state") and self.world_state:
-                ok = self.world_state.save_game()
-                self.log("Game disimpan ke data/savegame.json!" if ok else "Gagal menyimpan game!", config.GREEN if ok else config.RED)
-                return
-        if key == pygame.K_F6:
-            if hasattr(self, "world_state") and self.world_state:
-                ok = self.world_state.load_game()
-                if ok:
-                    if self.game_map:
-                        obs = self.world_state.gate.collision_rect
-                        if self.world_state.gate.is_open:
-                            if obs in self.game_map.dynamic_obstacles:
-                                self.game_map.dynamic_obstacles.remove(obs)
-                        else:
-                            if obs not in self.game_map.dynamic_obstacles:
-                                self.game_map.dynamic_obstacles.append(obs)
-                    if hasattr(self, "mas_manager") and self.mas_manager:
-                        self.mas_manager.on_world_loaded()
-                    self.log("Game berhasil dimuat dari data/savegame.json!", config.GREEN)
-                else:
-                    self.log("Gagal memuat savegame!", config.RED)
-                return
-        if key == pygame.K_F7:
-            if hasattr(self, "unified_panel"):
-                self.unified_panel.toggle(tab=0)
-                self.show_expedition_panel = self.unified_panel.visible and (self.unified_panel.active_tab == 0)
-                self.show_htn_panel = False
-            else:
-                self.show_expedition_panel = not self.show_expedition_panel
-            self.log(f"Panel Planning Inspector [F7]: {'DITAMPILKAN' if getattr(self, 'unified_panel', None) and self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.CYAN)
-            return
-        if key == pygame.K_F8:
-            if hasattr(self, "unified_panel"):
-                self.unified_panel.toggle(tab=3)
-                self.show_expedition_panel = False
-                self.show_htn_panel = False
-            else:
-                self.show_htn_panel = not self.show_htn_panel
-            self.log(f"Panel Decisions Under Uncertainty [F8]: {'DITAMPILKAN' if getattr(self, 'unified_panel', None) and self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.GOLD)
-            return
-        if key == pygame.K_F12:
-            if hasattr(self, "unified_panel"):
-                self.unified_panel.toggle(tab=4)
-                self.show_expedition_panel = False
-                self.show_htn_panel = False
-                self.log(f"Panel LLM & Multi-Agent [F12]: {'DITAMPILKAN' if self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.CYAN)
-            return
-        # Kontrol demo khusus Tab 4 (hanya aktif saat Tab 4 LLM/MAS terbuka, tidak bentrok dengan global keys)
-        if getattr(self, "unified_panel", None) and self.unified_panel.visible and self.unified_panel.active_tab == 4 and hasattr(self, "mas_manager"):
-            if key == pygame.K_1:
-                self.mas_manager.start_festival_scenario()
-                return
-            if key == pygame.K_2:
-                self.mas_manager.start_price_war_scenario(rounds=5)
-                return
-            if key == pygame.K_3:
-                self.mas_manager.trigger_injection_demo()
-                return
-            if key == pygame.K_4:
-                self.mas_manager.toggle_provider_mode()
-                return
-            if key == pygame.K_r:
-                self.mas_manager.start_replay()
-                return
-            if key == pygame.K_c:
-                self.mas_manager.cycle_selected_agent()
-                return
-            if key == pygame.K_0:
-                self.mas_manager.reset_all()
                 return
         if key == pygame.K_b:
             self.log("Modul DUU berfokus pada Minion Live Combat & MEU (Buka F8 Tab Decisions)", config.CYAN)
@@ -1295,21 +1327,6 @@ class Game:
                     self.log(f"[PRESENTER STEP] Aksi #{self.autopilot_controller.monitor.current_step_idx}: {act.name} -> {step_res.message}", config.GOLD)
                 else:
                     self.log("[PRESENTER STEP] Seluruh aksi dalam rencana telah selesai.", config.GREEN)
-            return
-        if key == pygame.K_F9:
-            if hasattr(self, "autopilot_controller"):
-                self.planner_mode = self.autopilot_controller.toggle_mode()
-            else:
-                modes = ["OFF", "ADVISOR", "AUTO"]
-                cur_i = modes.index(self.planner_mode) if self.planner_mode in modes else 0
-                self.planner_mode = modes[(cur_i + 1) % len(modes)]
-            self.log(f"Mode Automated Planner: {self.planner_mode}", config.GOLD)
-            return
-        if key == pygame.K_F10:
-            if hasattr(self, "autopilot_controller"):
-                paused = self.autopilot_controller.toggle_pause()
-                self.presenter_paused = paused
-                self.log(f"Autopilot Planner: {'DIJEDA' if paused else 'DILANJUTKAN'}", config.GOLD)
             return
         if key == pygame.K_e:
             if getattr(self, "near_boss_prompt", False) and self.state == config.STATE_EXPLORATION and not self.battle_transition:
@@ -1877,12 +1894,16 @@ class Game:
         self._draw_monster_alerts(screen, render_cam)
 
         # Mode Debug Collision & Combat [F1]
-        if getattr(self, "debug_map_collision", False) and getattr(self.collision_editor, "mode", None) == config.EDITOR_MODE_OFF:
+        path_debug_on = (
+            getattr(self, "debug_map_collision", False)
+            or (hasattr(self, "overlay") and self.overlay.flags.get("path", False))
+        )
+        if path_debug_on and getattr(self.collision_editor, "mode", None) == config.EDITOR_MODE_OFF:
             if hasattr(self, "game_map") and self.game_map is not None:
                 self.game_map.draw_debug(screen, render_cam, pygame.mouse.get_pos(), self.hero.feet_hitbox())
             self._draw_combat_debug(screen, render_cam)
 
-        # Mode Debug Enemy Spawns [F2]
+        # Mode Debug Enemy Spawns [Shift+F2]
         if getattr(self, "debug_show_spawns", False):
             self._draw_enemy_spawns_debug(screen, render_cam)
 
