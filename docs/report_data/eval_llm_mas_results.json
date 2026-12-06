@@ -82,7 +82,7 @@
         "std": 0.0
       },
       "prompt_chars_mean": {
-        "mean": 2518.667,
+        "mean": 2519.667,
         "std": 0.0
       },
       "board_messages": {
@@ -132,7 +132,7 @@
         "std": 0.0
       },
       "prompt_chars_mean": {
-        "mean": 2518.0,
+        "mean": 2519.0,
         "std": 0.0
       },
       "board_messages": {
@@ -182,7 +182,7 @@
         "std": 0.516
       },
       "prompt_chars_mean": {
-        "mean": 4203.129,
+        "mean": 4204.129,
         "std": 47.875
       },
       "board_messages": {
@@ -285,7 +285,7 @@
         "std": 0.0
       },
       "prompt_chars_mean": {
-        "mean": 2518.0,
+        "mean": 2519.0,
         "std": 0.0
       },
       "board_messages": {
@@ -331,12 +331,12 @@
         "std": 0.422
       },
       "blocked_actions": {
-        "mean": 3.2,
+        "mean": 2.2,
         "std": 0.422
       },
       "prompt_chars_mean": {
-        "mean": 4711.861,
-        "std": 17.407
+        "mean": 4685.078,
+        "std": 17.97
       },
       "board_messages": {
         "mean": 6.0,

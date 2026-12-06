@@ -13,7 +13,7 @@ Sistem NPC cerdas dibangun dengan arsitektur hibrid 3 lapis yang menjaga *gamepl
    - Kebijakan retry terpisah: JSON rusak / penolakan pra-aksi mendapat maks. **1x** *immediate repair retry* (anggaran 8 detik), sedangkan *timeout* jaringan **tidak** di-*retry* melainkan langsung *fallback* ke HTN deterministik dan melepas *resource lock*.
 3. **Multi-Agent Coordination Layer (`src/multiagent/`) & Deterministic Execution (`src/planning/htn.py`)**:
    - Tiga agen berperan jelas: **Penjaga Toko** (*coordinator / shopkeeper*, sprite `bowlhair`), **Pak Tani** (*farmer*, `curly`), dan **Kang Penggiling** (*miller*, `mop`).
-   - Komunikasi (`MessageBoard` bertanda `trusted=True/False`) dipisahkan dari koordinasi (`TaskLedger` T1–T4, `AgentCard` capability eligibility, `ResourceLock` eksklusif `loket_toko`, serta eskalasi `ESCALATED` bila *worker* melebihi batas *timeout retry*).
+   - Komunikasi (`MessageBoard` bertanda `trusted=True/False`) dipisahkan dari koordinasi (`TaskLedger` T1–T4, `AgentCard` capability eligibility, `ResourceLock` eksklusif `loket_toko`, serta eskalasi `ESCALATED` bila *worker* melebihi batas *timeout retry*). Kebijakan pemulihan *degraded backup* (`apply_degraded_backup_policy()`, `assign_farmer_mill_backup()`, `trigger_worker_fault_demo()`) hidup langsung di runtime `VillageMASManager` (`src/multiagent/coordinator.py`), bukan hanya di skrip evaluasi.
    - Negosiasi ekonomi dijalankan lewat `PriceWarGame` (*Prisoner's Dilemma* 2×2 dengan protokol **Commit-Reveal** simultan) yang mengubah harga aktual `Shop.price_mods` (ter-clamp `0.8–1.2`, dipersistenkan pada *Save/Load*) dan memicu *replanning* `Autopilot STRIPS` bila aktif.
 
 ---
@@ -45,12 +45,12 @@ Target bersama: menuntaskan `manage_farm` (T1), `care_animals` (T2), dan `mill_c
 | Kondisi | Sukses | Waktu Selesai Sim (s, mean ± std) | Panggilan LLM (`dec / ev / ret`) | Aksi Diblokir | Proxy `prompt_chars` | Pesan Board | Konflik Lock |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **C0 (HTN Baseline)** | `1.00` | `26.40 ± 0.00` | `0.0` | `0.0 ± 0.0` | `0` | `0.0` | `0.0` |
-| **C1 (Single Brain Sequential)** | `1.00` | `48.26 ± 0.07` | `3.0 (3.0 / 0.0 / 0.0)` | `0.0 ± 0.0` | `2519` | `0.0` | `0.0` |
-| **C1b (Single Brain Multi-Actuator)** | `1.00` | `26.62 ± 0.06` | `2.0 (2.0 / 0.0 / 0.0)` | `0.0 ± 0.0` | `2518` | `0.0` | `0.0` |
-| **C2 (3-Agent MAS)** | `1.00` | `27.96 ± 0.07` | `12.8 (1.4 / 11.4 / 0.0)` | `0.4 ± 0.52` | `4203` | `4.0 ± 0.0` | `0.0` |
+| **C1 (Single Brain Sequential)** | `1.00` | `48.26 ± 0.07` | `3.0 (3.0 / 0.0 / 0.0)` | `0.0 ± 0.0` | `2520` | `0.0` | `0.0` |
+| **C1b (Single Brain Multi-Actuator)** | `1.00` | `26.62 ± 0.06` | `2.0 (2.0 / 0.0 / 0.0)` | `0.0 ± 0.0` | `2519` | `0.0` | `0.0` |
+| **C2 (3-Agent MAS)** | `1.00` | `27.96 ± 0.07` | `12.8 (1.4 / 11.4 / 0.0)` | `0.4 ± 0.52` | `4204` | `4.0 ± 0.0` | `0.0` |
 
 **Interpretasi Jujur (sesuai Slide 13, 20, & 38):**
-- Pada tugas terstruktur bebas-fault, `C1b` (*single brain, multi-actuator* paralel) menyamai baseline `C0` (`26.62s` vs `26.40s`, hanya `2` panggilan LLM). Sementara `C2` (`27.96s`) **lebih lambat +5.9% dibanding `C0` (+1.34s dibanding `C1b`) dan memakai ~6.4× panggilan (`12.8` vs `2.0`) dengan rata-rata konteks 4.203 karakter** — ini adalah biaya koordinasi & komunikasi yang wajar pada tugas deterministik terstruktur.
+- Pada tugas terstruktur bebas-fault, `C1b` (*single brain, multi-actuator* paralel) menyamai baseline `C0` (`26.62s` vs `26.40s`, hanya `2` panggilan LLM). Sementara `C2` (`27.96s`) **lebih lambat +5.9% dibanding `C0` (+1.34s dibanding `C1b`) dan memakai ~6.4× panggilan (`12.8` vs `2.0`) dengan rata-rata konteks 4.204 karakter** — ini adalah biaya koordinasi & komunikasi yang wajar pada tugas deterministik terstruktur.
 - **Contoh Nyata *Verification Catches Design Error*:** Sebelum perbaikan arsitektur event-driven, pembongkaran metrik `C2` mengungkap dua bug desain nyata: (a) `Penjaga Toko` tidak memanggil `read_inbox()` sehingga `unread` terus membangunkannya hingga membentur `LOOP` guardrail (`47.6` calls dan `12.6` blocked actions), dan (b) `claim_timeout_sec` awal `20.0s` lebih pendek daripada durasi riil `mill_cycle` (`26.4s`), menyebabkan timeout palsu. Setelah menambah deduplikasi `_seen_msg_ids` pada `should_think()`, `read_inbox` pada Shopkeeper, dan menaikkan `claim_timeout_sec = 45.0s`, panggilan `C2` turun menjadi `12.8 ± 1.03` (`blocked = 0.4 ± 0.52`).
 - **Cakupan Kontensi Resource Lock:** Pada `C2` normal, `locks = 0.0` karena Pak Tani (`!sell_produce`) dan Kang Penggiling (`!deliver_flour`) tiba di loket pada waktu simulasi berbeda; efektivitas *resource lock* `loket_toko` saat terjadi tabrakan serentak di runtime dibuktikan terisolasi secara khusus pada `test_10` (bukan pada skenario utama).
 
@@ -63,7 +63,7 @@ Skenario gangguan nyata: `Kang Penggiling._disabled_worker = True` pada `t = 2.0
 | **C1b (Single Brain Multi-Actuator)** | **`100.0%`** | `39.16 ± 0.05` | `0.0` | `0.0` | *Watchdog* terpusat mendeteksi *stall* pekerja selama `8.0s` dan menyuntikkan operator cadangan `mill_cycle` ke `Pak Tani` setelah `T2`. |
 | **C2 (3-Agent MAS)** | **`100.0%`** | `40.51 ± 0.14` | `1.0 ± 0.0` | `6.0 ± 0.0` | Pada uji *fault* ini, `T3` diset `claim_timeout_sec=3.0s, max_retries=0` agar *stall* tereskalasi cepat -> `ESCALATED` @ ~3.2s -> `Penjaga Toko` mengaudit ke Board dan mendelegasikan operator cadangan `mill_cycle` ke `Pak Tani` sebagai *override* darurat pasca-eskalasi. |
 
-> **Klarifikasi Jujur Fault Benchmark (*Degraded Mode*):** Dalam `AgentRegistry` normal, hanya `Kang Penggiling` yang memiliki `mill_cycle`. Pemulihan pada `C1b` dan `C2` menggunakan *degraded mode* berbasis **kebijakan deterministik harness** (bukan keputusan spontan LLM): pelonggaran eligibility `AgentCard` hanya diizinkan pada task berstatus `ESCALATED` dan dicatat eksplisit di log/Board. Selisih waktu `39.16s` vs `40.51s` bergantung pada parameter deteksi yang disetel (`8.0s stall watchdog` vs `3.0s escalation timeout`), bukan keunggulan arsitektural. **Kesimpulan yang sah:** `C1b` dan `C2` sama-sama pulih `100%` (mengalahkan `C0` yang gagal `0%`), dan `C2` membayar overhead komunikasi (`6` pesan board + jejak audit `ESCALATED`).
+> **Klarifikasi Jujur Fault Benchmark (*Degraded Mode* di Runtime):** Dalam `AgentRegistry` normal, hanya `Kang Penggiling` yang memiliki `mill_cycle`. Pemulihan pada `C1b` dan `C2` menggunakan *degraded mode* berbasis **kebijakan deterministik harness** yang kini diimplementasikan langsung di `VillageMASManager` (`src/multiagent/coordinator.py`: `apply_degraded_backup_policy()`, `assign_farmer_mill_backup()`, `trigger_worker_fault_demo()`) dan dipanggil oleh skrip `tools/eval_llm_mas.py` maupun tombol `[5] Fault` di Tab 4 (bukan duplikasi skrip eval maupun keputusan spontan LLM): pelonggaran eligibility `AgentCard` hanya diizinkan pada task berstatus `ESCALATED`, dibatasi sekali per task, dan dicatat eksplisit di log/Board. Selisih waktu `39.16s` vs `40.51s` bergantung pada parameter deteksi yang disetel (`8.0s stall watchdog` vs `3.0s escalation timeout`), bukan keunggulan arsitektural. **Kesimpulan yang sah:** `C1b` dan `C2` sama-sama pulih `100%` (mengalahkan `C0` yang gagal `0%`), dan `C2` membayar overhead komunikasi (`6` pesan board + jejak audit `ESCALATED`).
 
 ### 3.3 Analitik Game Theory (`PriceWarGame`) & $\delta$-Sweep (Tanpa LLM)
 Menggunakan payoff normal-form $T=9, R=6, P=4, S=2$:
@@ -119,6 +119,40 @@ Menggunakan payoff normal-form $T=9, R=6, P=4, S=2$:
 | Janji *Cheap Talk* dilanggar saat ronde harga dibuka | `PriceWarGame.betrayals`, `betrayal_count` | **Agent Behaviour / Game Theory** | Pencatatan historis untuk strategi *Tit-for-Tat* / pembalasan ronde berikut. |
 | Dua NPC berebut loket kasir secara bersamaan | `lock_conflicts`, `blocked_time`, ikon `alerted` | **Inter-Agent / Resource Contention** | `ResourceLock("loket_toko")` eksklusif + TTL + pelepasan otomatis saat gagal/reset. |
 
+### 4.1 Taksonomi Error Klien LLM Nyata (`LLMResponse` & `TraceEntry`)
+Konfigurasi `max_tokens` dapat diatur via `data/llm/config.json` (default `512`) atau environment variable `LLM_MAX_TOKENS`, dengan instruksi prompt membatasi `thought` ≤ ~25 kata agar JSON tidak terpotong sebelum `action`. Tanpa pernah menyimpan header atau API key (token `sk-*` pada body respons error ikut di-redact), `LLMClient` dan `TraceEntry` membedakan 8 kelas kegagalan:
+
+| `error_type` | Pemicu di `src/llm/client.py` / `agent.py` | Perilaku Harness & Telemetri |
+| :--- | :--- | :--- |
+| `missing_key` | Env `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` kosong | Langsung fallback ke HTN (`--real-llm` fail-fast tanpa menulis berkas hasil). |
+| `auth` | HTTP `401` / `403` dari endpoint API | Mencatat `http_status` ke `TraceEntry`, langsung fallback HTN tanpa retry. |
+| `rate_limit` | HTTP `429` (kuota/rate limit) | Mencatat `http_status=429`, langsung fallback HTN tanpa retry. |
+| `http_error` | Status HTTP 4xx/5xx lainnya | Mencatat `http_status` & potongan pesan ter-redact, langsung fallback HTN. |
+| `timeout` | `TimeoutError` / `socket.timeout` melewati `timeout_sec` | Langsung fallback HTN, melepas lock, serta `bump_epoch` membuang respons susulan. |
+| `network` | Kegagalan koneksi (`URLError`/socket offline) | Langsung fallback HTN dengan konteks error. |
+| `invalid_json` | Respons 200 OK tetapi teks gagal `extract_json_object()` / tak punya field `action` | Maks. 1x *immediate repair retry*; bila tetap rusak, fallback ke HTN & simpan *lesson*. |
+| `truncated` | `stop_reason == "max_tokens"` (Anthropic) atau `finish_reason == "length"` (OpenAI-compat) | Terbedakan eksplisit dari JSON salah tulis; retry/fallback ke HTN & tercatat di `error_breakdown`. |
+
+### 4.2 Audit 14 Titik `except: pass` → `logging.warning` & Pelacakan Error
+Seluruh 14 titik `except Exception: pass` di jalur LLM/MAS/planning diaudit agar kegagalan IO atau pemulihan tidak tersamar diam-diam; perilaku fallback tetap dipertahankan, log ditulis via `logging.warning`, dan error yang memengaruhi keputusan agen menambah `TraceEntry.error_count` serta indikator `| err: N` di Card 1 Tab 4:
+
+| Titik Kode | Kategori Audit | Tindakan |
+| :--- | :--- | :--- |
+| `src/llm/client.py:50` (`load_llm_config`) | Menyamarkan error config | `logger.warning` saat JSON gagal dibaca; tetap fallback ke config default. |
+| `src/llm/client.py:102` (`extract_json_object`) | Sengaja (pre-brace-scan) | `logger.warning` sebelum mencoba ekstraksi `{...}`. |
+| `src/llm/client.py:168` (`TraceRecorder.record`) | Menyamarkan error IO | `logger.warning` saat gagal append trace JSONL. |
+| `src/llm/client.py:196,199` (`TracePlayer.load`) | Menyamarkan trace korup | `logger.warning` per baris JSONL rusak maupun kegagalan baca berkas. |
+| `src/llm/memory.py:127` (`EpisodicMemory.reset`) | Sengaja (cleanup opsional) | `logger.warning` saat pembersihan berkas episodik gagal. |
+| `src/llm/memory.py:142` (`EpisodicMemory.log_event`) | Menyamarkan error memori | `logger.warning` + `error_count += 1` (diteruskan ke `AgentMemory`). |
+| `src/llm/memory.py:209` (`SemanticRAG` lokasi) | Menyamarkan index lokasi | `logger.warning` + `error_count += 1`. |
+| `src/llm/memory.py:236` (`SemanticRAG` toko/item) | Menyamarkan index katalog | `logger.warning` + `error_count += 1`. |
+| `src/llm/memory.py:255` (`SemanticRAG` HTN) | Menyamarkan knowledge HTN | `logger.warning` + `error_count += 1`. |
+| `src/llm/memory.py:365` (`ProceduralMemory.reload`) | Menyamarkan daftar skill | `logger.warning` + `error_count += 1` (berpengaruh ke system prompt agen). |
+| `src/multiagent/coordinator.py:454` (`trigger_replan`) | Menyamarkan gagal replan | `logger.warning` + `coordinator.error_count += 1` + `shopkeeper_agent.record_error`. |
+| `src/planning/htn.py:936` (`on_task_complete`) | Menyamarkan callback gagal | `logger.warning` + `callback_error_count += 1` (masuk `total_error_count()`). |
+| `src/planning/planner_ui.py:467` (`_load_best_font`) | Sengaja (probe font sistem) | `logger.warning` lalu lanjut mencoba kandidat font / `SysFont`. |
+| `src/planning/executor.py:166` (`buy_item` catalog) | Menyamarkan baca `catalog.json` | `logger.warning` (sekalian perbaikan impor `os` & `json` yang sebelumnya hilang). |
+
 ---
 
 ## 5. Keterbatasan Jujur (*Honest Limitations*)
@@ -140,14 +174,15 @@ Komponen berikut sengaja tidak dibangun pada lingkup proyek ini karena di luar k
    ```
    *(Atau jalankan game biasa lalu tekan **`F12`** untuk Tab 4 `LLM/MAS`.)*
 2. **Alur Demo Disarankan:**
-   - Tunjukkan label mode (`MOCK` vs `LLM:model` saat `[4]` ditekan) -> klik/tekan `[1] Fest` untuk memperlihatkan *TaskLedger* T1–T4 + *MessageBoard*.
-   - Simulasikan *fault* (`test_10`/`test_11` atau *Load Game* `[F6]` saat worker aktif) -> tunjukkan `ESCALATED` & `BLOCKED (loket_toko)`.
-   - Tekan `[2] PD` untuk Perang Harga (*Commit-Reveal*, matriks payoff, perubahan harga di Toko).
-   - Tekan `[3] Inj` untuk memperlihatkan blokir guardrail + pembatasan *blast radius*.
+   - Tunjukkan label mode (`MOCK` vs `LLM:model` saat `[4]` ditekan) -> klik/tekan `[1] Festival` untuk memperlihatkan *TaskLedger* T1–T4 + *MessageBoard*.
+   - Simulasikan *fault* via `[5] Fault` di Tab 4 -> tunjukkan `T3` timeout (`3.0s`) -> `ESCALATED` -> *degraded backup* `Pak Tani` menyelesaikan `T3` + `T4`.
+   - Tekan `[2] Perang Harga` untuk Prisoner's Dilemma (*Commit-Reveal*, matriks payoff, perubahan harga di Toko, serta baris `Ronde terakhir` pasca-resolusi).
+   - Tekan `[3] Injection` untuk memperlihatkan blokir guardrail + pembatasan *blast radius*.
+   - Tekan `[R] Replay` dan `[0] Reset` (mereset seluruh skenario ke `DEFAULT`).
    - Sajikan tabel `C0/C1/C1b/C2` normal vs *fault* beserta 5 limitasi jujur.
 3. **Verifikasi Otomatis Keseluruhan:**
-   - Full Repository Suite (**273 / 273 test OK**): `PYTHONPATH=src python3 -m unittest discover -s tests`
-   - Unit Tests Inti (6 suite, **67 test OK**): `PYTHONPATH=src python3 -m unittest tests/test_llm_multiagent.py tests/test_htn.py tests/test_debug_overlay.py tests/test_phase1a.py tests/test_goblin_chase.py tests/test_battle_mode.py`
-   - Benchmark & Ablasi: `PYTHONPATH=src python3 tools/eval_llm_mas.py`
-   - Mode Model Nyata (bila Ollama/API aktif): `LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:3b PYTHONPATH=src python3 tools/eval_llm_mas.py --real-llm`
-   - Uji headless 120 frame: `SDL_VIDEODRIVER=dummy PYTHONPATH=src python3 src/main.py --selftest 120 --demo-mas`
+   - Full Repository Suite (**299 / 299 test OK**): `PYTHONPATH=src python3 -m unittest discover -s tests`
+   - Golden Path Headless Tab 4 (`F12 -> 1 -> 5 -> 2 -> 3 -> 4 -> R -> 0`): `PYTHONPATH=src python3 tools/golden_path.py`
+   - Benchmark & Ablasi (mode mock): `PYTHONPATH=src python3 tools/eval_llm_mas.py`
+   - Mode Model Nyata (env key wajib diset; output otomatis ke `docs/report_data/eval_real_llm_<provider>_<model>.json`): `LLM_PROVIDER=anthropic LLM_MODEL=claude-haiku-4-5 PYTHONPATH=src python3 tools/eval_llm_mas.py --real-llm`
+   - Uji headless 120 frame: `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy PYTHONPATH=src python3 src/main.py --selftest 120 --demo-mas`
