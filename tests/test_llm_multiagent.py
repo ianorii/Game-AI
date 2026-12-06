@@ -1046,6 +1046,31 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
                 else:
                     os.environ[k] = v
 
+    def test_23_speech_bubble_clamped_left_of_panel_and_pd_log_labels(self):
+        """Batch 5 Langkah 5: bubble NPC selalu di kiri panel Tab 4 (x < 596) & log PD pakai Tani/Kang."""
+        from planning.htn import draw_speech_bubble
+        rect = draw_speech_bubble(
+            self.screen,
+            "Pesan panjang banget untuk menguji wrap dua baris dan clamping sisi kanan panel.",
+            anchor_x=580,
+            anchor_y=200,
+            max_right=592,
+        )
+        self.assertIsNotNone(rect)
+        self.assertLessEqual(rect.right, 592)
+        self.assertGreaterEqual(rect.left, 4)
+
+        logs = []
+        self.mas.on_log = lambda msg, _col=None: logs.append(msg)
+        self.mas.start_price_war_scenario(rounds=2)
+        self.mas.price_war.submit_stance("farmer", "JAGA")
+        self.mas.price_war.submit_stance("miller", "BANTING")
+        self.mas.update(0.1)
+        pd_logs = [m for m in logs if "[PD R1]" in m]
+        self.assertEqual(len(pd_logs), 1)
+        self.assertIn("Tani=JAGA vs Kang=BANTING", pd_logs[0])
+        self.assertNotIn("F=", pd_logs[0])
+
 
 if __name__ == "__main__":
     unittest.main()

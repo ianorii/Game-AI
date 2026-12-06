@@ -1891,10 +1891,17 @@ class Game:
             y = o.sort_y if hasattr(o, "sort_y") else o.py
             return (y, getattr(o, "py", 0))
 
+        bubble_max_right = (
+            (self.unified_panel.rect.x - 4)
+            if (hasattr(self, "unified_panel") and self.unified_panel.visible)
+            else None
+        )
         for obj in sorted(drawables, key=_depth_key):
             if hasattr(obj, "is_open"):
                 # LockedGate
                 obj.draw(screen, render_cam, (self.hero.px, self.hero.py))
+            elif hasattr(obj, "speech_text"):
+                obj.draw(screen, render_cam, self.time, max_right=bubble_max_right)
             elif hasattr(obj, "image") or hasattr(obj, "hair_style"):
                 obj.draw(screen, render_cam, self.time)
             else:

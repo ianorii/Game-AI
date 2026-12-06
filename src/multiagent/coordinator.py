@@ -442,7 +442,7 @@ class VillageMASManager:
                     self.shopkeeper_npc.say(f"R{outcome.round_num}: Radish {sr}g, Wheat {sw}g", duration=4.0)
                 if self.on_log:
                     self.on_log(
-                        f"[PD R{outcome.round_num}] F={outcome.actions['farmer']} vs M={outcome.actions['miller']} | Payoff=({outcome.payoffs['farmer']},{outcome.payoffs['miller']})",
+                        f"[PD R{outcome.round_num}] Tani={outcome.actions['farmer']} vs Kang={outcome.actions['miller']} | Payoff=({outcome.payoffs['farmer']},{outcome.payoffs['miller']})",
                         (250, 204, 21),
                     )
                 # Bila Autopilot STRIPS aktif, kabari PlanMonitor agar menyesuaikan dengan harga toko baru

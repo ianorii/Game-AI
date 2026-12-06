@@ -330,20 +330,25 @@ def _get_9slice_tiles():
 
 
 def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
-                       font: Optional[Any] = None, max_width: int = 176):
+                       font: Optional[Any] = None, max_width: int = 176,
+                       max_right: Optional[int] = None) -> Optional[Any]:
     """Menggambar balon percakapan ringkas (maks. 2 baris) di atas kepala NPC memakai 9-slice Sunnyside."""
     import pygame
     if not text or screen is None:
-        return
+        return None
     f = font or pygame.font.Font(None, 14)
 
-    # Bungkus teks maksimal 2 baris
+    sw, sh = screen.get_size()
+    right_edge = (sw - 4) if max_right is None else min(sw - 4, int(max_right))
+    eff_max_width = max(60, min(max_width, max(60, right_edge - 4)))
+
+    # Bungkus teks maksimal 2 baris agar muat dalam eff_max_width
     words = str(text).strip().split()
     lines: List[str] = []
     curr: List[str] = []
     for w in words:
         cand = " ".join(curr + [w])
-        if f.size(cand)[0] <= max_width - 14 or not curr:
+        if f.size(cand)[0] <= eff_max_width - 14 or not curr:
             curr.append(w)
         else:
             lines.append(" ".join(curr))
@@ -355,22 +360,28 @@ def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
     elif curr and len(lines) == 2:
         # Potong halus baris kedua bila melebihi
         second = lines[1]
-        while second and f.size(second + "...")[0] > max_width - 14:
+        while second and f.size(second + "...")[0] > eff_max_width - 14:
             second = second[:-1]
         lines[1] = second + "..."
 
+    for idx_ln, ln in enumerate(lines):
+        if f.size(ln)[0] > eff_max_width - 14:
+            trimmed = ln
+            while trimmed and f.size(trimmed + "...")[0] > eff_max_width - 14:
+                trimmed = trimmed[:-1]
+            lines[idx_ln] = (trimmed + "...") if trimmed else ln[:4]
+
     if not lines:
-        return
+        return None
 
     text_w = max(f.size(ln)[0] for ln in lines)
     line_h = f.get_height()
-    box_w = max(44, min(max_width, text_w + 16))
+    box_w = max(44, min(eff_max_width, text_w + 16))
     box_h = max(24, len(lines) * (line_h + 1) + 12)
 
     bx = int(anchor_x - box_w // 2)
     by = int(anchor_y - box_h)
-    sw, sh = screen.get_size()
-    bx = max(4, min(sw - box_w - 4, bx))
+    bx = max(4, min(right_edge - box_w, bx))
     by = max(4, min(sh - box_h - 4, by))
 
     tiles = _get_9slice_tiles()
@@ -398,6 +409,7 @@ def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
         ts = f.render(ln, True, (24, 32, 48))
         screen.blit(ts, (bx + (box_w - ts.get_width()) // 2, ty))
         ty += line_h + 1
+    return pygame.Rect(bx, by, box_w, box_h)
 
 
 class ShopkeeperNPC:
@@ -450,7 +462,8 @@ class ShopkeeperNPC:
                 else:
                     self.speech_text = None
 
-    def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0):
+    def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0,
+             max_right: Optional[int] = None):
         import pygame
         from hero_sprite import HeroSpriteManager
         hsm = HeroSpriteManager.get_instance()
@@ -473,7 +486,7 @@ class ShopkeeperNPC:
         screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
 
         if self.speech_text:
-            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, font=font_xs)
+            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, font=font_xs, max_right=max_right)
         elif getattr(self, "expression", None) and self.expression != "idle":
             from asset_catalog import get_asset_catalog
             cat = get_asset_catalog()
@@ -937,7 +950,8 @@ class HTNNPCAgent:
                     self.callback_error_count += 1
                     logger.warning("HTN callback on_task_complete untuk '%s' gagal: %s", self.name, exc)
 
-    def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0):
+    def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0,
+             max_right: Optional[int] = None):
         """Menggambar sprite NPC desa dengan layer Sunnyside, bayangan, nama, dan ikon ekspresi."""
         import pygame
         from hero_sprite import HeroSpriteManager
@@ -967,7 +981,7 @@ class HTNNPCAgent:
 
         # Balon ucapan (prioritas di atas ikon ekspresi bila sedang berbicara)
         if getattr(self, "speech_text", None):
-            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, font=font_xs)
+            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, font=font_xs, max_right=max_right)
         elif getattr(self, "expression", None) and self.expression != "idle":
             from asset_catalog import get_asset_catalog
             cat = get_asset_catalog()
