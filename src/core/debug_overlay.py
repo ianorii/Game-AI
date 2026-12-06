@@ -198,6 +198,9 @@ class DebugOverlay:
         else:
             x, y, _w, _h = config.OVERLAY_LEGEND_RECT
             w = config.OVERLAY_LEGEND_RECT[2]
+            panel = getattr(game, "unified_panel", None)
+            if panel and getattr(panel, "visible", False):
+                x = max(8, panel.rect.x - w - 8)
         rect = pygame.Rect(x, y, w, h)
         self._panel(surface, rect)
         for i, lbl in enumerate(active):

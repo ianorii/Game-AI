@@ -282,6 +282,24 @@ class TestInputDispatch(unittest.TestCase):
         g.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": g.shop_ui.tab_buy_rect.center, "button": 1}))
         self.assertEqual(g.shop_ui.active_tab, "BUY")
 
+    def test_13_panel_and_right_debug_overlays_mutually_exclusive(self):
+        g = self.game
+        # Nyalakan CSP & Minimax dulu -> buka Tab 4 (F12) -> keduanya harus mati agar tidak menumpuk
+        g.handle_event(key_event(pygame.K_F2, 0))
+        g.handle_event(key_event(pygame.K_F4, 0))
+        self.assertTrue(g.overlay.flags["csp"])
+        self.assertTrue(g.overlay.flags["minimax"])
+
+        g.handle_event(key_event(pygame.K_F12, 0))
+        self.assertTrue(g.unified_panel.visible)
+        self.assertFalse(g.overlay.flags["csp"])
+        self.assertFalse(g.overlay.flags["minimax"])
+
+        # Sebaliknya, menyalakan F2/F4 atau Shift+F12 harus menutup unified_panel
+        g.handle_event(key_event(pygame.K_F2, 0))
+        self.assertFalse(g.unified_panel.visible)
+        self.assertTrue(g.overlay.flags["csp"])
+
 
 if __name__ == "__main__":
     unittest.main()

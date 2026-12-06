@@ -1173,6 +1173,9 @@ class Game:
         if not shift and key == pygame.K_F7:
             if hasattr(self, "unified_panel"):
                 self.unified_panel.toggle(tab=0)
+                if self.unified_panel.visible:
+                    self.overlay.flags["csp"] = False
+                    self.overlay.flags["minimax"] = False
                 self.show_expedition_panel = self.unified_panel.visible and (self.unified_panel.active_tab == 0)
                 self.show_htn_panel = False
             else:
@@ -1182,6 +1185,9 @@ class Game:
         if not shift and key == pygame.K_F8:
             if hasattr(self, "unified_panel"):
                 self.unified_panel.toggle(tab=3)
+                if self.unified_panel.visible:
+                    self.overlay.flags["csp"] = False
+                    self.overlay.flags["minimax"] = False
                 self.show_expedition_panel = False
                 self.show_htn_panel = False
             else:
@@ -1206,6 +1212,9 @@ class Game:
         if not shift and key == pygame.K_F12:
             if hasattr(self, "unified_panel"):
                 self.unified_panel.toggle(tab=4)
+                if self.unified_panel.visible:
+                    self.overlay.flags["csp"] = False
+                    self.overlay.flags["minimax"] = False
                 self.show_expedition_panel = False
                 self.show_htn_panel = False
                 self.log(f"Panel LLM & Multi-Agent [F12]: {'DITAMPILKAN' if self.unified_panel.visible else 'DISEMBUNYIKAN'}", config.CYAN)
@@ -1280,6 +1289,10 @@ class Game:
             return
         if self.overlay.handle_key(key, mod=mod):
             self.debug_map_collision = bool(self.overlay.flags.get("path", False))
+            if (self.overlay.flags.get("csp", False) or self.overlay.flags.get("minimax", False)) and hasattr(self, "unified_panel"):
+                self.unified_panel.visible = False
+                self.show_expedition_panel = False
+                self.show_htn_panel = False
             return
 
         # 4. GAME_OVER & Gameplay
@@ -1935,7 +1948,9 @@ class Game:
         else:
             self.overlay.draw(screen, self)
             self._draw_control_mode(screen)
-            self._draw_messages(screen)
+            editor_active = hasattr(self, "collision_editor") and self.collision_editor.mode != config.EDITOR_MODE_OFF
+            if not editor_active:
+                self._draw_messages(screen)
             self._draw_hud(screen)
             if getattr(self, "near_boss_prompt", False) and not getattr(self, "battle_transition", None):
                 self._draw_boss_prompt(screen)
@@ -2966,35 +2981,35 @@ class Game:
 
         # ---- kolom kiri: STATUS HERO (HP, MANA, KOIN, POTION) -------------
         hp_frac = max(0.0, min(1.0, hero.hp / max(1, hero.max_hp)))
-        self._bar(14, y0 + 16, 136, 14, hp_frac, config.RED,
+        self._bar(14, y0 + 15, 136, 13, hp_frac, config.RED,
                   f"HP {hero.hp}/{hero.max_hp}")
 
         hp_bar_name = "greenbar" if hp_frac >= 0.25 else "redbar"
         hp_bar_idx = max(0, min(6, int(round(hp_frac * 6))))
         hp_sprite = cat.get_ui_icon(f"{hp_bar_name}_0{hp_bar_idx}.png", scale=2)
-        screen.blit(hp_sprite, (156, y0 + 14))
+        screen.blit(hp_sprite, (156, y0 + 13))
 
         heart_icon = cat.get_ui_icon("expression_love.png", scale=1)
-        screen.blit(heart_icon, (192, y0 + 13))
+        screen.blit(heart_icon, (192, y0 + 12))
 
         mana_frac = max(0.0, min(1.0, hero.mana / max(1, config.HERO_MAX_MANA)))
-        self._bar(14, y0 + 40, 136, 12, mana_frac, config.BLUE,
+        self._bar(14, y0 + 46, 136, 12, mana_frac, config.BLUE,
                   f"MANA {hero.mana}/{config.HERO_MAX_MANA}")
         mana_idx = max(0, min(5, int(round(mana_frac * 5))))
         mana_sprite = cat.get_ui_icon(f"bluebar_0{mana_idx}.png", scale=2)
-        screen.blit(mana_sprite, (156, y0 + 38))
+        screen.blit(mana_sprite, (156, y0 + 44))
 
         # Koin dan Ramuan
         if hasattr(self, "world_state") and self.world_state:
             coins = self.world_state.coins
             potions = self.world_state.inventory.get_item_count("potion_red")
             coin_icon = cat.get_generated_icon("coin", scale=1)
-            screen.blit(coin_icon, (14, y0 + 68))
-            screen.blit(self._txt(f"{coins} Koin", config.GOLD, self.font_s), (34, y0 + 68))
+            screen.blit(coin_icon, (14, y0 + 70))
+            screen.blit(self._txt(f"{coins} Koin", config.GOLD, self.font_s), (34, y0 + 70))
 
             pot_icon = cat.get_ui_icon("potion_red.png", scale=1)
-            screen.blit(pot_icon, (114, y0 + 66))
-            screen.blit(self._txt(f"{potions} Potion", config.CYAN, self.font_s), (136, y0 + 68))
+            screen.blit(pot_icon, (114, y0 + 68))
+            screen.blit(self._txt(f"{potions} Potion", config.CYAN, self.font_s), (136, y0 + 70))
 
         if hero.buff_turns > 0:
             screen.blit(self._txt(f"BUFF AKTIF x{hero.buff_turns}", config.PURPLE, self.font_xs),
