@@ -42,6 +42,7 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
         "timeout_sec": 5.0,
         "max_tokens": 512,
         "decision_interval_sim_sec": 4.0,
+        "pd_round_min_sim_sec": 3.0,
         "max_steps_per_cycle": 4,
         "record_trace": True,
         "trace_path": os.path.join("logs", "llm", "trace.jsonl"),
@@ -83,6 +84,11 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
             cfg["max_tokens"] = max(16, int(os.environ["LLM_MAX_TOKENS"].strip()))
         except Exception as exc:
             logger.warning("LLM_MAX_TOKENS tidak valid (%s): %s", os.environ.get("LLM_MAX_TOKENS"), exc)
+    if os.environ.get("LLM_PD_ROUND_MIN_SIM_SEC"):
+        try:
+            cfg["pd_round_min_sim_sec"] = max(0.0, float(os.environ["LLM_PD_ROUND_MIN_SIM_SEC"].strip()))
+        except Exception as exc:
+            logger.warning("LLM_PD_ROUND_MIN_SIM_SEC tidak valid (%s): %s", os.environ.get("LLM_PD_ROUND_MIN_SIM_SEC"), exc)
     return cfg
 
 

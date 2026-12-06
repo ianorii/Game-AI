@@ -7,6 +7,7 @@
   "timeout_sec": 5.0,
   "max_tokens": 512,
   "decision_interval_sim_sec": 4.0,
+  "pd_round_min_sim_sec": 3.0,
   "max_steps_per_cycle": 4,
   "record_trace": true,
   "trace_path": "logs/llm/trace.jsonl",

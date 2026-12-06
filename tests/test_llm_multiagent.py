@@ -1082,7 +1082,7 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
 
         self.mas.client.complete = staggered_complete
         self.mas.start_price_war_scenario(rounds=5)
-        for _ in range(300):
+        for _ in range(400):
             self.clock.elapsed += 0.05
             self.mas.update(0.05)
             time.sleep(0.004)
@@ -1147,6 +1147,40 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         for npc_obj in (self.farmer, self.miller, self.shopkeeper):
             npc_obj.update(0.05, clock=self.clock)
             self.assertIsNone(npc_obj.speech_text)
+
+    def test_26_pd_round_min_sim_sec_pacing_and_replay(self):
+        """Batch 6 Langkah 3: pd_round_min_sim_sec (default 3.0s) memberi jeda antar ronde di Mock dan Replay."""
+        from llm.client import load_llm_config
+        self.assertEqual(load_llm_config()["pd_round_min_sim_sec"], 3.0)
+        self.mas.cfg["pd_round_min_sim_sec"] = 3.0
+        self.mas.start_price_war_scenario(rounds=5)
+        for _ in range(360):
+            self.clock.elapsed += 0.05
+            self.mas.update(0.05)
+            time.sleep(0.002)
+            if len(self.mas.price_war.history) >= 5 and not self.mas.price_war.active:
+                break
+        dur_mock = self.clock.elapsed
+        self.assertEqual(len(self.mas.price_war.history), 5)
+        self.assertGreaterEqual(dur_mock, 12.0)
+
+        # Replay juga mengikuti tempo minimum >= 3.0s antar ronde
+        self.clock.elapsed = 0.0
+        self.mas.start_price_war_scenario(rounds=5)
+        cnt = self.mas.start_replay()
+        self.assertGreaterEqual(cnt, 10)
+        for _ in range(50):
+            self.clock.elapsed += 0.05
+            self.mas.update(0.05)
+        # Dalam 2.5s pertama baru ronde 1 yang selesai (ronde 2 menunggu >= 3.0s)
+        self.assertEqual(len(self.mas.price_war.history), 1)
+        for _ in range(250):
+            self.clock.elapsed += 0.05
+            self.mas.update(0.05)
+            if len(self.mas.price_war.history) >= 5 and not self.mas.price_war.active:
+                break
+        self.assertEqual(len(self.mas.price_war.history), 5)
+        self.assertGreaterEqual(self.clock.elapsed, 12.0)
 
 
 if __name__ == "__main__":

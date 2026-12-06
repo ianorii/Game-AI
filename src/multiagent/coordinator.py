@@ -64,6 +64,7 @@ class VillageMASManager:
         self.price_war = PriceWarGame(max_rounds=5)
         self._fault_demo_active: bool = False
         self._reassigned_tasks: Set[str] = set()
+        self._pw_next_round_ready_sim: float = 0.0
         self.error_count: int = 0
 
         # Shared knowledge RAG & procedural skills agar ringan memori & konsisten startup
@@ -188,6 +189,7 @@ class VillageMASManager:
         self.ledger.clear()
         self._fault_demo_active = False
         self._reassigned_tasks.clear()
+        self._pw_next_round_ready_sim = 0.0
         self.guardrails.blocked_count = 0
         self.guardrails.injection_blocked_count = 0
         self.guardrails.blocked_by_type.clear()
@@ -446,6 +448,8 @@ class VillageMASManager:
             shop = getattr(self.world_state, "shop", None)
             outcome = self.price_war.resolve_round(shop=shop)
             if outcome is not None:
+                min_gap = max(0.0, float(self.cfg.get("pd_round_min_sim_sec", 3.0)))
+                self._pw_next_round_ready_sim = sim_t + min_gap
                 if self.shopkeeper_npc:
                     sr = outcome.shop_prices["seeds_radish"]
                     sw = outcome.shop_prices["seeds_wheat"]
@@ -472,6 +476,14 @@ class VillageMASManager:
             self.board.post("TaskLedger", "ALL", "ALERT", em, sim_time=sim_t)
         self.apply_degraded_backup_policy(sim_t)
 
-        # 4. Trigger siklus reasoning agen bila interval tercapai
+        # 4. Trigger siklus reasoning agen bila interval & jeda tempo PD tercapai
+        pw_cooldown = (
+            self.scenario == "PRICE_WAR"
+            and self.price_war.active
+            and len(self.price_war.history) > 0
+            and sim_t < self._pw_next_round_ready_sim
+        )
         for ag in self.agents.values():
+            if pw_cooldown and ag.role in ("farmer", "miller"):
+                continue
             ag.request_step_async(force=False)
