@@ -329,14 +329,36 @@ def _get_9slice_tiles():
     return _SPEECH_9SLICE_CACHE
 
 
+_BUBBLE_FONT_CACHE: Optional[Any] = None
+
+
+def _get_bubble_font() -> Any:
+    """Memuat font balon ucapan 12 px logis (cached) agar terbaca jelas dari jauh."""
+    global _BUBBLE_FONT_CACHE
+    if _BUBBLE_FONT_CACHE is None:
+        import os
+        import pygame
+        for p in (
+            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-SemiBold.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        ):
+            if os.path.exists(p):
+                _BUBBLE_FONT_CACHE = pygame.font.Font(p, 12)
+                break
+        if _BUBBLE_FONT_CACHE is None:
+            _BUBBLE_FONT_CACHE = pygame.font.Font(None, 18)
+    return _BUBBLE_FONT_CACHE
+
+
 def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
-                       font: Optional[Any] = None, max_width: int = 176,
+                       font: Optional[Any] = None, max_width: int = 208,
                        max_right: Optional[int] = None) -> Optional[Any]:
     """Menggambar balon percakapan ringkas (maks. 2 baris) di atas kepala NPC memakai 9-slice Sunnyside."""
     import pygame
     if not text or screen is None:
         return None
-    f = font or pygame.font.Font(None, 14)
+    f = font or _get_bubble_font()
 
     sw, sh = screen.get_size()
     right_edge = (sw - 4) if max_right is None else min(sw - 4, int(max_right))
@@ -535,7 +557,7 @@ class ShopkeeperNPC:
         screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
 
         if self.speech_text:
-            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, font=font_xs, max_right=max_right)
+            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, max_right=max_right)
         elif getattr(self, "expression", None) and self.expression != "idle":
             from asset_catalog import get_asset_catalog
             cat = get_asset_catalog()
@@ -1023,7 +1045,7 @@ class HTNNPCAgent:
 
         # Balon ucapan (prioritas di atas ikon ekspresi bila sedang berbicara)
         if getattr(self, "speech_text", None):
-            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, font=font_xs, max_right=max_right)
+            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, max_right=max_right)
         elif getattr(self, "expression", None) and self.expression != "idle":
             from asset_catalog import get_asset_catalog
             cat = get_asset_catalog()

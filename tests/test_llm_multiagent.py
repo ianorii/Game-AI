@@ -1048,7 +1048,10 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
 
     def test_23_speech_bubble_clamped_left_of_panel_and_pd_log_labels(self):
         """Batch 5 Langkah 5: bubble NPC selalu di kiri panel Tab 4 (x < 596) & log PD pakai Tani/Kang."""
-        from planning.htn import draw_speech_bubble
+        from planning.htn import _get_bubble_font, draw_speech_bubble
+        bf = _get_bubble_font()
+        self.assertGreaterEqual(bf.get_height(), 11)
+        self.assertGreaterEqual(bf.get_ascent(), 10)
         rect = draw_speech_bubble(
             self.screen,
             "Pesan panjang banget untuk menguji wrap dua baris dan clamping sisi kanan panel.",
