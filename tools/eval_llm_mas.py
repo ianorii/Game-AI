@@ -590,6 +590,10 @@ def run_real_llm_capture(
         msg = "Provider masih 'mock'. Set LLM_PROVIDER=ollama (atau openai_compat/anthropic + API key env) + LLM_MODEL untuk run nyata."
         print(msg, file=sys.stderr)
         raise RuntimeError(msg)
+    if prov == "anthropic" and not str(cfg.get("model") or "").strip():
+        msg = "LLM_MODEL wajib diset untuk provider 'anthropic' (tidak ada model default). Tidak ada berkas hasil yang ditulis."
+        print(msg, file=sys.stderr)
+        raise RuntimeError(msg)
     if prov == "anthropic" and not os.environ.get("ANTHROPIC_API_KEY", "").strip():
         msg = "ANTHROPIC_API_KEY belum diset. Set export ANTHROPIC_API_KEY=... terlebih dulu; tidak ada berkas hasil yang ditulis."
         print(msg, file=sys.stderr)

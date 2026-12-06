@@ -866,6 +866,55 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         rendered_after = [k[1] for k in panel._text_surf_cache.keys()]
         self.assertTrue(any("Ronde terakhir: Tani JAGA | Kang BANTING (Kang ingkar)" in t for t in rendered_after))
 
+    def test_21_anthropic_requires_explicit_llm_model(self):
+        """Batch 5 Langkah 3: provider 'anthropic' tanpa LLM_MODEL fail-fast dan tidak fallback ke haiku-latest."""
+        from llm.client import DEFAULT_MODELS_BY_PROVIDER, LLMClient, load_llm_config
+        tools_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools"))
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import eval_llm_mas
+
+        self.assertEqual(DEFAULT_MODELS_BY_PROVIDER["mock"], "deterministic-mock")
+        self.assertEqual(DEFAULT_MODELS_BY_PROVIDER["ollama"], "qwen2.5:3b")
+        self.assertEqual(DEFAULT_MODELS_BY_PROVIDER["openai_compat"], "gpt-4o-mini")
+        self.assertIsNone(DEFAULT_MODELS_BY_PROVIDER["anthropic"])
+
+        keys = ("LLM_PROVIDER", "LLM_MODEL", "ANTHROPIC_API_KEY", "LLM_ANTHROPIC_URL")
+        old_env = {k: os.environ.get(k) for k in keys}
+        no_out = os.path.join(self.tmpdir.name, "anthropic_nomodel_out")
+        no_logs = os.path.join(self.tmpdir.name, "anthropic_nomodel_logs")
+        try:
+            os.environ["LLM_PROVIDER"] = "anthropic"
+            os.environ["ANTHROPIC_API_KEY"] = "sk-ant-dummy-test"
+            os.environ["LLM_ANTHROPIC_URL"] = "http://127.0.0.1:9/v1/messages"
+
+            for empty_val in (None, "", "   "):
+                if empty_val is None:
+                    os.environ.pop("LLM_MODEL", None)
+                else:
+                    os.environ["LLM_MODEL"] = empty_val
+                cfg = load_llm_config()
+                self.assertEqual(cfg["provider"], "anthropic")
+                self.assertEqual(cfg["model"], "")
+
+                client = LLMClient(dict(cfg, record_trace=False))
+                self.assertEqual(client.model, "")
+                resp = client.complete("Pak Tani", "farmer", "sys", "usr", {"scenario": "DEFAULT"})
+                self.assertEqual(resp.error_type, "missing_model")
+                self.assertIn("LLM_MODEL", resp.error or "")
+                self.assertNotIn("claude-3-5-haiku-latest", resp.model)
+
+                with self.assertRaises(RuntimeError):
+                    eval_llm_mas.run_real_llm_capture(n_runs=1, out_dir=no_out, log_dir=no_logs)
+                self.assertFalse(os.path.exists(no_out))
+                self.assertFalse(os.path.exists(no_logs))
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

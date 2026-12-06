@@ -22,6 +22,12 @@ from typing import Any, Dict, List, Optional
 
 
 DEFAULT_CONFIG_PATH = os.path.join("data", "llm", "config.json")
+DEFAULT_MODELS_BY_PROVIDER: Dict[str, Optional[str]] = {
+    "mock": "deterministic-mock",
+    "ollama": "qwen2.5:3b",
+    "openai_compat": "gpt-4o-mini",
+    "anthropic": None,
+}
 logger = logging.getLogger(__name__)
 
 
@@ -29,7 +35,7 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
     """Memuat konfigurasi LLM dari JSON serta override environment variable."""
     cfg: Dict[str, Any] = {
         "provider": "mock",
-        "model": "qwen2.5:3b",
+        "model": DEFAULT_MODELS_BY_PROVIDER["ollama"],
         "ollama_url": "http://localhost:11434/api/chat",
         "openai_compat_url": "https://api.openai.com/v1/chat/completions",
         "anthropic_url": "https://api.anthropic.com/v1/messages",
@@ -51,10 +57,14 @@ def load_llm_config(config_path: str = DEFAULT_CONFIG_PATH) -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("load_llm_config gagal membaca '%s': %s", config_path, exc)
 
-    if os.environ.get("LLM_PROVIDER"):
-        cfg["provider"] = os.environ["LLM_PROVIDER"].strip()
-    if os.environ.get("LLM_MODEL"):
+    file_provider = str(cfg.get("provider", "mock")).strip().lower()
+    env_provider = os.environ.get("LLM_PROVIDER", "").strip()
+    if env_provider:
+        cfg["provider"] = env_provider
+    if "LLM_MODEL" in os.environ:
         cfg["model"] = os.environ["LLM_MODEL"].strip()
+    elif env_provider and env_provider.lower() != file_provider:
+        cfg["model"] = DEFAULT_MODELS_BY_PROVIDER.get(env_provider.lower()) or ""
     if os.environ.get("LLM_OPENAI_URL") or os.environ.get("OPENAI_BASE_URL"):
         cfg["openai_compat_url"] = (os.environ.get("LLM_OPENAI_URL") or os.environ.get("OPENAI_BASE_URL")).strip()
     if os.environ.get("LLM_OLLAMA_URL"):
@@ -439,7 +449,13 @@ class LLMClient:
 
     @property
     def model(self) -> str:
-        return "deterministic-mock" if self.provider == "mock" else str(self.cfg.get("model", "qwen2.5:3b"))
+        prov = self.provider
+        if prov == "mock":
+            return str(DEFAULT_MODELS_BY_PROVIDER["mock"])
+        m = str(self.cfg.get("model") or "").strip()
+        if m:
+            return m
+        return str(DEFAULT_MODELS_BY_PROVIDER.get(prov) or "")
 
     def set_provider(self, provider: str, model: Optional[str] = None):
         self.cfg["provider"] = provider
@@ -536,7 +552,7 @@ class LLMClient:
     def _call_ollama(self, system_prompt: str, user_prompt: str, timeout: float) -> LLMResponse:
         t0 = time.perf_counter()
         url = self.cfg.get("ollama_url", "http://localhost:11434/api/chat")
-        model = self.cfg.get("model", "qwen2.5:3b")
+        model = str(self.cfg.get("model") or "").strip() or str(DEFAULT_MODELS_BY_PROVIDER["ollama"])
         payload = {
             "model": model,
             "stream": False,
@@ -584,7 +600,7 @@ class LLMClient:
                 error_type="missing_key",
             )
         url = self.cfg.get("openai_compat_url", "https://api.openai.com/v1/chat/completions")
-        model = self.cfg.get("model", "gpt-4o-mini")
+        model = str(self.cfg.get("model") or "").strip() or str(DEFAULT_MODELS_BY_PROVIDER["openai_compat"])
         max_tokens = max(16, int(self.cfg.get("max_tokens", 512)))
         payload = {
             "model": model,
@@ -627,17 +643,25 @@ class LLMClient:
 
     def _call_anthropic(self, system_prompt: str, user_prompt: str, timeout: float) -> LLMResponse:
         t0 = time.perf_counter()
+        model = str(self.cfg.get("model") or "").strip()
+        if not model:
+            return LLMResponse(
+                raw_text="",
+                provider="anthropic",
+                model="",
+                error="LLM_MODEL wajib diset untuk provider 'anthropic' (tidak ada default).",
+                error_type="missing_model",
+            )
         api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         if not api_key:
             return LLMResponse(
                 raw_text="",
                 provider="anthropic",
-                model=self.model,
+                model=model,
                 error="ANTHROPIC_API_KEY belum diset",
                 error_type="missing_key",
             )
         url = self.cfg.get("anthropic_url", "https://api.anthropic.com/v1/messages")
-        model = self.cfg.get("model", "claude-3-5-haiku-latest")
         max_tokens = max(16, int(self.cfg.get("max_tokens", 512)))
         payload = {
             "model": model,
