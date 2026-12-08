@@ -171,11 +171,15 @@ class InventoryUI:
     """Antarmuka visual inventori [I] dengan panel Sunnyside bergrid 4x3."""
 
     def __init__(self):
+        from ui.theme import get_theme_fonts
+
         self.is_open = False
         self.hover_slot: Optional[int] = None
-        self.font_title = pygame.font.Font(None, 24)
-        self.font_body = pygame.font.Font(None, 18)
-        self.font_num = pygame.font.Font(None, 16)
+        fonts = get_theme_fonts()
+        self.font_title = fonts["panel_title"]
+        self.font_body = fonts["body"]
+        self.font_num = fonts["label_bold"]
+        self.font_label = fonts["label"]
 
         # Layout Modal Ukuran 480 x 360 (di tengah layar 1024x768)
         self.modal_rect = pygame.Rect((1024 - 480) // 2, (768 - 360) // 2, 480, 360)
@@ -234,8 +238,16 @@ class InventoryUI:
         if not self.is_open:
             return
         from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
+        from ui.theme import (
+            ACCENT_BLUE,
+            TEXT_GOLD_ON_DARK,
+            TEXT_LIGHT,
+            TEXT_PRIMARY,
+            TEXT_SECONDARY,
+        )
 
         kit = get_ui_kit()
+        ink_amber = (146, 64, 14)
 
         # Latar belakang gelap semi-transparan (dimmer)
         dimmer = pygame.Surface((1024, 768), pygame.SRCALPHA)
@@ -244,24 +256,24 @@ class InventoryUI:
 
         # Kotak Modal Inventori (LiteUI Panel.png + Title Panel 2.png)
         draw_panel_9slice(screen, self.modal_rect, "Panel.png", scale=2, kit=kit)
-        hdr_rect = pygame.Rect(self.modal_rect.x + 16, self.modal_rect.y + 12, self.modal_rect.w - 32, 34)
+        hdr_rect = pygame.Rect(self.modal_rect.x + 16, self.modal_rect.y + 12, self.modal_rect.w - 32, 36)
         draw_panel_9slice(screen, hdr_rect, "Title Panel 2.png", scale=1, kit=kit)
 
         # Header Title
-        title_surf = self.font_title.render("INVENTORI TAS HERO", True, config.GOLD)
+        title_surf = self.font_title.render("INVENTORI TAS HERO", True, TEXT_GOLD_ON_DARK)
         screen.blit(title_surf, (hdr_rect.x + 12, hdr_rect.y + 7))
 
         # Indikator Koin
         coin_icon = get_asset_catalog().get_generated_icon("coin", scale=1)
-        cx = hdr_rect.right - 205
+        cx = hdr_rect.right - 220
         cy = hdr_rect.y + 9
         screen.blit(coin_icon, (cx, cy))
-        coin_txt = self.font_body.render(f": {coins} Koin", True, config.GOLD)
-        screen.blit(coin_txt, (cx + 20, cy))
+        coin_txt = self.font_body.render(f": {coins} Koin", True, TEXT_GOLD_ON_DARK)
+        screen.blit(coin_txt, (cx + 20, hdr_rect.y + 8))
 
         # Close hint
-        close_txt = self.font_num.render("[I / ESC] Tutup", True, (226, 232, 240))
-        screen.blit(close_txt, (hdr_rect.right - close_txt.get_width() - 10, hdr_rect.y + 10))
+        close_txt = self.font_label.render("[I / ESC] Tutup", True, TEXT_LIGHT)
+        screen.blit(close_txt, (hdr_rect.right - close_txt.get_width() - 10, hdr_rect.y + 9))
 
         # Render 12 Slot Grid (4 kolom x 3 baris) dengan aset Slot.png
         for idx in range(inventory.max_slots):
@@ -281,27 +293,30 @@ class InventoryUI:
                 draw_slot(screen, slot_rect, icon=icon, scale=2, kit=kit)
 
             if slot is not None and slot.count > 1:
-                num_surf = self.font_num.render(str(slot.count), True, (255, 250, 230))
-                screen.blit(num_surf, (sx + self.slot_size - num_surf.get_width() - 5,
-                                       sy + self.slot_size - num_surf.get_height() - 3))
+                num_surf = self.font_num.render(str(slot.count), True, TEXT_LIGHT)
+                nx = sx + self.slot_size - num_surf.get_width() - 5
+                ny = sy + self.slot_size - num_surf.get_height() - 3
+                pill = pygame.Rect(nx - 3, ny, num_surf.get_width() + 6, num_surf.get_height())
+                pygame.draw.rect(screen, (30, 32, 42), pill, border_radius=3)
+                screen.blit(num_surf, (nx, ny))
 
         # Footer Description Box (Tooltips Panel.png)
-        desc_rect = pygame.Rect(self.modal_rect.x + 24, self.modal_rect.bottom - 80, self.modal_rect.w - 48, 64)
+        desc_rect = pygame.Rect(self.modal_rect.x + 24, self.modal_rect.bottom - 80, self.modal_rect.w - 48, 66)
         draw_panel_9slice(screen, desc_rect, "Tooltips Panel.png", scale=1, kit=kit)
 
         if self.hover_slot is not None and self.hover_slot < len(inventory.slots):
             slot = inventory.slots[self.hover_slot]
             if slot is not None:
                 defn = ITEM_DEFINITIONS.get(slot.item_id, {})
-                d_name = self.font_body.render(f"{slot.name} ({slot.category.upper()})", True, (16, 48, 118))
-                d_desc = self.font_num.render(defn.get("desc", ""), True, (22, 22, 30))
-                d_cnt = self.font_num.render(f"Jumlah tersimpan: {slot.count} / {slot.max_stack}", True, (120, 48, 8))
-                screen.blit(d_name, (desc_rect.x + 12, desc_rect.y + 7))
-                screen.blit(d_desc, (desc_rect.x + 12, desc_rect.y + 26))
-                screen.blit(d_cnt, (desc_rect.x + 12, desc_rect.y + 44))
+                d_name = self.font_body.render(f"{slot.name} ({slot.category.upper()})", True, ACCENT_BLUE)
+                d_desc = self.font_label.render(defn.get("desc", ""), True, TEXT_PRIMARY)
+                d_cnt = self.font_num.render(f"Jumlah tersimpan: {slot.count} / {slot.max_stack}", True, ink_amber)
+                screen.blit(d_name, (desc_rect.x + 12, desc_rect.y + 6))
+                screen.blit(d_desc, (desc_rect.x + 12, desc_rect.y + 25))
+                screen.blit(d_cnt, (desc_rect.x + 12, desc_rect.y + 43))
             else:
-                empty_txt = self.font_num.render(f"Slot #{self.hover_slot + 1}: Kosong", True, (48, 40, 34))
+                empty_txt = self.font_label.render(f"Slot #{self.hover_slot + 1}: Kosong", True, TEXT_SECONDARY)
                 screen.blit(empty_txt, (desc_rect.x + 12, desc_rect.y + 24))
         else:
-            hint_txt = self.font_num.render("Arahkan kursor ke slot item untuk melihat rincian informasi.", True, (48, 40, 34))
+            hint_txt = self.font_label.render("Arahkan kursor ke slot item untuk melihat rincian informasi.", True, TEXT_SECONDARY)
             screen.blit(hint_txt, (desc_rect.x + 12, desc_rect.y + 24))

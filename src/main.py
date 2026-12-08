@@ -149,9 +149,12 @@ class Game:
         self.overlay = DebugOverlay()
         self.battle_ui = BattleUI()
         self.running = True
-        self.font = pygame.font.Font(None, 22)
-        self.font_s = pygame.font.Font(None, 17)
-        self.font_xs = pygame.font.Font(None, 14)
+        from ui.theme import get_theme_fonts
+
+        theme_fonts = get_theme_fonts()
+        self.font = theme_fonts["body"]
+        self.font_s = theme_fonts["card_title"]
+        self.font_xs = theme_fonts["label"]
         self.font_big = pygame.font.Font(None, 46)
         self.font_title = pygame.font.Font(None, 30)
         self.collision_override_path = collision_override_path
@@ -2788,23 +2791,24 @@ class Game:
         Indikator Mode Kontrol & Lokasi di pojok kiri atas layar memakai LiteUI 9-slice.
         """
         from ui.kit import draw_panel_9slice, get_ui_kit
+        from ui.theme import ACCENT_BLUE, ACCENT_GREEN, TEXT_LIGHT
 
         kit = get_ui_kit()
         rx, ry, rw, rh = config.OVERLAY_CONTROL_RECT
         is_auto = (getattr(self, "planner_mode", "OFF") == "AUTO") or (self.control_mode == config.CONTROL_AUTOPILOT)
 
         mode_str = "AI AUTO [TAB]" if is_auto else "MANUAL [TAB]"
-        mode_col = (14, 78, 30) if is_auto else (16, 48, 118)
+        mode_col = ACCENT_GREEN if is_auto else ACCENT_BLUE
 
         draw_panel_9slice(screen, pygame.Rect(rx, ry, rw, rh), "Title Panel 2.png", scale=1, kit=kit)
 
-        badge_w = 94
+        badge_w = 104
         b_rect = pygame.Rect(rx + 5, ry + 4, badge_w, rh - 8)
         draw_panel_9slice(screen, b_rect, "Big Wood 2 Btn.png" if is_auto else "Blue Desc Frame.png", scale=1, kit=kit)
         m_surf = self.font_xs.render(mode_str, True, mode_col)
         screen.blit(m_surf, m_surf.get_rect(center=b_rect.center))
 
-        i_surf = self.font_xs.render("Sunnyside Isle", True, (248, 244, 232))
+        i_surf = self.font_xs.render("Sunnyside Isle", True, TEXT_LIGHT)
         screen.blit(i_surf, (b_rect.right + 10, ry + (rh - i_surf.get_height()) // 2))
 
     def _draw_planner_banner(self, screen):
@@ -2879,22 +2883,23 @@ class Game:
         # Ukuran banner dinamis agar pesan panjang tidak terpotong (unclipped),
         # tetap bebas tumpang tindih dengan CONTROL MODE (8..276) dan Panel F7 (660..1020).
         from ui.kit import draw_panel_9slice, get_ui_kit
+        from ui.theme import TEXT_LIGHT
 
         sub_w = self.font_xs.size(sub_txt)[0]
         title_w = self.font_s.size(title)[0]
         bw = max(360, min(376, max(sub_w, title_w) + 20))
-        bh = 36
+        bh = 38
         draw_panel_9slice(screen, pygame.Rect(bx, by, bw, bh), "Title Panel 2.png", scale=1, kit=get_ui_kit())
 
-        max_text_w = bw - 16
+        max_text_w = bw - 18
         while self.font_s.size(title)[0] > max_text_w and len(title) > 10:
             title = title[:-4] + "..."
         t_surf = self.font_s.render(title, True, title_col)
-        screen.blit(t_surf, (bx + 9, by + 3))
+        screen.blit(t_surf, (bx + 9, by + 2))
 
         while self.font_xs.size(sub_txt)[0] > max_text_w and len(sub_txt) > 10:
             sub_txt = sub_txt[:-4] + "..."
-        s_surf = self.font_xs.render(sub_txt, True, (232, 226, 214))
+        s_surf = self.font_xs.render(sub_txt, True, TEXT_LIGHT)
         screen.blit(s_surf, (bx + 9, by + 20))
 
     def _draw_zone_banner(self, screen):
@@ -2977,6 +2982,15 @@ class Game:
     # ------------------------------------------------------------------- HUD
     def _draw_hud(self, screen):
         from ui.kit import draw_bar, draw_panel_9slice, get_ui_kit
+        from ui.theme import (
+            ACCENT_BLUE,
+            ACCENT_GREEN,
+            TEXT_GOLD_ON_DARK,
+            TEXT_LIGHT,
+            TEXT_MINT_ON_DARK,
+            TEXT_MUTED_DARK,
+            TEXT_PRIMARY,
+        )
 
         kit = get_ui_kit()
         y0 = config.MAP_PIXEL_H
@@ -2988,8 +3002,8 @@ class Game:
 
         # ---- kolom kiri: STATUS HERO (HP, MANA, KOIN, POTION) tanpa overlap -------------
         hp_frac = max(0.0, min(1.0, hero.hp / max(1, hero.max_hp)))
-        screen.blit(self._txt(f"HP {hero.hp}/{hero.max_hp}", (248, 244, 232), self.font_xs), (16, y0 + 7))
-        draw_bar(screen, pygame.Rect(14, y0 + 20, 136, 12), hp_frac, fill_name="HP Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
+        screen.blit(self._txt(f"HP {hero.hp}/{hero.max_hp}", TEXT_LIGHT, self.font_xs), (16, y0 + 4))
+        draw_bar(screen, pygame.Rect(14, y0 + 21, 136, 12), hp_frac, fill_name="HP Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
 
         hp_bar_name = "greenbar" if hp_frac >= 0.25 else "redbar"
         hp_bar_idx = max(0, min(6, int(round(hp_frac * 6))))
@@ -3000,8 +3014,8 @@ class Game:
         screen.blit(heart_icon, (192, y0 + 16))
 
         mana_frac = max(0.0, min(1.0, hero.mana / max(1, config.HERO_MAX_MANA)))
-        screen.blit(self._txt(f"MANA {hero.mana}/{config.HERO_MAX_MANA}", (186, 230, 253), self.font_xs), (16, y0 + 38))
-        draw_bar(screen, pygame.Rect(14, y0 + 51, 136, 12), mana_frac, fill_name="MGC Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
+        screen.blit(self._txt(f"MANA {hero.mana}/{config.HERO_MAX_MANA}", (186, 230, 253), self.font_xs), (16, y0 + 36))
+        draw_bar(screen, pygame.Rect(14, y0 + 53, 136, 12), mana_frac, fill_name="MGC Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
         mana_idx = max(0, min(5, int(round(mana_frac * 5))))
         mana_sprite = cat.get_ui_icon(f"bluebar_0{mana_idx}.png", scale=2)
         screen.blit(mana_sprite, (156, y0 + 49))
@@ -3012,23 +3026,23 @@ class Game:
             potions = self.world_state.inventory.get_item_count("potion_red")
             coin_icon = cat.get_generated_icon("coin", scale=1)
             screen.blit(coin_icon, (16, y0 + 74))
-            screen.blit(self._txt(f"{coins} Koin", config.GOLD, self.font_s), (36, y0 + 74))
+            screen.blit(self._txt(f"{coins} Koin", TEXT_GOLD_ON_DARK, self.font_s), (36, y0 + 72))
 
             pot_icon = cat.get_ui_icon("potion_red.png", scale=1)
             screen.blit(pot_icon, (114, y0 + 72))
-            screen.blit(self._txt(f"{potions} Potion", config.CYAN, self.font_s), (136, y0 + 74))
+            screen.blit(self._txt(f"{potions} Potion", (186, 230, 253), self.font_s), (136, y0 + 72))
 
         if hero.buff_turns > 0:
-            screen.blit(self._txt(f"BUFF AKTIF x{hero.buff_turns}", config.PURPLE, self.font_xs),
+            screen.blit(self._txt(f"BUFF AKTIF x{hero.buff_turns}", (216, 180, 254), self.font_xs),
                         (16, y0 + 99))
         else:
             exp_text = f"Expedisi: {self.planner_mode.upper()}"
-            screen.blit(self._txt(exp_text, (218, 210, 198), self.font_xs), (16, y0 + 99))
+            screen.blit(self._txt(exp_text, TEXT_MUTED_DARK, self.font_xs), (16, y0 + 99))
 
         # ---- kolom tengah: PERLENGKAPAN TEMPUR (CSP LOADOUT) --------------
         cx = 240
-        screen.blit(self._txt("GEAR & LOADOUT (CSP SOLVER)", config.GOLD, self.font_s),
-                    (cx, y0 + 10))
+        screen.blit(self._txt("GEAR & LOADOUT (CSP SOLVER)", TEXT_GOLD_ON_DARK, self.font_s),
+                    (cx, y0 + 8))
 
         cur_loadout = getattr(self, "last_loadout", None) or {}
         if hasattr(self, "world_state") and self.world_state and hasattr(self.world_state.inventory, "equipped"):
@@ -3044,8 +3058,12 @@ class Game:
         def _draw_gear_slot(sx, sy, label, item_name, color):
             slot_w, slot_h = 144, 24
             draw_panel_9slice(screen, pygame.Rect(sx, sy, slot_w, slot_h), "Slot 2.png", scale=1, kit=kit)
-            screen.blit(self._txt(label, (120, 48, 8) if color == config.GOLD else ((16, 48, 118) if color == config.CYAN else ((88, 28, 135) if color == config.PURPLE else (14, 78, 30))), self.font_xs), (sx + 6, sy + 5))
-            screen.blit(self._txt(item_name[:14], (22, 22, 30), self.font_xs), (sx + 34, sy + 5))
+            lbl_col = (146, 64, 14) if color == config.GOLD else (ACCENT_BLUE if color == config.CYAN else ((107, 33, 168) if color == config.PURPLE else ACCENT_GREEN))
+            screen.blit(self._txt(label, lbl_col, self.font_xs), (sx + 6, sy + 3))
+            disp = str(item_name)
+            while self.font_xs.size(disp)[0] > slot_w - 40 and len(disp) > 5:
+                disp = disp[:-4] + "..."
+            screen.blit(self._txt(disp, TEXT_PRIMARY, self.font_xs), (sx + 34, sy + 3))
 
         _draw_gear_slot(cx, y0 + 34, "[W]", w_name, config.GOLD)
         _draw_gear_slot(cx + 150, y0 + 34, "[A]", a_name, config.CYAN)
@@ -3053,20 +3071,20 @@ class Game:
         _draw_gear_slot(cx + 150, y0 + 64, "[I]", p_name, config.GREEN)
 
         zone = self.zone_name or "PADANG LIAR ELDORIA"
-        screen.blit(self._txt(f"WILAYAH: {zone}", (226, 218, 204), self.font_xs),
+        screen.blit(self._txt(f"WILAYAH: {zone}", TEXT_LIGHT, self.font_xs),
                     (cx, y0 + 99))
 
         # ---- kolom kanan: PETUNJUK KONTROL CEPAT --------------------------
         lx = 550
-        screen.blit(self._txt("KONTROL CEPAT", config.GOLD, self.font_s), (lx, y0 + 10))
+        screen.blit(self._txt("KONTROL CEPAT", TEXT_GOLD_ON_DARK, self.font_s), (lx, y0 + 8))
         legend = [
-            ("[F7] Planning  | [F8] DUU | [F12] LLM", config.CYAN),
-            ("[G] Spatial    | [N] Step Aksi", config.GOLD),
-            ("[TAB] Mode AI  | [E] Interaksi", config.GREEN),
-            ("[SPACE] Serang | [P] Pause | [R] Reset", (218, 210, 198)),
+            ("[F7] Planning  | [F8] DUU | [F12] LLM", (186, 230, 253)),
+            ("[G] Spatial    | [N] Step Aksi", TEXT_GOLD_ON_DARK),
+            ("[TAB] Mode AI  | [E] Interaksi", TEXT_MINT_ON_DARK),
+            ("[SPACE] Serang | [P] Pause | [R] Reset", TEXT_MUTED_DARK),
         ]
         for i, (line, color) in enumerate(legend):
-            screen.blit(self._txt(line, color, self.font_xs), (lx, y0 + 34 + i * 20))
+            screen.blit(self._txt(line, color, self.font_xs), (lx, y0 + 32 + i * 20))
 
         # ---- minimap -------------------------------------------------------
         self.tile_map.draw_minimap(screen, (854, y0 + 3, 160, 122),

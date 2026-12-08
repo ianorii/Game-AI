@@ -180,10 +180,14 @@ class ShopUI:
         self.status_msg = "Selamat datang di Toko Desa Sunnyside!"
         self.status_color = config.WHITE
 
-        self.font_title = pygame.font.Font(None, 24)
-        self.font_tab = pygame.font.Font(None, 20)
-        self.font_body = pygame.font.Font(None, 18)
-        self.font_xs = pygame.font.Font(None, 15)
+        from ui.theme import get_theme_fonts
+
+        fonts = get_theme_fonts()
+        self.font_title = fonts["panel_title"]
+        self.font_tab = fonts["card_title"]
+        self.font_body = fonts["body"]
+        self.font_xs = fonts["label"]
+        self.font_btn = fonts["label_bold"]
 
         self.modal_rect = pygame.Rect((1024 - 560) // 2, (768 - 440) // 2, 560, 440)
         self.tab_buy_rect = pygame.Rect(self.modal_rect.x + 24, self.modal_rect.y + 54, 120, 32)
@@ -337,11 +341,21 @@ class ShopUI:
         if not self.is_open:
             return
         from ui.kit import draw_panel_9slice, get_ui_kit
+        from ui.theme import (
+            ACCENT_BLUE,
+            ACCENT_GREEN,
+            ACCENT_RED,
+            TEXT_GOLD_ON_DARK,
+            TEXT_LIGHT,
+            TEXT_MUTED_DARK,
+            TEXT_PRIMARY,
+            TEXT_SECONDARY,
+        )
 
         kit = get_ui_kit()
-        ink_dark = (22, 22, 30)
-        ink_sub = (48, 40, 34)
-        ink_gold = (120, 48, 8)
+        ink_dark = TEXT_PRIMARY
+        ink_sub = TEXT_SECONDARY
+        ink_gold = (146, 64, 14)
 
         dimmer = pygame.Surface((1024, 768), pygame.SRCALPHA)
         dimmer.fill((0, 0, 0, 160))
@@ -349,26 +363,26 @@ class ShopUI:
 
         # Panel Utama (LiteUI Panel.png + Title Panel 2.png)
         draw_panel_9slice(screen, self.modal_rect, "Panel.png", scale=2, kit=kit)
-        hdr_r = pygame.Rect(self.modal_rect.x + 16, self.modal_rect.y + 12, self.modal_rect.w - 32, 34)
+        hdr_r = pygame.Rect(self.modal_rect.x + 16, self.modal_rect.y + 12, self.modal_rect.w - 32, 36)
         draw_panel_9slice(screen, hdr_r, "Title Panel 2.png", scale=1, kit=kit)
 
         # Header Title
-        title_txt = self.font_title.render("TOKO DESA SUNNYSIDE", True, config.GOLD)
-        screen.blit(title_txt, (hdr_r.x + 12, hdr_r.y + 6))
+        title_txt = self.font_title.render("TOKO DESA SUNNYSIDE", True, TEXT_GOLD_ON_DARK)
+        screen.blit(title_txt, (hdr_r.x + 12, hdr_r.y + 7))
 
         # Koin Hero
         coin_icon = get_asset_catalog().get_generated_icon("coin", scale=1)
-        cx = hdr_r.right - 135
+        cx = hdr_r.right - 145
         cy = hdr_r.y + 9
         screen.blit(coin_icon, (cx, cy))
-        screen.blit(self.font_body.render(f": {coins} Koin", True, config.GOLD), (cx + 20, cy))
+        screen.blit(self.font_body.render(f": {coins} Koin", True, TEXT_GOLD_ON_DARK), (cx + 20, hdr_r.y + 8))
 
         # Tabs: BELI vs JUAL (Big Wood 2 Btn vs Big Dark Btn)
         draw_panel_9slice(screen, self.tab_buy_rect, "Big Wood 2 Btn.png" if self.active_tab == "BUY" else "Big Dark Btn.png", scale=1, kit=kit)
         draw_panel_9slice(screen, self.tab_sell_rect, "Big Wood 2 Btn.png" if self.active_tab == "SELL" else "Big Dark Btn.png", scale=1, kit=kit)
 
-        b_lbl = self.font_tab.render("BELI BARANG", True, ink_dark if self.active_tab == "BUY" else (218, 210, 198))
-        s_lbl = self.font_tab.render("JUAL HASIL", True, ink_dark if self.active_tab == "SELL" else (218, 210, 198))
+        b_lbl = self.font_tab.render("BELI BARANG", True, ink_dark if self.active_tab == "BUY" else TEXT_LIGHT)
+        s_lbl = self.font_tab.render("JUAL HASIL", True, ink_dark if self.active_tab == "SELL" else TEXT_LIGHT)
         screen.blit(b_lbl, b_lbl.get_rect(center=self.tab_buy_rect.center))
         screen.blit(s_lbl, s_lbl.get_rect(center=self.tab_sell_rect.center))
 
@@ -379,7 +393,9 @@ class ShopUI:
         self.page = max(0, min(self.page, total_pages - 1))
 
         if not items and self.active_tab == "SELL":
-            screen.blit(self.font_body.render("Tidak ada barang di tas yang dapat dijual.", True, ink_sub), (self.modal_rect.x + 28, list_y + 20))
+            empty_card = pygame.Rect(self.modal_rect.x + 24, list_y, 330, 56)
+            draw_panel_9slice(screen, empty_card, "Tooltips Panel.png", scale=1, kit=kit)
+            screen.blit(self.font_body.render("Tidak ada barang di tas yang dapat dijual.", True, ink_sub), (empty_card.x + 12, empty_card.y + 18))
 
         start_idx = self.page * self.items_per_page
         page_items = items[start_idx : start_idx + self.items_per_page]
@@ -399,39 +415,46 @@ class ShopUI:
                 price = shop.get_sell_price(it)
                 owned = inventory.get_item_count(it)
                 txt = self.font_body.render(f"{name}", True, ink_dark)
-                info = self.font_xs.render(f"Harga: {price} Koin (Punya: {owned})", True, ink_gold)
+                info = self.font_xs.render(f"{price} Koin (Punya: {owned})", True, ink_gold)
 
             screen.blit(txt, (row_rect.x + 10, row_rect.y + 8))
-            screen.blit(info, (row_rect.right - info.get_width() - 10, row_rect.y + 10))
+            screen.blit(info, (row_rect.right - info.get_width() - 10, row_rect.y + 8))
 
-        # Kontrol Halaman (Pagination Bar)
+        # Kontrol Halaman (Pagination Bar) — label ditaruh di Tooltips Panel cream-white
         if total_pages > 1:
             draw_panel_9slice(screen, self.prev_btn_rect, "Big Wood 2 Btn.png" if self.page > 0 else "Big Dark Btn.png", scale=1, kit=kit)
-            p_txt = self.font_body.render("<", True, ink_dark if self.page > 0 else (150, 145, 140))
+            p_txt = self.font_body.render("<", True, ink_dark if self.page > 0 else TEXT_MUTED_DARK)
             screen.blit(p_txt, p_txt.get_rect(center=self.prev_btn_rect.center))
 
-            page_txt = self.font_xs.render(f"Halaman {self.page + 1}/{total_pages} (Scroll / Panah)", True, ink_sub)
-            screen.blit(page_txt, (self.modal_rect.x + 68, self.prev_btn_rect.y + 6))
+            page_card = pygame.Rect(
+                self.prev_btn_rect.right + 4,
+                self.prev_btn_rect.y,
+                self.next_btn_rect.x - self.prev_btn_rect.right - 8,
+                self.prev_btn_rect.h,
+            )
+            draw_panel_9slice(screen, page_card, "Tooltips Panel.png", scale=1, kit=kit)
+            page_txt = self.font_xs.render(f"Hal {self.page + 1}/{total_pages} (Scroll / Panah)", True, ink_dark)
+            screen.blit(page_txt, page_txt.get_rect(center=page_card.center))
 
             draw_panel_9slice(screen, self.next_btn_rect, "Big Wood 2 Btn.png" if self.page < total_pages - 1 else "Big Dark Btn.png", scale=1, kit=kit)
-            n_txt = self.font_body.render(">", True, ink_dark if self.page < total_pages - 1 else (150, 145, 140))
+            n_txt = self.font_body.render(">", True, ink_dark if self.page < total_pages - 1 else TEXT_MUTED_DARK)
             screen.blit(n_txt, n_txt.get_rect(center=self.next_btn_rect.center))
 
         # Detail Panel Kanan (Tooltips Panel.png)
-        det_rect = pygame.Rect(self.modal_rect.x + 368, list_y, 168, 220)
+        det_rect = pygame.Rect(self.modal_rect.x + 368, list_y, 168, 224)
         draw_panel_9slice(screen, det_rect, "Tooltips Panel.png", scale=1, kit=kit)
 
         if self.selected_item:
             defn = ITEM_DEFINITIONS.get(self.selected_item, {})
-            screen.blit(self.font_body.render(defn.get("name", self.selected_item), True, (16, 48, 118)), (det_rect.x + 10, det_rect.y + 12))
-            screen.blit(self.font_xs.render(f"Kategori: {defn.get('category','').upper()}", True, ink_sub), (det_rect.x + 10, det_rect.y + 34))
+            screen.blit(self.font_tab.render(defn.get("name", self.selected_item), True, ACCENT_BLUE), (det_rect.x + 10, det_rect.y + 10))
+            screen.blit(self.font_xs.render(f"Kategori: {defn.get('category','').upper()}", True, ink_sub), (det_rect.x + 10, det_rect.y + 32))
             desc_text = defn.get("desc", "")
             wrapped = _wrap_text(self.font_xs, desc_text, det_rect.width - 20)
             for li, line in enumerate(wrapped[:5]):
-                screen.blit(self.font_xs.render(line, True, ink_dark), (det_rect.x + 10, det_rect.y + 54 + li * 15))
+                screen.blit(self.font_xs.render(line, True, ink_dark), (det_rect.x + 10, det_rect.y + 54 + li * 17))
 
             price = shop.get_buy_price(self.selected_item) if self.active_tab == "BUY" else shop.get_sell_price(self.selected_item)
-            screen.blit(self.font_body.render(f"Nilai: {price} Koin", True, ink_gold), (det_rect.x + 10, det_rect.y + 140))
+            screen.blit(self.font_tab.render(f"Nilai: {price} Koin", True, ink_gold), (det_rect.x + 10, det_rect.y + 150))
         else:
             screen.blit(self.font_xs.render("Pilih item untuk", True, ink_sub), (det_rect.x + 14, det_rect.y + 80))
             screen.blit(self.font_xs.render("melihat detailnya.", True, ink_sub), (det_rect.x + 14, det_rect.y + 100))
@@ -439,10 +462,28 @@ class ShopUI:
         # Tombol Aksi
         draw_panel_9slice(screen, self.action_btn_rect, "Big Wood 2 Btn.png" if self.selected_item else "Big Dark Btn.png", scale=1, kit=kit)
         btn_label = "BELI (1x)" if self.active_tab == "BUY" else "JUAL (1x)"
-        lbl = self.font_body.render(btn_label, True, (14, 78, 30) if self.selected_item else (180, 175, 170))
+        lbl = self.font_btn.render(btn_label, True, ACCENT_GREEN if self.selected_item else TEXT_MUTED_DARK)
         screen.blit(lbl, lbl.get_rect(center=self.action_btn_rect.center))
 
-        # Status Bar Bawah
-        msg_col = ink_dark if self.status_color == config.WHITE else self.status_color
-        msg_surf = self.font_xs.render(self.status_msg, True, msg_col)
-        screen.blit(msg_surf, (self.modal_rect.x + 24, self.modal_rect.bottom - 36))
+        # Status Bar Bawah dalam Tooltips Panel cream-white (tanpa teks di Panel.png mid-tone)
+        status_card = pygame.Rect(
+            self.modal_rect.x + 24,
+            self.modal_rect.bottom - 50,
+            self.action_btn_rect.x - self.modal_rect.x - 32,
+            36,
+        )
+        draw_panel_9slice(screen, status_card, "Tooltips Panel.png", scale=1, kit=kit)
+        if self.status_color == config.RED:
+            msg_col = ACCENT_RED
+        elif self.status_color == config.GREEN:
+            msg_col = ACCENT_GREEN
+        elif self.status_color == config.GOLD:
+            msg_col = ink_gold
+        else:
+            msg_col = ink_dark
+        msg_text = self.status_msg
+        max_msg_w = status_card.w - 20
+        while self.font_xs.size(msg_text)[0] > max_msg_w and len(msg_text) > 10:
+            msg_text = msg_text[:-4] + "..."
+        msg_surf = self.font_xs.render(msg_text, True, msg_col)
+        screen.blit(msg_surf, (status_card.x + 10, status_card.y + (status_card.h - msg_surf.get_height()) // 2))
