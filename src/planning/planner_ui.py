@@ -623,10 +623,13 @@ class UnifiedPlannerPanel:
 
         hdr_r = pygame.Rect(rect.x + 6, rect.y + 4, rect.w - 12, 20)
         draw_panel_9slice(screen, hdr_r, "Title Panel 2.png", scale=1, kit=get_ui_kit())
-        screen.blit(self._render_cached(self.font_bold, title, theme.TEXT_LIGHT), (rect.x + 13, rect.y + 5))
+        title_fit = self._fit_text(self.font_bold, title, max(80, rect.w - 90))
+        title_surf = self._render_cached(self.font_bold, title_fit, theme.TEXT_LIGHT)
+        screen.blit(title_surf, (rect.x + 13, rect.y + 5))
         if right_text:
             r_col = right_col or theme.TEXT_MUTED_DARK
-            r_surf = self._render_cached(self.font_badge, self._fit_text(self.font_badge, right_text, 210), r_col)
+            max_rw = max(48, rect.w - title_surf.get_width() - 32)
+            r_surf = self._render_cached(self.font_badge, self._fit_text(self.font_badge, right_text, max_rw), r_col)
             screen.blit(r_surf, (rect.right - r_surf.get_width() - 13, rect.y + 6))
 
     @staticmethod
@@ -1225,7 +1228,7 @@ class UnifiedPlannerPanel:
             draw_slot(screen, pygame.Rect(f_row.x + 9, f_row.y + 9, 22, 22), icon=f_icon, scale=1, kit=kit)
             f_loc = getattr(farmer, "current_location", "farm") if farmer else "-"
             f_op = farmer.active_operator_queue[0].name if (farmer and farmer.active_operator_queue) else "idle"
-            screen.blit(self._render_cached(self.font_bold, f"Pak Tani (Farmer)  | {f_loc}", theme.TEXT_PRIMARY), (f_row.x + 36, f_row.y + 2))
+            screen.blit(self._render_cached(self.font_bold, self._fit_text(self.font_bold, f"Pak Tani (Farmer)  | {f_loc}", f_row.w - 44), theme.TEXT_PRIMARY), (f_row.x + 36, f_row.y + 2))
             screen.blit(self._render_cached(self.font_badge, self._fit_text(self.font_badge, f"Op aktif: {f_op}", f_row.w - 44), theme.ACCENT_GREEN), (f_row.x + 36, f_row.y + 20))
 
             m_row = pygame.Rect(c1_rect.x + 12, c1_rect.y + 70, c1_rect.w - 22, 40)
@@ -1237,7 +1240,7 @@ class UnifiedPlannerPanel:
             draw_slot(screen, pygame.Rect(m_row.x + 9, m_row.y + 9, 22, 22), icon=m_icon, scale=1, kit=kit)
             m_loc = getattr(miller, "current_location", "windmill") if miller else "-"
             m_op = miller.active_operator_queue[0].name if (miller and miller.active_operator_queue) else "idle"
-            screen.blit(self._render_cached(self.font_bold, f"Kang Penggiling    | {m_loc}", theme.TEXT_PRIMARY), (m_row.x + 36, m_row.y + 2))
+            screen.blit(self._render_cached(self.font_bold, self._fit_text(self.font_bold, f"Kang Penggiling    | {m_loc}", m_row.w - 44), theme.TEXT_PRIMARY), (m_row.x + 36, m_row.y + 2))
             screen.blit(self._render_cached(self.font_badge, self._fit_text(self.font_badge, f"Op aktif: {m_op}", m_row.w - 44), theme.ACCENT_BLUE), (m_row.x + 36, m_row.y + 20))
 
             screen.blit(self._render_cached(self.font_badge, "Dekomposisi hierarkis NPC desa berjalan mandiri.", theme.TEXT_SECONDARY), (c1_rect.x + 12, c1_rect.y + 114))
@@ -1472,7 +1475,12 @@ class UnifiedPlannerPanel:
         info_x = m_x + 216
         screen.blit(self._render_cached(self.font_tab4_body, f"Radish: {sr_p}g", ink_dark), (info_x, c4_rect.y + 28))
         screen.blit(self._render_cached(self.font_tab4_body, f"Wheat : {sw_p}g", ink_dark), (info_x, c4_rect.y + 45))
-        screen.blit(self._render_cached(self.font_tab4_label, f"Skor Tani {pw.cumulative_payoffs['farmer']} | Kang {pw.cumulative_payoffs['miller']}", ink_sub), (info_x, c4_rect.y + 63))
+        score_txt = self._fit_text(
+            self.font_tab4_label,
+            f"Skor Tani {pw.cumulative_payoffs['farmer']} | Kang {pw.cumulative_payoffs['miller']}",
+            max(60, c4_rect.right - info_x - 10),
+        )
+        screen.blit(self._render_cached(self.font_tab4_label, score_txt, ink_sub), (info_x, c4_rect.y + 63))
 
         # Pilihan ronde terakhir HANYA tampil setelah resolve_round (commit-reveal aman)
         if pw.history:

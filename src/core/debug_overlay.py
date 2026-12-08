@@ -59,6 +59,7 @@ class DebugOverlay:
         self._font_big = None
         self._panel_cache = {}     # cache permukaan panel (ukuran -> surface)
         self._text_cache = {}      # cache hasil render teks
+        self._fit_cache = {}       # cache hasil ellipsis _fit_text
         self._grid_surf = None     # permukaan overlay grid (reused)
         self._col_y = config.BATTLE_SIDE_RECT[1]   # kursor panel kolom kanan (battle)
         self._left_y = config.MAP_PIXEL_H - 8      # kursor kolom kiri (explore)
@@ -164,6 +165,28 @@ class DebugOverlay:
             return "+inf"
         return str(v)
 
+    def _fit_text(self, font, text, max_w):
+        """Memotong string panjang dengan '...' agar tidak pernah melebihi max_w piksel."""
+        s = str(text)
+        if max_w is None or max_w <= 12 or font.size(s)[0] <= max_w:
+            return s
+        key = (id(font), s, max_w)
+        cached = self._fit_cache.get(key)
+        if cached is not None:
+            return cached
+        lo, hi = 0, len(s)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if font.size(s[:mid] + "...")[0] <= max_w:
+                lo = mid
+            else:
+                hi = mid - 1
+        res = (s[:lo] + "...") if lo > 0 else "..."
+        if len(self._fit_cache) > 512:
+            self._fit_cache.clear()
+        self._fit_cache[key] = res
+        return res
+
     def _panel(self, surface, rect, title=None):
         has_title = bool(title)
         key = (rect.w, rect.h, has_title)
@@ -181,13 +204,15 @@ class DebugOverlay:
             self._panel_cache[key] = bg
         surface.blit(bg, rect.topleft)
         if title:
-            self.text(surface, title, (rect.x + 8, rect.y + 2), TEXT_LIGHT, self._font)
+            self.text(surface, title, (rect.x + 8, rect.y + 2), TEXT_LIGHT, self._font, max_w=rect.w - 16)
 
-    def text(self, surface, msg, pos, color=TEXT_PRIMARY, font=None):
-        key = (str(msg), color, id(font or self._font))
+    def text(self, surface, msg, pos, color=TEXT_PRIMARY, font=None, max_w=None):
+        f = font or self._font
+        msg_fit = self._fit_text(f, msg, max_w) if max_w is not None else str(msg)
+        key = (msg_fit, color, id(f))
         surf = self._text_cache.get(key)
         if surf is None:
-            surf = (font or self._font).render(str(msg), True, color)
+            surf = f.render(msg_fit, True, color)
             if len(self._text_cache) > 1200:
                 self._text_cache.clear()
             self._text_cache[key] = surf
@@ -226,7 +251,7 @@ class DebugOverlay:
         self._panel(surface, rect)
         for i, lbl in enumerate(active):
             self.text(surface, "* " + lbl, (rect.x + 8, rect.y + 4 + 18 * i),
-                      TEXT_PRIMARY, self._font_small)
+                      TEXT_PRIMARY, self._font_small, max_w=rect.w - 16)
         self._legend_bottom = rect.bottom + 6
 
     # ============================================================== F1 A*
@@ -278,7 +303,7 @@ class DebugOverlay:
         self._panel(surface, pygame.Rect(rx, ry, rw, max(rh, 42)))
         for i, line in enumerate(info):
             self.text(surface, line, (rx + 8, ry + 4 + 17 * i),
-                      TEXT_PRIMARY if i == 0 else TEXT_SECONDARY, self._font_small)
+                      TEXT_PRIMARY if i == 0 else TEXT_SECONDARY, self._font_small, max_w=rw - 16)
 
     # =============================================================== F2 CSP
     def draw_csp(self, surface, game):
@@ -311,7 +336,7 @@ class DebugOverlay:
                       f"Item terpasang: {len(game.placements)}",
                       TEXT_PRIMARY))
         for v in report.violations[:5]:
-            lines.append((f"! {v.rule} di {v.cell}: {v.message[:44]}", ACCENT_AMBER))
+            lines.append((f"! {v.rule} di {v.cell}: {v.message}", ACCENT_AMBER))
         if game.hover and game.hover in report.bad_cells and not game.hover_report_ok:
             lines.append(("Kursor: penempatan DITOLAK (lihat alasan di atas)",
                           ACCENT_RED))
@@ -324,7 +349,7 @@ class DebugOverlay:
                     "CSP - CONSTRAINT CHECK (hijau=valid / merah=melanggar)")
         for i, (line, color) in enumerate(lines):
             self.text(surface, line, (rect.x + 8, rect.y + 26 + 17 * i), color,
-                      self._font_small)
+                      self._font_small, max_w=rect.w - 16)
 
     # ======================================================= F3 LOCAL SEARCH
     def draw_local_search(self, surface, game):
@@ -346,8 +371,8 @@ class DebugOverlay:
         ]
         for i, (k, v) in enumerate(rows):
             y = rect.y + 25 + 17 * i
-            self.text(surface, k, (rect.x + 10, y), TEXT_SECONDARY, self._font_small)
-            self.text(surface, v, (rect.x + 150, y), TEXT_PRIMARY, self._font_small)
+            self.text(surface, k, (rect.x + 10, y), TEXT_SECONDARY, self._font_small, max_w=134)
+            self.text(surface, v, (rect.x + 150, y), TEXT_PRIMARY, self._font_small, max_w=rect.w - 158)
 
         # bar temperature
         bar = pygame.Rect(rect.x + 10, rect.y + 152, rect.w - 20, 10)
@@ -404,13 +429,13 @@ class DebugOverlay:
             "Aksi akar (skor evaluate):",
         ]
         for line in info:
-            self.text(surface, line, (rect.x + 8, y), TEXT_PRIMARY, self._font_small)
+            self.text(surface, line, (rect.x + 8, y), TEXT_PRIMARY, self._font_small, max_w=rect.w - 16)
             y += 17
         for item in ai.last_root_children:
             action, score = item[0], item[1]
             color = ACCENT_GREEN if score >= 0 else ACCENT_RED
             self.text(surface, f"  {action:<8} {score:+d}", (rect.x + 12, y),
-                      color, self._font_mono)
+                      color, self._font_mono, max_w=rect.w - 20)
             y += 16
 
         # gambar pohon nilai (root + anak + cucu bila muat)
@@ -444,7 +469,7 @@ class DebugOverlay:
             ("Skor tiap cabang aksi yang dipertimbangkan:", TEXT_PRIMARY),
         ]
         for text, color in head:
-            self.text(surface, text, (rect.x + 8, y), color, self._font_small)
+            self.text(surface, text, (rect.x + 8, y), color, self._font_small, max_w=rect.w - 16)
             y += 17
 
         for item in ai.last_root_children:
@@ -454,21 +479,21 @@ class DebugOverlay:
             self.text(surface,
                       f"  {action:<12} v={score:+5d} a={self._ab(alpha):>5} "
                       f"b={self._ab(beta):>5}",
-                      (rect.x + 12, y), color, self._font_mono)
+                      (rect.x + 12, y), color, self._font_mono, max_w=rect.w - 20)
             y += 16
 
         y += 4
         self.text(surface, "Pohon keputusan (v=nilai, a=alpha, b=beta):",
-                  (rect.x + 8, y), TEXT_PRIMARY, self._font_small)
+                  (rect.x + 8, y), TEXT_PRIMARY, self._font_small, max_w=rect.w - 16)
         y += 17
         for text, depth in self._tree_lines(ai.last_tree):
             if y > rect.bottom - 17:
                 self.text(surface, "... (pohon dipotong, lihat panel F4 penuh)",
-                          (rect.x + 10, y), TEXT_SECONDARY, self._font_small)
+                          (rect.x + 10, y), TEXT_SECONDARY, self._font_small, max_w=rect.w - 18)
                 break
             color = ACCENT_BLUE if depth == 0 else (
                 TEXT_PRIMARY if depth == 1 else TEXT_SECONDARY)
-            self.text(surface, text, (rect.x + 10, y), color, self._font_mono)
+            self.text(surface, text, (rect.x + 10, y), color, self._font_mono, max_w=rect.w - 18)
             y += 16
 
     def _tree_lines(self, node, max_depth=3, limit=30):
@@ -555,15 +580,15 @@ class DebugOverlay:
                         "NO PLAN": ACCENT_RED}.get(monitor.status, ACCENT_AMBER)
         self._panel(surface, rect, "AUTOMATED PLANNING - STRIPS [Shift+F5]")
         self.text(surface, f"Status: {monitor.status}    Re-plan: {monitor.replan_count}",
-                  (rect.x + 8, rect.y + 25), status_color, self._font_small)
+                  (rect.x + 8, rect.y + 25), status_color, self._font_small, max_w=rect.w - 16)
         for i, (state, action) in enumerate(steps):
             color = {"DONE": ACCENT_GREEN, "ACTIVE": ACCENT_AMBER,
                      "PENDING": TEXT_SECONDARY}[state]
             mark = {"DONE": "[x]", "ACTIVE": "[>]", "PENDING": "[ ]"}[state]
             self.text(surface,
-                      f"{i + 1}. {mark} {action.name:<13} - {action.description[:20]}",
-                      (rect.x + 8, rect.y + 44 + 18 * i), color, self._font_mono)
+                      f"{i + 1}. {mark} {action.name:<13} - {action.description}",
+                      (rect.x + 8, rect.y + 44 + 18 * i), color, self._font_mono, max_w=rect.w - 16)
         if has_fail:
-            self.text(surface, f"Last failure: {monitor.last_failure[:42]}",
+            self.text(surface, f"Last failure: {monitor.last_failure}",
                       (rect.x + 8, rect.y + 44 + 18 * len(steps) + 2),
-                      ACCENT_AMBER, self._font_small)
+                      ACCENT_AMBER, self._font_small, max_w=rect.w - 16)

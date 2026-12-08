@@ -285,6 +285,128 @@ class TestUIKit(unittest.TestCase):
             self.assertEqual(src_fb, "pygame:default")
             self.assertGreaterEqual(f_fb.get_height(), 12)
 
+    def test_11_dynamic_300_char_strings_fit_within_card_and_overlay_bounds(self):
+        """String dinamis 300 karakter di Tab 0..4 dan DebugOverlay terpotong rapi di dalam batas kartu."""
+        from types import SimpleNamespace
+        from core.debug_overlay import DebugOverlay
+
+        long300 = "LONGTEXT_" + ("Wxyz1234_" * 34)
+        self.assertGreaterEqual(len(long300), 300)
+
+        panel = UnifiedPlannerPanel()
+        panel.visible = True
+        canvas = pygame.Surface((1024, 768), 0, 32)
+
+        # Monkeypatch _render_cached untuk memeriksa setiap blit teks tidak melampaui right edge panel
+        orig_render_cached = panel._render_cached
+        rendered_widths = []
+
+        def checked_render(font_obj, text_str, col):
+            surf = orig_render_cached(font_obj, text_str, col)
+            rendered_widths.append((panel.active_tab, text_str[:28], surf.get_width()))
+            self.assertLessEqual(
+                surf.get_width(), panel.rect.w - 16,
+                f"Tab {panel.active_tab} overflow kartu ({surf.get_width()}px > {panel.rect.w - 16}px): {text_str[:40]}"
+            )
+            return surf
+
+        panel._render_cached = checked_render
+
+        long_act = SimpleNamespace(name=long300, params=[long300, long300], cost=12.5)
+        fake_mon = SimpleNamespace(
+            current_plan=[long_act], current_step_idx=0, current_action=long_act,
+            consecutive_replans=2, last_state_diff=long300, last_nodes_expanded=99,
+            last_search_latency_ms=1.2,
+        )
+        fake_auto = SimpleNamespace(monitor=fake_mon, mode="AUTO", world_state=None)
+        fake_op = SimpleNamespace(name=long300)
+        fake_npc = SimpleNamespace(expression="working", current_location=long300, active_operator_queue=[fake_op])
+        fake_cm = SimpleNamespace(
+            belief=SimpleNamespace(prior_elite=0.2, posterior_elite=0.6, observations_count=2),
+            last_observation_desc=long300,
+            decide=lambda **kw: (
+                __import__("decision.combat_policy", fromlist=["CombatDecision"]).CombatDecision.ENGAGE,
+                {"eu_engage": 6.8, "eu_evade": -1.5, "eu_heal": -3.0, "p_win": 0.99},
+            ),
+        )
+        fake_trace = SimpleNamespace(
+            status="OK", latency_ms=12.3, error_count=0,
+            thought=long300, action=long300, args={"k": long300}, observation=long300,
+        )
+        fake_agent = SimpleNamespace(
+            mode_label="LLM", status="OK", error_count=0, traces=[fake_trace],
+            total_error_count=lambda: 0,
+            memory=SimpleNamespace(
+                short_term=SimpleNamespace(estimate_tokens=lambda: 120),
+                episodic=SimpleNamespace(events=[long300], lessons=[long300]),
+            ),
+        )
+        fake_task = SimpleNamespace(task_id="T1", title=long300, owner=long300, status="CLAIMED")
+        fake_msg = SimpleNamespace(sender="Pak Tani", recipient="Kang", content=long300, trusted=True)
+        fake_pw = SimpleNamespace(
+            round=1, max_rounds=5, active=True, history=[], betrayal_count=0,
+            cumulative_payoffs={"farmer": 6, "miller": 6},
+        )
+        fake_mas = SimpleNamespace(
+            selected_agent_name="Pak Tani",
+            agents={"Pak Tani": fake_agent},
+            guardrails=SimpleNamespace(blocked_count=0),
+            semantic_rag=SimpleNamespace(last_hits=[(long300, 0.99)]),
+            ledger=SimpleNamespace(locks={long300: "Pak Tani"}, tasks={"T1": fake_task}),
+            board=SimpleNamespace(recent_messages=lambda n=1: [fake_msg]),
+            price_war=fake_pw,
+            world_state=None,
+        )
+
+        for tab_idx in (0, 1, 2, 3, 4):
+            panel.active_tab = tab_idx
+            panel.draw(
+                canvas, autopilot=fake_auto, farmer=fake_npc, miller=fake_npc,
+                combat_model=fake_cm, mas_manager=fake_mas,
+            )
+        self.assertGreater(len(rendered_widths), 20)
+
+        # Periksa pula DebugOverlay dengan string 300 karakter tidak keluar rect tiap panel
+        overlay = DebugOverlay()
+        overlay.flags.update({"path": True, "csp": True, "local": True, "minimax": True, "plan": True})
+        orig_text = overlay.text
+
+        def checked_overlay_text(surf_arg, msg, pos, color=(0, 0, 0), font=None, max_w=None):
+            r = orig_text(surf_arg, msg, pos, color=color, font=font, max_w=max_w)
+            if max_w is not None:
+                self.assertLessEqual(r.w, max_w + 1, f"DebugOverlay overflow {r.w} > {max_w}: {str(msg)[:40]}")
+            return r
+
+        overlay.text = checked_overlay_text
+        long_game = SimpleNamespace(
+            state="EXPLORATION", camera=(0, 0), hero=SimpleNamespace(cell=(2, 2)),
+            monsters=[], boss=SimpleNamespace(alive=False, px=0, py=0), battle=None,
+            unified_panel=panel,
+            path_result=SimpleNamespace(
+                algorithm=long300, nodes_expanded=10, path=[(2, 2)],
+                found=True, open_set=set(), closed_set=set(),
+            ),
+            csp_report=SimpleNamespace(
+                ok_cells=[], bad_cells=[], constraints=[("C1", True, long300)],
+                energy_used=1, capacity=8,
+                violations=[SimpleNamespace(rule=long300, cell=(1, 1), message=long300)],
+            ),
+            placements=[], hover=None, hover_report_ok=True,
+            sa=SimpleNamespace(snapshot=SimpleNamespace(
+                running=False, finished=True, temp=1.0, current_score=1.0, best_score=2.0,
+                start_score=0.5, iteration=5, accepted=2, rejected=3, history=[],
+            )),
+            battle_ai=SimpleNamespace(
+                last_stats=SimpleNamespace(depth=3, nodes=5, pruned=1, best_value=0, alpha=-10, beta=10),
+                last_root_children=[(long300, 3, -10, 10)], last_tree=None,
+            ),
+            plan_monitor=SimpleNamespace(
+                status=long300, replan_count=1, last_failure=long300,
+                step_states=lambda: [("ACTIVE", SimpleNamespace(name=long300, description=long300))],
+            ),
+        )
+        overlay.draw(canvas, long_game)
+
 
 if __name__ == "__main__":
     unittest.main()
