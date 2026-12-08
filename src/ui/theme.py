@@ -47,6 +47,7 @@ FONT_SPECS: Dict[str, Tuple[str, int, bool]] = {
 
 _FONT_CACHE: Optional[Dict[str, pygame.font.Font]] = None
 _LOADED_FONT_PATHS: Dict[str, str] = {}
+_THEME_WARMED_UP: bool = False
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _REPO_FONTS_DIR = os.path.join(_REPO_ROOT, "assets", "fonts")
@@ -122,14 +123,18 @@ def get_theme_fonts() -> Dict[str, pygame.font.Font]:
 
 
 def warm_up_theme_fonts() -> Dict[str, pygame.font.Font]:
-    """Memanaskan cache font tema beserta glif ASCII umum saat startup."""
+    """Memanaskan cache font tema beserta glif ASCII umum satu kali per proses."""
+    global _THEME_WARMED_UP
     fonts = get_theme_fonts()
+    if _THEME_WARMED_UP:
+        return fonts
     sample = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,:;[]()|+-*/=<>%!"
     for f_obj in fonts.values():
         try:
             f_obj.render(sample, True, TEXT_PRIMARY)
         except Exception as exc:
             logger.warning("Gagal memanaskan glif font tema: %s", exc)
+    _THEME_WARMED_UP = True
     return fonts
 
 
