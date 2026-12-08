@@ -22,9 +22,9 @@ import os
 import random
 import re
 import statistics
+import subprocess
 import sys
 import tempfile
-import time
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -43,6 +43,37 @@ from llm.worker import AsyncLLMWorker
 from llm.memory import SemanticRAG, _tokenize
 from multiagent.negotiation import PriceWarGame
 from multiagent.coordinator import VillageMASManager
+
+
+def _git_metadata() -> Dict[str, str]:
+    """Mengambil hash commit pendek dan status dirty ('ya'/'tidak') untuk metadata run."""
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    commit_hash = "unknown"
+    dirty_status = "tidak"
+    try:
+        res_h = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if res_h.returncode == 0 and res_h.stdout.strip():
+            commit_hash = res_h.stdout.strip()
+        res_s = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if res_s.returncode == 0:
+            dirty_status = "ya" if res_s.stdout.strip() else "tidak"
+    except Exception:
+        pass
+    return {"git_commit": commit_hash, "git_dirty": dirty_status}
 
 
 def _prepare_festival_world() -> WorldState:
@@ -428,7 +459,7 @@ def _summarize(runs: List[Dict[str, Any]], keys: List[str]) -> Dict[str, Dict[st
     return {k: _stats([float(r.get(k, 0.0)) for r in runs]) for k in keys}
 
 
-def run_evaluation(n_runs: int = 10) -> Dict[str, Any]:
+def run_evaluation(n_runs: int = 10, out_dir: Optional[str] = None) -> Dict[str, Any]:
     domain = parse_htn_file("data/planning/npc.htn")
     keys = [
         "success", "completion_sim_sec", "llm_calls", "decision_calls", "retry_calls",
@@ -504,8 +535,11 @@ def run_evaluation(n_runs: int = 10) -> Dict[str, Any]:
             "delta_sweep": PriceWarGame.delta_sweep(),
         }
         rag_ablation = _run_rag_ablation()
+        git_meta = _git_metadata()
 
         results: Dict[str, Any] = {
+            "git_commit": git_meta["git_commit"],
+            "git_dirty": git_meta["git_dirty"],
             "provider_mode": "mock (tokens: n/a; latency: modeled 180-320ms/call)",
             "n_runs_per_condition": n_runs,
             "normal_festival_benchmark": {
@@ -533,7 +567,7 @@ def run_evaluation(n_runs: int = 10) -> Dict[str, Any]:
             },
         }
 
-    out_dir = os.path.join("docs", "report_data")
+    out_dir = out_dir or os.path.join("docs", "report_data")
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, "eval_llm_mas_results.json")
     with open(out_path, "w", encoding="utf-8") as f:
@@ -915,9 +949,12 @@ def run_real_llm_capture(
 
     replay_info = _verify_replay_from_trace(trace_out, pd_rounds=pd_rounds, cfg=cfg)
     replay_cmd = f"LLM_REPLAY_PATH={trace_out} PYTHONPATH=src python3 src/main.py --demo-mas"
+    git_meta = _git_metadata()
 
     summary = {
         "run_id": rid,
+        "git_commit": git_meta["git_commit"],
+        "git_dirty": git_meta["git_dirty"],
         "provider": prov,
         "model": cfg.get("model"),
         "n_runs": n_runs,

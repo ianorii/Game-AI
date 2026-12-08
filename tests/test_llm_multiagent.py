@@ -1506,6 +1506,47 @@ class TestLLMAgentAndMultiAgent(unittest.TestCase):
         finally:
             htn._BUBBLE_SURFACE_CACHE.clear()
 
+    def test_33_eval_llm_mas_includes_git_metadata(self):
+        """Batch 10 Step 6: JSON hasil eval_llm_mas.py (mock & real-llm) mencatat git_commit pendek & git_dirty."""
+        import importlib.util
+        import tempfile
+        import subprocess
+        from unittest import mock
+
+        mod_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tools", "eval_llm_mas.py"))
+        spec = importlib.util.spec_from_file_location("eval_llm_mas_meta", mod_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        meta = mod._git_metadata()
+        self.assertIn("git_commit", meta)
+        self.assertIn("git_dirty", meta)
+        self.assertTrue(len(meta["git_commit"]) >= 6 and meta["git_commit"] != "unknown")
+        self.assertIn(meta["git_dirty"], ("ya", "tidak"))
+
+        # Uji helper saat working tree bersih vs dirty melalui subprocess.run mock
+        clean_hash = mock.Mock(returncode=0, stdout="9931284\n")
+        clean_stat = mock.Mock(returncode=0, stdout="")
+        dirty_stat = mock.Mock(returncode=0, stdout=" M src/main.py\n")
+        with mock.patch.object(subprocess, "run", side_effect=[clean_hash, clean_stat]):
+            m_clean = mod._git_metadata()
+            self.assertEqual(m_clean, {"git_commit": "9931284", "git_dirty": "tidak"})
+        with mock.patch.object(subprocess, "run", side_effect=[clean_hash, dirty_stat]):
+            m_dirty = mod._git_metadata()
+            self.assertEqual(m_dirty, {"git_commit": "9931284", "git_dirty": "ya"})
+
+        # Verifikasi integrasi ke ringkasan mock dengan N=1 cepat di tmpdir
+        with tempfile.TemporaryDirectory() as tmp:
+            res = mod.run_evaluation(n_runs=1, out_dir=tmp)
+            self.assertEqual(res["git_commit"], meta["git_commit"])
+            self.assertIn(res["git_dirty"], ("ya", "tidak"))
+            saved_path = os.path.join(tmp, "eval_llm_mas_results.json")
+            self.assertTrue(os.path.exists(saved_path))
+            with open(saved_path, "r", encoding="utf-8") as f:
+                payload = json.load(f)
+            self.assertEqual(payload["git_commit"], res["git_commit"])
+            self.assertEqual(payload["git_dirty"], res["git_dirty"])
+
 
 if __name__ == "__main__":
     unittest.main()
