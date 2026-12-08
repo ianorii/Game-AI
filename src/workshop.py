@@ -166,9 +166,17 @@ class WorkshopUI:
         return True, None
 
     def draw(self, screen: pygame.Surface, world_state: Any):
-        """Merender jendela modal bengkel tempa dan crafting."""
+        """Merender jendela modal bengkel tempa dan crafting dengan LiteUI 9-slice."""
         if not self.is_open:
             return
+        from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
+
+        kit = get_ui_kit()
+        ink_dark = (22, 22, 30)
+        ink_sub = (48, 40, 34)
+        ink_green = (14, 78, 30)
+        ink_red = (132, 16, 16)
+        ink_warn = (146, 64, 14)
 
         inv = getattr(world_state, "inventory", None)
         equipped = getattr(inv, "equipped", {}) if inv else {}
@@ -181,125 +189,109 @@ class WorkshopUI:
         dimmer.fill((0, 0, 0, 160))
         screen.blit(dimmer, (0, 0))
 
-        # Panel Utama
-        pygame.draw.rect(screen, (34, 34, 56), self.modal_rect, border_radius=10)
-        pygame.draw.rect(screen, config.GOLD, self.modal_rect, 2, border_radius=10)
+        # Panel Utama & Header Bar LiteUI
+        draw_panel_9slice(screen, self.modal_rect, "Panel.png", scale=2, kit=kit)
+        hdr_r = pygame.Rect(self.modal_rect.x + 16, self.modal_rect.y + 12, self.modal_rect.w - 32, 48)
+        draw_panel_9slice(screen, hdr_r, "Title Panel 2.png", scale=1, kit=kit)
 
-        # Header Title & Close Button
         title_txt = self.font_title.render("BENGKEL TEMPA & PERLENGKAPAN", True, config.GOLD)
-        screen.blit(title_txt, (self.modal_rect.x + 24, self.modal_rect.y + 16))
-        sub_txt = self.font_xs.render("Tempa Kunci Segel, Racik Ramuan, & Pasang Perlengkapan Tempur", True, (160, 175, 200))
-        screen.blit(sub_txt, (self.modal_rect.x + 24, self.modal_rect.y + 40))
+        screen.blit(title_txt, (hdr_r.x + 12, hdr_r.y + 6))
+        sub_txt = self.font_xs.render("Tempa Kunci Segel, Racik Ramuan, & Pasang Perlengkapan Tempur", True, (226, 232, 240))
+        screen.blit(sub_txt, (hdr_r.x + 12, hdr_r.y + 28))
 
         # Close [X] Button
-        pygame.draw.rect(screen, (54, 40, 50), self.close_btn_rect, border_radius=4)
-        pygame.draw.rect(screen, (220, 100, 100), self.close_btn_rect, 1, border_radius=4)
-        x_surf = self.font_body.render("X", True, (240, 140, 140))
+        draw_panel_9slice(screen, self.close_btn_rect, "Red Desc Frame.png", scale=1, kit=kit)
+        x_surf = self.font_body.render("X", True, ink_red)
         screen.blit(x_surf, x_surf.get_rect(center=self.close_btn_rect.center))
 
-        # Koin Hero di pojok kanan atas
+        # Koin Hero di header
         coins = getattr(world_state, "coins", 0)
         coin_icon = get_asset_catalog().get_generated_icon("coin", scale=1)
-        cx = self.modal_rect.right - 150
-        cy = self.modal_rect.y + 18
+        cx = self.close_btn_rect.left - 115
+        cy = hdr_r.y + 8
         screen.blit(coin_icon, (cx, cy))
         screen.blit(self.font_body.render(f": {coins} Koin", True, config.GOLD), (cx + 20, cy))
 
         # ======================================================================
         # CARD 1: PASANG PERLENGKAPAN TEMPUR (GEAR)
         # ======================================================================
-        pygame.draw.rect(screen, (44, 48, 72), self.card_gear_rect, border_radius=8)
-        pygame.draw.rect(screen, (80, 180, 240) if is_equipped else (240, 180, 60), self.card_gear_rect, 1, border_radius=8)
-
+        draw_panel_9slice(screen, self.card_gear_rect, "Tooltips Panel.png", scale=1, kit=kit)
         sw_icon = get_asset_catalog().get_generated_icon("sword", scale=1)
-        screen.blit(sw_icon, (self.card_gear_rect.x + 14, self.card_gear_rect.y + 18))
-        screen.blit(self.font_card_title.render("[1] Pasang Gear (Loadout Tempur)", True, (255, 255, 255)), (self.card_gear_rect.x + 40, self.card_gear_rect.y + 16))
+        draw_slot(screen, pygame.Rect(self.card_gear_rect.x + 10, self.card_gear_rect.y + 14, 28, 28), icon=sw_icon, scale=1, kit=kit)
+        screen.blit(self.font_card_title.render("[1] Pasang Gear (Loadout Tempur)", True, ink_dark), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 14))
 
         if is_equipped:
             eq_desc = f"Terpasang: {curr_weapon} (Senjata) + {curr_armor} (Zirah)"
-            eq_col = (130, 245, 170)
+            eq_col = ink_green
         else:
             eq_desc = f"Tersedia di Tas: {curr_weapon} & {curr_armor} (Belum Terpasang)"
-            eq_col = (255, 200, 100)
-        screen.blit(self.font_body.render(eq_desc, True, eq_col), (self.card_gear_rect.x + 40, self.card_gear_rect.y + 40))
-        screen.blit(self.font_xs.render("Wajib dipasang sebelum ekspedisi tempur menghadapi boss", True, (160, 175, 195)), (self.card_gear_rect.x + 40, self.card_gear_rect.y + 64))
+            eq_col = ink_warn
+        screen.blit(self.font_body.render(eq_desc, True, eq_col), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 39))
+        screen.blit(self.font_xs.render("Wajib dipasang sebelum ekspedisi tempur menghadapi boss", True, ink_sub), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 62))
 
-        # Tombol Card 1
-        btn_g_bg = (24, 70, 40) if is_equipped else (30, 80, 120)
-        btn_g_border = (70, 220, 130) if is_equipped else (100, 200, 255)
         btn_g_txt = "[PASANG ULANG]" if is_equipped else "[PASANG GEAR]"
-        pygame.draw.rect(screen, btn_g_bg, self.btn_gear_rect, border_radius=6)
-        pygame.draw.rect(screen, btn_g_border, self.btn_gear_rect, 1, border_radius=6)
-        bg_t = self.font_btn.render(btn_g_txt, True, btn_g_border)
+        draw_panel_9slice(screen, self.btn_gear_rect, "Big Wood 2 Btn.png", scale=1, kit=kit)
+        bg_t = self.font_btn.render(btn_g_txt, True, ink_green if is_equipped else (16, 48, 118))
         screen.blit(bg_t, bg_t.get_rect(center=self.btn_gear_rect.center))
 
         # ======================================================================
         # CARD 2: TEMPA KUNCI SEGEL BOS
         # ======================================================================
-        pygame.draw.rect(screen, (44, 48, 72), self.card_key_rect, border_radius=8)
         wood_c = inv.get_item_count("wood") if inv else 0
         rock_c = inv.get_item_count("rock") if inv else 0
         has_key = inv.has_item("key", 1) or inv.has_item("gate_key", 1) if inv else False
         gate_open = getattr(getattr(world_state, "gate", None), "is_open", False)
         can_craft_key = (wood_c >= 1 and rock_c >= 1 and not has_key and not gate_open)
 
-        pygame.draw.rect(screen, (70, 220, 130) if can_craft_key else (70, 75, 110), self.card_key_rect, 1, border_radius=8)
+        draw_panel_9slice(screen, self.card_key_rect, "Tooltips Panel.png", scale=1, kit=kit)
         hm_icon = get_asset_catalog().get_generated_icon("hammer", scale=1)
-        screen.blit(hm_icon, (self.card_key_rect.x + 14, self.card_key_rect.y + 18))
-        screen.blit(self.font_card_title.render("[2] Tempa Kunci Segel Bos", True, (255, 255, 255)), (self.card_key_rect.x + 40, self.card_key_rect.y + 16))
+        draw_slot(screen, pygame.Rect(self.card_key_rect.x + 10, self.card_key_rect.y + 14, 28, 28), icon=hm_icon, scale=1, kit=kit)
+        screen.blit(self.font_card_title.render("[2] Tempa Kunci Segel Bos", True, ink_dark), (self.card_key_rect.x + 44, self.card_key_rect.y + 14))
 
         if has_key or gate_open:
             k_desc = "Kunci Segel sudah siap / Gerbang Reruntuhan telah terbuka!"
-            k_col = (130, 245, 170)
+            k_col = ink_green
         else:
             k_desc = f"Bahan: 1x Kayu ({wood_c}/1) + 1x Batu ({rock_c}/1)"
-            k_col = (130, 245, 170) if (wood_c >= 1 and rock_c >= 1) else (255, 140, 140)
-        screen.blit(self.font_body.render(k_desc, True, k_col), (self.card_key_rect.x + 40, self.card_key_rect.y + 40))
-        screen.blit(self.font_xs.render("Dibutuhkan untuk membuka gerbang batu Reruntuhan Obsidian", True, (160, 175, 195)), (self.card_key_rect.x + 40, self.card_key_rect.y + 64))
+            k_col = ink_green if (wood_c >= 1 and rock_c >= 1) else ink_red
+        screen.blit(self.font_body.render(k_desc, True, k_col), (self.card_key_rect.x + 44, self.card_key_rect.y + 39))
+        screen.blit(self.font_xs.render("Dibutuhkan untuk membuka gerbang batu Reruntuhan Obsidian", True, ink_sub), (self.card_key_rect.x + 44, self.card_key_rect.y + 62))
 
-        # Tombol Card 2
-        btn_k_bg = (30, 70, 45) if can_craft_key else (35, 38, 52)
-        btn_k_border = (70, 220, 130) if can_craft_key else (80, 85, 105)
         btn_k_txt = "[SUDAH ADA]" if (has_key or gate_open) else ("[TEMPA KUNCI]" if can_craft_key else "[BAHAN KURANG]")
-        pygame.draw.rect(screen, btn_k_bg, self.btn_key_rect, border_radius=6)
-        pygame.draw.rect(screen, btn_k_border, self.btn_key_rect, 1, border_radius=6)
-        bk_t = self.font_btn.render(btn_k_txt, True, btn_k_border)
+        draw_panel_9slice(screen, self.btn_key_rect, "Big Wood 2 Btn.png" if can_craft_key else "Big Dark Btn.png", scale=1, kit=kit)
+        bk_t = self.font_btn.render(btn_k_txt, True, ink_green if can_craft_key else (218, 210, 198))
         screen.blit(bk_t, bk_t.get_rect(center=self.btn_key_rect.center))
 
         # ======================================================================
         # CARD 3: RACIK HEALTH POTION
         # ======================================================================
-        pygame.draw.rect(screen, (44, 48, 72), self.card_potion_rect, border_radius=8)
         radish_c = inv.get_item_count("radish") if inv else 0
         bottle_c = inv.get_item_count("bottle_empty") if inv else 0
         potion_c = inv.get_item_count("potion_red") if inv else 0
         can_craft_potion = (radish_c >= 1 and bottle_c >= 1)
 
-        pygame.draw.rect(screen, (70, 220, 130) if can_craft_potion else (70, 75, 110), self.card_potion_rect, 1, border_radius=8)
+        draw_panel_9slice(screen, self.card_potion_rect, "Tooltips Panel.png", scale=1, kit=kit)
         pt_icon = get_asset_catalog().get_generated_icon("sandtimer", scale=1)
-        screen.blit(pt_icon, (self.card_potion_rect.x + 14, self.card_potion_rect.y + 18))
-        screen.blit(self.font_card_title.render("[3] Racik Health Potion", True, (255, 255, 255)), (self.card_potion_rect.x + 40, self.card_potion_rect.y + 16))
+        draw_slot(screen, pygame.Rect(self.card_potion_rect.x + 10, self.card_potion_rect.y + 14, 28, 28), icon=pt_icon, scale=1, kit=kit)
+        screen.blit(self.font_card_title.render("[3] Racik Health Potion", True, ink_dark), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 14))
 
         p_desc = f"Bahan: 1x Lobak ({radish_c}/1) + 1x Botol Kosong ({bottle_c}/1) | Potion di Tas: {potion_c}"
-        p_col = (130, 245, 170) if can_craft_potion else (255, 140, 140)
-        screen.blit(self.font_body.render(p_desc, True, p_col), (self.card_potion_rect.x + 40, self.card_potion_rect.y + 40))
-        screen.blit(self.font_xs.render("Memulihkan HP hero saat bertarung melawan musuh atau boss", True, (160, 175, 195)), (self.card_potion_rect.x + 40, self.card_potion_rect.y + 64))
+        p_col = ink_green if can_craft_potion else ink_red
+        screen.blit(self.font_body.render(p_desc, True, p_col), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 39))
+        screen.blit(self.font_xs.render("Memulihkan HP hero saat bertarung melawan musuh atau boss", True, ink_sub), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 62))
 
-        # Tombol Card 3
-        btn_p_bg = (30, 70, 45) if can_craft_potion else (35, 38, 52)
-        btn_p_border = (70, 220, 130) if can_craft_potion else (80, 85, 105)
         btn_p_txt = "[RACIK POTION]" if can_craft_potion else "[BAHAN KURANG]"
-        pygame.draw.rect(screen, btn_p_bg, self.btn_potion_rect, border_radius=6)
-        pygame.draw.rect(screen, btn_p_border, self.btn_potion_rect, 1, border_radius=6)
-        bp_t = self.font_btn.render(btn_p_txt, True, btn_p_border)
+        draw_panel_9slice(screen, self.btn_potion_rect, "Big Wood 2 Btn.png" if can_craft_potion else "Big Dark Btn.png", scale=1, kit=kit)
+        bp_t = self.font_btn.render(btn_p_txt, True, ink_green if can_craft_potion else (218, 210, 198))
         screen.blit(bp_t, bp_t.get_rect(center=self.btn_potion_rect.center))
 
         # ======================================================================
         # FOOTER: STATUS PESAN & PETUNJUK
         # ======================================================================
-        msg_s = self.font_body.render(self.status_msg, True, self.status_color)
+        msg_col = (16, 48, 118) if self.status_color in (config.WHITE, config.CYAN, (200, 220, 240), (100, 220, 255)) else self.status_color
+        msg_s = self.font_body.render(self.status_msg, True, msg_col)
         screen.blit(msg_s, (self.modal_rect.x + 24, self.modal_rect.bottom - 42))
 
-        hint_s = self.font_xs.render("Gunakan tombol [1..3] atau Klik Mouse · Tekan [E] atau [ESC] untuk Tutup", True, (160, 175, 200))
+        hint_s = self.font_xs.render("Gunakan tombol [1..3] atau Klik Mouse · Tekan [E] atau [ESC] untuk Tutup", True, ink_sub)
         screen.blit(hint_s, (self.modal_rect.x + 24, self.modal_rect.bottom - 22))
 

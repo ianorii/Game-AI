@@ -22,10 +22,19 @@ DEFAULT_NINE_SLICE_MARGINS: Dict[str, Tuple[int, int, int, int]] = {
     "Panel 2.png": (10, 10, 10, 10),
     "Title Panel 2.png": (6, 4, 6, 4),
     "Title Panel 1.png": (6, 5, 6, 4),
-    "Tooltips Panel.png": (8, 8, 8, 8),
+    "Tooltips Panel.png": (6, 6, 6, 6),
     "Dialog Panel.png": (8, 8, 8, 8),
+    "Blue Desc Frame.png": (3, 3, 3, 3),
+    "Gold Desc Frame.png": (3, 3, 3, 3),
+    "Red Desc Frame.png": (3, 3, 3, 3),
     "Slot.png": (3, 3, 3, 3),
     "Slot 2.png": (3, 3, 3, 3),
+    "Btn Frame.png": (3, 3, 3, 3),
+    "Big Dark Btn.png": (4, 4, 4, 4),
+    "Big Wood 1 Btn.png": (4, 4, 4, 4),
+    "Big Wood 2 Btn.png": (4, 4, 4, 4),
+    "Input Field 1.png": (5, 4, 5, 4),
+    "Checkbox Btn Frame.png": (2, 2, 2, 2),
     "Progress Frame.png": (4, 2, 4, 2),
     "Bar Frame.png": (2, 1, 2, 1),
     "Tab Btn 1.png": (4, 4, 4, 4),
@@ -166,20 +175,41 @@ class UIKit:
         """Memanaskan cache sprite LiteUI & ukuran 9-slice umum saat startup sebelum loop utama."""
         for raw_name in (
             "Panel.png",
+            "Panel 2.png",
+            "Title Panel 1.png",
             "Title Panel 2.png",
+            "Tooltips Panel.png",
+            "Blue Desc Frame.png",
+            "Gold Desc Frame.png",
+            "Red Desc Frame.png",
+            "Big Dark Btn.png",
+            "Big Wood 1 Btn.png",
+            "Big Wood 2 Btn.png",
+            "Btn Frame.png",
+            "Checkbox Btn Frame.png",
+            "Check Mark.png",
             "Slot.png",
+            "Slot 2.png",
             "Progress Frame.png",
             "Progress Bar.png",
+            "Bar Frame.png",
+            "HP Bar.png",
+            "MGC Bar.png",
             "Toggle On.png",
             "Toggle Off.png",
         ):
             self._load_raw(raw_name)
-        for sz in ((418, 532), (398, 84), (398, 64), (398, 109), (398, 104), (398, 38), (382, 20), (204, 30), (188, 30)):
+        for sz in ((418, 532), (398, 98), (398, 108), (398, 178), (398, 84), (398, 64), (398, 109), (398, 104), (398, 38), (382, 20), (204, 30), (188, 30)):
             self.get_nine_slice("Panel.png", sz, scale=1)
+            self.get_nine_slice("Panel 2.png", sz, scale=1)
             self.get_nine_slice("Title Panel 2.png", sz, scale=1)
+        self.get_nine_slice("Title Panel 1.png", (402, 22), scale=1)
         self.get_nine_slice("Slot.png", (16, 16), scale=1)
+        self.get_nine_slice("Slot 2.png", (122, 42), scale=1)
+        self.get_nine_slice("Tooltips Panel.png", (378, 98), scale=1)
         self.get_scaled("Toggle On.png", scale=2)
         self.get_scaled("Toggle Off.png", scale=2)
+        self.get_scaled("Check Mark.png", size=(10, 8), scale=2)
 
 
 _DEFAULT_KIT: Optional[UIKit] = None
@@ -267,4 +297,24 @@ def draw_slot(
         ix = r.x + (r.w - icon.get_width()) // 2
         iy = r.y + (r.h - icon.get_height()) // 2
         surface.blit(icon, (ix, iy))
+    return r
+
+
+def draw_checkbox(
+    surface: pygame.Surface,
+    pos: Tuple[int, int],
+    checked: bool,
+    size: int = 14,
+    kit: Optional[UIKit] = None,
+) -> pygame.Rect:
+    """Gambar Checkbox Btn Frame.png dan Check Mark.png saat checked=True."""
+    ui_kit = kit or get_ui_kit()
+    box_size = max(8, int(size))
+    r = pygame.Rect(int(pos[0]), int(pos[1]), box_size, box_size)
+    draw_panel_9slice(surface, r, name="Checkbox Btn Frame.png", scale=1, kit=ui_kit)
+    if checked:
+        mw = max(6, box_size - 4)
+        mh = max(5, int(round(mw * 0.8)))
+        mark = ui_kit.get_scaled("Check Mark.png", size=(mw, mh), scale=1)
+        surface.blit(mark, (r.x + (r.w - mark.get_width()) // 2, r.y + (r.h - mark.get_height()) // 2))
     return r

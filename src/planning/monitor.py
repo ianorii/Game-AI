@@ -228,8 +228,12 @@ class PlanMonitor:
             self.trigger_replan(hero=hero, game_map=game_map)
         if hasattr(self.world_state, "gate"):
             self.world_state.gate.is_open = False
-        if hasattr(self.world_state, "inventory") and self.world_state.inventory.has_item("gate_key", 1):
-            self.world_state.inventory.items["gate_key"] = 0
+        inv = getattr(self.world_state, "inventory", None)
+        if inv is not None and inv.has_item("gate_key", 1):
+            if hasattr(inv, "remove_item") and hasattr(inv, "get_item_count"):
+                inv.remove_item("gate_key", inv.get_item_count("gate_key"))
+            elif hasattr(inv, "items"):
+                inv.items["gate_key"] = 0
         return self.trigger_replan(hero=hero, game_map=game_map, trigger_reason=reason)
 
     def advance_step(self):

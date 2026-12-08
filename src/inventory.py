@@ -37,6 +37,7 @@ ITEM_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     "bottle_empty": {"name": "Botol Kosong", "category": "material", "max_stack": 99, "icon_type": "gen", "icon_param": "bottle_empty", "desc": "Botol kaca kosong untuk meracik ramuan."},
     "potion_red": {"name": "Health Potion", "category": "consumable", "max_stack": 99, "icon_type": "gen", "icon_param": "potion_red", "desc": "Ramuan pemulih 30 HP di pertempuran boss."},
     "key": {"name": "Kunci Gerbang", "category": "key", "max_stack": 1, "icon_type": "gen", "icon_param": "key", "desc": "Kunci besi pembuka gerbang menuju sarang Boss."},
+    "gate_key": {"name": "Kunci Gerbang", "category": "key", "max_stack": 1, "icon_type": "gen", "icon_param": "key", "desc": "Kunci besi pembuka gerbang menuju sarang Boss."},
 
     # Perlengkapan Tempur (CSP Loadout Domain)
     "Pedang Biasa": {"name": "Pedang Biasa", "category": "weapon", "max_stack": 1, "icon_type": "ui", "icon_param": "sword.png", "desc": "Pedang standar seimbang (+0 DMG)."},
@@ -232,33 +233,37 @@ class InventoryUI:
     def draw(self, screen: pygame.Surface, inventory: Inventory, coins: int = 0):
         if not self.is_open:
             return
+        from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
+
+        kit = get_ui_kit()
 
         # Latar belakang gelap semi-transparan (dimmer)
         dimmer = pygame.Surface((1024, 768), pygame.SRCALPHA)
         dimmer.fill((0, 0, 0, 160))
         screen.blit(dimmer, (0, 0))
 
-        # Kotak Modal Inventori
-        pygame.draw.rect(screen, (36, 36, 60), self.modal_rect, border_radius=8)
-        pygame.draw.rect(screen, config.GOLD, self.modal_rect, 2, border_radius=8)
+        # Kotak Modal Inventori (LiteUI Panel.png + Title Panel 2.png)
+        draw_panel_9slice(screen, self.modal_rect, "Panel.png", scale=2, kit=kit)
+        hdr_rect = pygame.Rect(self.modal_rect.x + 16, self.modal_rect.y + 12, self.modal_rect.w - 32, 34)
+        draw_panel_9slice(screen, hdr_rect, "Title Panel 2.png", scale=1, kit=kit)
 
         # Header Title
         title_surf = self.font_title.render("INVENTORI TAS HERO", True, config.GOLD)
-        screen.blit(title_surf, (self.modal_rect.x + 24, self.modal_rect.y + 20))
+        screen.blit(title_surf, (hdr_rect.x + 12, hdr_rect.y + 7))
 
         # Indikator Koin
         coin_icon = get_asset_catalog().get_generated_icon("coin", scale=1)
-        cx = self.modal_rect.right - 140
-        cy = self.modal_rect.y + 22
+        cx = hdr_rect.right - 205
+        cy = hdr_rect.y + 9
         screen.blit(coin_icon, (cx, cy))
         coin_txt = self.font_body.render(f": {coins} Koin", True, config.GOLD)
         screen.blit(coin_txt, (cx + 20, cy))
 
         # Close hint
-        close_txt = self.font_num.render("[I / ESC] Tutup", True, (180, 180, 180))
-        screen.blit(close_txt, (self.modal_rect.right - 90, self.modal_rect.y + 6))
+        close_txt = self.font_num.render("[I / ESC] Tutup", True, (226, 232, 240))
+        screen.blit(close_txt, (hdr_rect.right - close_txt.get_width() - 10, hdr_rect.y + 10))
 
-        # Render 12 Slot Grid (4 kolom x 3 baris)
+        # Render 12 Slot Grid (4 kolom x 3 baris) dengan aset Slot.png
         for idx in range(inventory.max_slots):
             r = idx // self.grid_cols
             c = idx % self.grid_cols
@@ -266,44 +271,37 @@ class InventoryUI:
             sy = self.grid_start_y + r * (self.slot_size + self.slot_pad)
             slot_rect = pygame.Rect(sx, sy, self.slot_size, self.slot_size)
 
-            # Slot background disc
-            bg_color = (55, 55, 85) if self.hover_slot == idx else (45, 45, 70)
-            pygame.draw.rect(screen, bg_color, slot_rect, border_radius=6)
-            border_col = config.CYAN if self.hover_slot == idx else (75, 75, 110)
-            pygame.draw.rect(screen, border_col, slot_rect, 1, border_radius=6)
-
-            # Gambar Item
             slot = inventory.slots[idx]
-            if slot is not None:
-                icon = self._render_item_icon(slot.item_id, scale=2)
-                ix = sx + (self.slot_size - icon.get_width()) // 2
-                iy = sy + (self.slot_size - icon.get_height()) // 2
-                screen.blit(icon, (ix, iy))
+            icon = self._render_item_icon(slot.item_id, scale=2) if slot is not None else None
+            if self.hover_slot == idx:
+                draw_panel_9slice(screen, slot_rect, "Gold Desc Frame.png", scale=1, kit=kit)
+                if icon is not None:
+                    screen.blit(icon, (sx + (self.slot_size - icon.get_width()) // 2, sy + (self.slot_size - icon.get_height()) // 2))
+            else:
+                draw_slot(screen, slot_rect, icon=icon, scale=2, kit=kit)
 
-                # Jumlah tumpukan (jika > 1)
-                if slot.count > 1:
-                    num_surf = self.font_num.render(str(slot.count), True, config.WHITE)
-                    screen.blit(num_surf, (sx + self.slot_size - num_surf.get_width() - 4,
-                                           sy + self.slot_size - num_surf.get_height() - 2))
+            if slot is not None and slot.count > 1:
+                num_surf = self.font_num.render(str(slot.count), True, (255, 250, 230))
+                screen.blit(num_surf, (sx + self.slot_size - num_surf.get_width() - 5,
+                                       sy + self.slot_size - num_surf.get_height() - 3))
 
-        # Footer Description Box jika ada slot yang di-hover
+        # Footer Description Box (Tooltips Panel.png)
         desc_rect = pygame.Rect(self.modal_rect.x + 24, self.modal_rect.bottom - 80, self.modal_rect.w - 48, 64)
-        pygame.draw.rect(screen, (28, 28, 45), desc_rect, border_radius=4)
-        pygame.draw.rect(screen, (60, 60, 90), desc_rect, 1, border_radius=4)
+        draw_panel_9slice(screen, desc_rect, "Tooltips Panel.png", scale=1, kit=kit)
 
         if self.hover_slot is not None and self.hover_slot < len(inventory.slots):
             slot = inventory.slots[self.hover_slot]
             if slot is not None:
                 defn = ITEM_DEFINITIONS.get(slot.item_id, {})
-                d_name = self.font_body.render(f"{slot.name} ({slot.category.upper()})", True, config.CYAN)
-                d_desc = self.font_num.render(defn.get("desc", ""), True, (220, 220, 220))
-                d_cnt = self.font_num.render(f"Jumlah tersimpan: {slot.count} / {slot.max_stack}", True, config.GOLD)
-                screen.blit(d_name, (desc_rect.x + 10, desc_rect.y + 8))
-                screen.blit(d_desc, (desc_rect.x + 10, desc_rect.y + 26))
-                screen.blit(d_cnt, (desc_rect.x + 10, desc_rect.y + 44))
+                d_name = self.font_body.render(f"{slot.name} ({slot.category.upper()})", True, (16, 48, 118))
+                d_desc = self.font_num.render(defn.get("desc", ""), True, (22, 22, 30))
+                d_cnt = self.font_num.render(f"Jumlah tersimpan: {slot.count} / {slot.max_stack}", True, (120, 48, 8))
+                screen.blit(d_name, (desc_rect.x + 12, desc_rect.y + 7))
+                screen.blit(d_desc, (desc_rect.x + 12, desc_rect.y + 26))
+                screen.blit(d_cnt, (desc_rect.x + 12, desc_rect.y + 44))
             else:
-                empty_txt = self.font_num.render(f"Slot #{self.hover_slot + 1}: Kosong", True, (140, 140, 140))
-                screen.blit(empty_txt, (desc_rect.x + 10, desc_rect.y + 24))
+                empty_txt = self.font_num.render(f"Slot #{self.hover_slot + 1}: Kosong", True, (48, 40, 34))
+                screen.blit(empty_txt, (desc_rect.x + 12, desc_rect.y + 24))
         else:
-            hint_txt = self.font_num.render("Arahkan kursor ke slot item untuk melihat rincian informasi.", True, (140, 140, 140))
-            screen.blit(hint_txt, (desc_rect.x + 10, desc_rect.y + 24))
+            hint_txt = self.font_num.render("Arahkan kursor ke slot item untuk melihat rincian informasi.", True, (48, 40, 34))
+            screen.blit(hint_txt, (desc_rect.x + 12, desc_rect.y + 24))

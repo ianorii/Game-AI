@@ -336,38 +336,41 @@ class ShopUI:
     def draw(self, screen: pygame.Surface, shop: Shop, inventory: Inventory, coins: int):
         if not self.is_open:
             return
+        from ui.kit import draw_panel_9slice, get_ui_kit
+
+        kit = get_ui_kit()
+        ink_dark = (22, 22, 30)
+        ink_sub = (48, 40, 34)
+        ink_gold = (120, 48, 8)
 
         dimmer = pygame.Surface((1024, 768), pygame.SRCALPHA)
         dimmer.fill((0, 0, 0, 160))
         screen.blit(dimmer, (0, 0))
 
-        # Panel Utama
-        pygame.draw.rect(screen, (34, 34, 56), self.modal_rect, border_radius=8)
-        pygame.draw.rect(screen, config.GOLD, self.modal_rect, 2, border_radius=8)
+        # Panel Utama (LiteUI Panel.png + Title Panel 2.png)
+        draw_panel_9slice(screen, self.modal_rect, "Panel.png", scale=2, kit=kit)
+        hdr_r = pygame.Rect(self.modal_rect.x + 16, self.modal_rect.y + 12, self.modal_rect.w - 32, 34)
+        draw_panel_9slice(screen, hdr_r, "Title Panel 2.png", scale=1, kit=kit)
 
         # Header Title
         title_txt = self.font_title.render("TOKO DESA SUNNYSIDE", True, config.GOLD)
-        screen.blit(title_txt, (self.modal_rect.x + 24, self.modal_rect.y + 18))
+        screen.blit(title_txt, (hdr_r.x + 12, hdr_r.y + 6))
 
         # Koin Hero
         coin_icon = get_asset_catalog().get_generated_icon("coin", scale=1)
-        cx = self.modal_rect.right - 140
-        cy = self.modal_rect.y + 20
+        cx = hdr_r.right - 135
+        cy = hdr_r.y + 9
         screen.blit(coin_icon, (cx, cy))
         screen.blit(self.font_body.render(f": {coins} Koin", True, config.GOLD), (cx + 20, cy))
 
-        # Tabs: BELI vs JUAL
-        buy_col = (60, 60, 95) if self.active_tab == "BUY" else (40, 40, 65)
-        sell_col = (60, 60, 95) if self.active_tab == "SELL" else (40, 40, 65)
-        pygame.draw.rect(screen, buy_col, self.tab_buy_rect, border_radius=4)
-        pygame.draw.rect(screen, sell_col, self.tab_sell_rect, border_radius=4)
-        if self.active_tab == "BUY":
-            pygame.draw.rect(screen, config.CYAN, self.tab_buy_rect, 2, border_radius=4)
-        else:
-            pygame.draw.rect(screen, config.GOLD, self.tab_sell_rect, 2, border_radius=4)
+        # Tabs: BELI vs JUAL (Big Wood 2 Btn vs Big Dark Btn)
+        draw_panel_9slice(screen, self.tab_buy_rect, "Big Wood 2 Btn.png" if self.active_tab == "BUY" else "Big Dark Btn.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, self.tab_sell_rect, "Big Wood 2 Btn.png" if self.active_tab == "SELL" else "Big Dark Btn.png", scale=1, kit=kit)
 
-        screen.blit(self.font_tab.render("BELI BARANG", True, config.CYAN if self.active_tab == "BUY" else (160, 160, 160)), (self.tab_buy_rect.x + 12, self.tab_buy_rect.y + 8))
-        screen.blit(self.font_tab.render("JUAL HASIL", True, config.GOLD if self.active_tab == "SELL" else (160, 160, 160)), (self.tab_sell_rect.x + 18, self.tab_sell_rect.y + 8))
+        b_lbl = self.font_tab.render("BELI BARANG", True, ink_dark if self.active_tab == "BUY" else (218, 210, 198))
+        s_lbl = self.font_tab.render("JUAL HASIL", True, ink_dark if self.active_tab == "SELL" else (218, 210, 198))
+        screen.blit(b_lbl, b_lbl.get_rect(center=self.tab_buy_rect.center))
+        screen.blit(s_lbl, s_lbl.get_rect(center=self.tab_sell_rect.center))
 
         # Item List dengan Pagination
         list_y = self.modal_rect.y + 98
@@ -376,7 +379,7 @@ class ShopUI:
         self.page = max(0, min(self.page, total_pages - 1))
 
         if not items and self.active_tab == "SELL":
-            screen.blit(self.font_body.render("Tidak ada barang di tas yang dapat dijual.", True, (160, 160, 160)), (self.modal_rect.x + 28, list_y + 20))
+            screen.blit(self.font_body.render("Tidak ada barang di tas yang dapat dijual.", True, ink_sub), (self.modal_rect.x + 28, list_y + 20))
 
         start_idx = self.page * self.items_per_page
         page_items = items[start_idx : start_idx + self.items_per_page]
@@ -384,75 +387,62 @@ class ShopUI:
         for i, it in enumerate(page_items):
             row_rect = pygame.Rect(self.modal_rect.x + 24, list_y + i * 40, 330, 34)
             is_sel = (it == self.selected_item)
-            bg = (55, 55, 85) if is_sel else (42, 42, 65)
-            pygame.draw.rect(screen, bg, row_rect, border_radius=4)
-            if is_sel:
-                pygame.draw.rect(screen, config.CYAN if self.active_tab == "BUY" else config.GOLD, row_rect, 1, border_radius=4)
+            draw_panel_9slice(screen, row_rect, "Gold Desc Frame.png" if is_sel else "Tooltips Panel.png", scale=1, kit=kit)
 
             name = ITEM_DEFINITIONS.get(it, {}).get("name", it)
             if self.active_tab == "BUY":
                 price = shop.get_buy_price(it)
                 stk = shop.stock.get(it, 0)
-                txt = self.font_body.render(f"{name}", True, config.WHITE)
-                info = self.font_xs.render(f"{price} Koin (Stok: {stk})", True, config.GOLD)
+                txt = self.font_body.render(f"{name}", True, ink_dark)
+                info = self.font_xs.render(f"{price} Koin (Stok: {stk})", True, ink_gold)
             else:
                 price = shop.get_sell_price(it)
                 owned = inventory.get_item_count(it)
-                txt = self.font_body.render(f"{name}", True, config.WHITE)
-                info = self.font_xs.render(f"Harga: {price} Koin (Punya: {owned})", True, config.GOLD)
+                txt = self.font_body.render(f"{name}", True, ink_dark)
+                info = self.font_xs.render(f"Harga: {price} Koin (Punya: {owned})", True, ink_gold)
 
-            screen.blit(txt, (row_rect.x + 8, row_rect.y + 8))
-            screen.blit(info, (row_rect.right - info.get_width() - 8, row_rect.y + 10))
+            screen.blit(txt, (row_rect.x + 10, row_rect.y + 8))
+            screen.blit(info, (row_rect.right - info.get_width() - 10, row_rect.y + 10))
 
         # Kontrol Halaman (Pagination Bar)
         if total_pages > 1:
-            # Prev Button
-            prev_col = (60, 60, 95) if self.page > 0 else (35, 35, 50)
-            pygame.draw.rect(screen, prev_col, self.prev_btn_rect, border_radius=4)
-            pygame.draw.rect(screen, config.GOLD if self.page > 0 else (60, 60, 80), self.prev_btn_rect, 1, border_radius=4)
-            p_txt = self.font_body.render("<", True, config.WHITE if self.page > 0 else (100, 100, 100))
-            screen.blit(p_txt, (self.prev_btn_rect.centerx - p_txt.get_width() // 2, self.prev_btn_rect.centery - p_txt.get_height() // 2))
+            draw_panel_9slice(screen, self.prev_btn_rect, "Big Wood 2 Btn.png" if self.page > 0 else "Big Dark Btn.png", scale=1, kit=kit)
+            p_txt = self.font_body.render("<", True, ink_dark if self.page > 0 else (150, 145, 140))
+            screen.blit(p_txt, p_txt.get_rect(center=self.prev_btn_rect.center))
 
-            # Page Indicator Text
-            page_txt = self.font_xs.render(f"Halaman {self.page + 1}/{total_pages} (Gunakan Mouse Wheel / Panah)", True, config.GOLD)
+            page_txt = self.font_xs.render(f"Halaman {self.page + 1}/{total_pages} (Scroll / Panah)", True, ink_sub)
             screen.blit(page_txt, (self.modal_rect.x + 68, self.prev_btn_rect.y + 6))
 
-            # Next Button
-            next_col = (60, 60, 95) if self.page < total_pages - 1 else (35, 35, 50)
-            pygame.draw.rect(screen, next_col, self.next_btn_rect, border_radius=4)
-            pygame.draw.rect(screen, config.GOLD if self.page < total_pages - 1 else (60, 60, 80), self.next_btn_rect, 1, border_radius=4)
-            n_txt = self.font_body.render(">", True, config.WHITE if self.page < total_pages - 1 else (100, 100, 100))
-            screen.blit(n_txt, (self.next_btn_rect.centerx - n_txt.get_width() // 2, self.next_btn_rect.centery - n_txt.get_height() // 2))
+            draw_panel_9slice(screen, self.next_btn_rect, "Big Wood 2 Btn.png" if self.page < total_pages - 1 else "Big Dark Btn.png", scale=1, kit=kit)
+            n_txt = self.font_body.render(">", True, ink_dark if self.page < total_pages - 1 else (150, 145, 140))
+            screen.blit(n_txt, n_txt.get_rect(center=self.next_btn_rect.center))
 
-        # Detail Panel Kanan
+        # Detail Panel Kanan (Tooltips Panel.png)
         det_rect = pygame.Rect(self.modal_rect.x + 368, list_y, 168, 220)
-        pygame.draw.rect(screen, (28, 28, 48), det_rect, border_radius=6)
-        pygame.draw.rect(screen, (55, 55, 80), det_rect, 1, border_radius=6)
+        draw_panel_9slice(screen, det_rect, "Tooltips Panel.png", scale=1, kit=kit)
 
         if self.selected_item:
             defn = ITEM_DEFINITIONS.get(self.selected_item, {})
-            screen.blit(self.font_body.render(defn.get("name", self.selected_item), True, config.CYAN), (det_rect.x + 10, det_rect.y + 12))
-            screen.blit(self.font_xs.render(f"Kategori: {defn.get('category','').upper()}", True, (180, 180, 180)), (det_rect.x + 10, det_rect.y + 34))
-            # Deskripsi terbungkus kata (word wrap) rapi tanpa terpotong
+            screen.blit(self.font_body.render(defn.get("name", self.selected_item), True, (16, 48, 118)), (det_rect.x + 10, det_rect.y + 12))
+            screen.blit(self.font_xs.render(f"Kategori: {defn.get('category','').upper()}", True, ink_sub), (det_rect.x + 10, det_rect.y + 34))
             desc_text = defn.get("desc", "")
             wrapped = _wrap_text(self.font_xs, desc_text, det_rect.width - 20)
             for li, line in enumerate(wrapped[:5]):
-                screen.blit(self.font_xs.render(line, True, (210, 210, 210)), (det_rect.x + 10, det_rect.y + 54 + li * 15))
+                screen.blit(self.font_xs.render(line, True, ink_dark), (det_rect.x + 10, det_rect.y + 54 + li * 15))
 
             price = shop.get_buy_price(self.selected_item) if self.active_tab == "BUY" else shop.get_sell_price(self.selected_item)
-            screen.blit(self.font_body.render(f"Nilai: {price} Koin", True, config.GOLD), (det_rect.x + 10, det_rect.y + 140))
+            screen.blit(self.font_body.render(f"Nilai: {price} Koin", True, ink_gold), (det_rect.x + 10, det_rect.y + 140))
         else:
-            screen.blit(self.font_xs.render("Pilih item untuk", True, (150, 150, 150)), (det_rect.x + 14, det_rect.y + 80))
-            screen.blit(self.font_xs.render("melihat detailnya.", True, (150, 150, 150)), (det_rect.x + 14, det_rect.y + 100))
+            screen.blit(self.font_xs.render("Pilih item untuk", True, ink_sub), (det_rect.x + 14, det_rect.y + 80))
+            screen.blit(self.font_xs.render("melihat detailnya.", True, ink_sub), (det_rect.x + 14, det_rect.y + 100))
 
         # Tombol Aksi
-        btn_col = (45, 110, 65) if self.selected_item else (45, 45, 65)
-        pygame.draw.rect(screen, btn_col, self.action_btn_rect, border_radius=6)
-        pygame.draw.rect(screen, config.GOLD if self.selected_item else (70, 70, 90), self.action_btn_rect, 1, border_radius=6)
+        draw_panel_9slice(screen, self.action_btn_rect, "Big Wood 2 Btn.png" if self.selected_item else "Big Dark Btn.png", scale=1, kit=kit)
         btn_label = "BELI (1x)" if self.active_tab == "BUY" else "JUAL (1x)"
-        lbl = self.font_body.render(btn_label, True, config.WHITE if self.selected_item else (140, 140, 140))
-        screen.blit(lbl, (self.action_btn_rect.centerx - lbl.get_width() // 2, self.action_btn_rect.centery - lbl.get_height() // 2))
+        lbl = self.font_body.render(btn_label, True, (14, 78, 30) if self.selected_item else (180, 175, 170))
+        screen.blit(lbl, lbl.get_rect(center=self.action_btn_rect.center))
 
         # Status Bar Bawah
-        msg_surf = self.font_xs.render(self.status_msg, True, self.status_color)
+        msg_col = ink_dark if self.status_color == config.WHITE else self.status_color
+        msg_surf = self.font_xs.render(self.status_msg, True, msg_col)
         screen.blit(msg_surf, (self.modal_rect.x + 24, self.modal_rect.bottom - 36))

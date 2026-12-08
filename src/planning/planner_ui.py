@@ -161,9 +161,9 @@ class ExpeditionPlanPanel:
     def __init__(self, rect: Optional[pygame.Rect] = None):
         self.rect = rect or pygame.Rect(660, 60, 350, 320)
         self.catalog = get_asset_catalog()
-        self.font_title = pygame.font.Font(None, 18)
-        self.font_body = pygame.font.Font(None, 14)
-        self.font_bold = pygame.font.Font(None, 15)
+        self.font_title = _load_best_font(15, bold=True)
+        self.font_body = _load_best_font(12)
+        self.font_bold = _load_best_font(12, bold=True)
 
         # Cache icon aset Sunnyside
         self.icons: Dict[str, pygame.Surface] = {}
@@ -213,23 +213,24 @@ class ExpeditionPlanPanel:
         return self.icons.get("sandtimer")
 
     def draw(self, screen: pygame.Surface, autopilot: AutopilotController):
-        """Menggambar panel Expedition STRIPS ke layar."""
+        """Menggambar panel Expedition STRIPS ke layar dengan LiteUI 9-slice."""
+        from ui.kit import draw_bar, draw_panel_9slice, draw_slot, get_ui_kit
+
+        kit = get_ui_kit()
         rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
 
-        # 1. Latar Belakang & Frame Bergaya Sunnyside
-        bg = pygame.Surface((rw, rh), pygame.SRCALPHA)
-        bg.fill((24, 28, 38, 235))  # Palet gelap transparan
-        screen.blit(bg, (rx, ry))
-        pygame.draw.rect(screen, (240, 190, 60), self.rect, 2)  # Border emas
+        # 1. Latar Belakang & Header LiteUI 9-slice
+        draw_panel_9slice(screen, self.rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(rx + 8, ry + 6, rw - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
 
         # 2. Header Panel
-        title_surf = self.font_title.render("EXPEDITION PLANNER [F7]", True, (255, 230, 100))
-        screen.blit(title_surf, (rx + 10, ry + 8))
+        title_surf = self.font_bold.render("EXPEDITION PLANNER [F7]", True, (253, 224, 71))
+        screen.blit(title_surf, (rx + 14, ry + 9))
 
         mode_str = f"Mode: {autopilot.mode}"
-        mode_col = (80, 240, 120) if autopilot.mode == PlannerMode.AUTO else (120, 200, 255)
+        mode_col = (134, 239, 172) if autopilot.mode == PlannerMode.AUTO else (186, 230, 253)
         mode_surf = self.font_body.render(mode_str, True, mode_col)
-        screen.blit(mode_surf, (rx + rw - mode_surf.get_width() - 10, ry + 10))
+        screen.blit(mode_surf, (rx + rw - mode_surf.get_width() - 14, ry + 9))
 
         # 3. Baris Ringkasan Metrik
         plan = autopilot.monitor.current_plan
@@ -238,31 +239,23 @@ class ExpeditionPlanPanel:
         total_cost = sum(a.cost for a in plan)
 
         sum_txt1 = f"Algoritma: WA*(h_FF) | Biaya: {total_cost:.1f}s | {total_steps} Langkah"
-        s1_surf = self.font_body.render(sum_txt1, True, (210, 215, 225))
-        screen.blit(s1_surf, (rx + 10, ry + 28))
+        s1_surf = self.font_body.render(sum_txt1, True, (22, 22, 30))
+        screen.blit(s1_surf, (rx + 12, ry + 32))
 
         replan_txt = f"Replan: {autopilot.monitor.consecutive_replans}x | Status: {'PAUSED' if autopilot.is_paused_by_player else 'AKTIF'}"
-        s2_surf = self.font_body.render(replan_txt, True, (180, 185, 195))
-        screen.blit(s2_surf, (rx + 10, ry + 44))
+        s2_surf = self.font_body.render(replan_txt, True, (48, 40, 34))
+        screen.blit(s2_surf, (rx + 12, ry + 48))
 
-        # 4. Bar Progres Misi (Greenbar)
-        bar_x = rx + 10
-        bar_y = ry + 62
-        bar_w = rw - 20
-        bar_h = 10
-        pygame.draw.rect(screen, (40, 45, 55), (bar_x, bar_y, bar_w, bar_h))
-        if total_steps > 0:
-            pct = min(1.0, max(0.0, step_idx / total_steps))
-            fill_w = int(bar_w * pct)
-            if fill_w > 0:
-                pygame.draw.rect(screen, (70, 215, 90), (bar_x, bar_y, fill_w, bar_h))
-        pygame.draw.rect(screen, (160, 170, 185), (bar_x, bar_y, bar_w, bar_h), 1)
+        # 4. Bar Progres Misi (LiteUI Progress Frame + Progress Bar)
+        bar_rect = pygame.Rect(rx + 12, ry + 65, rw - 24, 12)
+        pct = min(1.0, max(0.0, step_idx / total_steps)) if total_steps > 0 else 0.0
+        draw_bar(screen, bar_rect, pct, fill_name="Progress Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
 
         # 5. Daftar Langkah Rencana (5 langkah terdekat)
-        list_y = ry + 80
+        list_y = ry + 82
         if not plan:
-            no_plan_surf = self.font_body.render("Belum ada rencana aktif. Tekan F9 untuk mulai.", True, (170, 175, 185))
-            screen.blit(no_plan_surf, (rx + 10, list_y + 40))
+            no_plan_surf = self.font_body.render("Belum ada rencana aktif. Tekan F9 untuk mulai.", True, (48, 40, 34))
+            screen.blit(no_plan_surf, (rx + 12, list_y + 40))
             return
 
         start_show = max(0, min(step_idx - 1, total_steps - 5))
@@ -271,16 +264,11 @@ class ExpeditionPlanPanel:
         for row_i, idx in enumerate(range(start_show, end_show)):
             act = plan[idx]
             item_y = list_y + row_i * 44
+            row_r = pygame.Rect(rx + 10, item_y, rw - 20, 40)
 
-            # Background baris aktif
             is_current = (idx == step_idx)
-            if is_current:
-                row_bg = pygame.Surface((rw - 16, 40), pygame.SRCALPHA)
-                row_bg.fill((60, 80, 110, 180))
-                screen.blit(row_bg, (rx + 8, item_y))
-                pygame.draw.rect(screen, (240, 200, 70), (rx + 8, item_y, rw - 16, 40), 1)
+            draw_panel_9slice(screen, row_r, "Gold Desc Frame.png" if is_current else "Tooltips Panel.png", scale=1, kit=kit)
 
-            # Icon Status
             if idx < step_idx:
                 st_icon = self.icons.get("confirm")
             elif idx == step_idx:
@@ -289,24 +277,20 @@ class ExpeditionPlanPanel:
                 st_icon = self.icons.get("sandtimer")
 
             if st_icon:
-                screen.blit(st_icon, (rx + 14, item_y + 12))
+                screen.blit(st_icon, (rx + 16, item_y + 12))
 
-            # Icon Aksi
             act_icon = self._get_action_icon(act.name)
-            if act_icon:
-                screen.blit(act_icon, (rx + 36, item_y + 12))
+            draw_slot(screen, pygame.Rect(rx + 36, item_y + 9, 22, 22), icon=act_icon, scale=1, kit=kit)
 
-            # Nama Aksi & Detail Manusiawi
             title_human, detail_human = format_action_human(act)
             step_title = f"{idx + 1}. {title_human}"
-            col = (255, 235, 140) if is_current else ((160, 225, 160) if idx < step_idx else (220, 225, 235))
+            col = (120, 53, 15) if is_current else ((14, 78, 30) if idx < step_idx else (22, 22, 30))
             t_surf = self.font_bold.render(step_title, True, col)
-            screen.blit(t_surf, (rx + 58, item_y + 4))
+            screen.blit(t_surf, (rx + 64, item_y + 4))
 
-            # Detail Parameter & Durasi
             detail_txt = f"{detail_human[:26]} | {act.duration:.1f}s"
-            d_surf = self.font_body.render(detail_txt, True, (170, 175, 185))
-            screen.blit(d_surf, (rx + 58, item_y + 20))
+            d_surf = self.font_body.render(detail_txt, True, (48, 40, 34))
+            screen.blit(d_surf, (rx + 64, item_y + 21))
 
 
 # ==============================================================================
@@ -319,9 +303,9 @@ class HTNPlanPanel:
     def __init__(self, rect: Optional[pygame.Rect] = None):
         self.rect = rect or pygame.Rect(660, 390, 350, 320)
         self.catalog = get_asset_catalog()
-        self.font_title = pygame.font.Font(None, 18)
-        self.font_body = pygame.font.Font(None, 14)
-        self.font_bold = pygame.font.Font(None, 15)
+        self.font_title = _load_best_font(15, bold=True)
+        self.font_body = _load_best_font(12)
+        self.font_bold = _load_best_font(12, bold=True)
 
         self.icons: Dict[str, pygame.Surface] = {}
         self._fit_cache: Dict[Tuple[int, str, int], str] = {}
@@ -345,93 +329,68 @@ class HTNPlanPanel:
                 self.icons[k] = surf
 
     def draw(self, screen: pygame.Surface, farmer: HTNNPCAgent, miller: HTNNPCAgent, clock: WorldClock):
-        """Menggambar panel pohon dekomposisi HTN ke layar."""
+        """Menggambar panel pohon dekomposisi HTN ke layar dengan LiteUI 9-slice."""
+        from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
+
+        kit = get_ui_kit()
         rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
 
-        # 1. Latar Belakang & Frame
-        bg = pygame.Surface((rw, rh), pygame.SRCALPHA)
-        bg.fill((22, 28, 34, 235))
-        screen.blit(bg, (rx, ry))
-        pygame.draw.rect(screen, (80, 200, 160), self.rect, 2)  # Border toska desa
+        # 1. Latar Belakang & Header LiteUI 9-slice
+        draw_panel_9slice(screen, self.rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(rx + 8, ry + 6, rw - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
 
         # 2. Header Panel
-        title_surf = self.font_title.render("DESA HIDUP: HTN TASK [F8]", True, (120, 240, 200))
-        screen.blit(title_surf, (rx + 10, ry + 8))
+        title_surf = self.font_bold.render("DESA HIDUP: HTN TASK [F8]", True, (253, 224, 71))
+        screen.blit(title_surf, (rx + 14, ry + 9))
 
         status_str = "Status: Aktif"
-        status_surf = self.font_body.render(status_str, True, (120, 240, 200))
-        screen.blit(status_surf, (rx + rw - status_surf.get_width() - 10, ry + 10))
+        status_surf = self.font_body.render(status_str, True, (134, 239, 172))
+        screen.blit(status_surf, (rx + rw - status_surf.get_width() - 14, ry + 9))
 
         # 3. Bagian 1: Petani (Pak Tani)
-        py_y = ry + 32
+        c1_r = pygame.Rect(rx + 10, ry + 32, rw - 20, 74)
+        draw_panel_9slice(screen, c1_r, "Tooltips Panel.png", scale=1, kit=kit)
+        py_y = c1_r.y + 6
         f_title = f"[PETANI] {farmer.name} | Lokasi: {farmer.current_location}"
-        ft_surf = self.font_bold.render(f_title, True, (240, 230, 140))
-        screen.blit(ft_surf, (rx + 10, py_y))
+        ft_surf = self.font_bold.render(f_title, True, (22, 22, 30))
+        screen.blit(ft_surf, (c1_r.x + 8, py_y))
 
-        # Expression icon
-        expr_icon = self.icons.get(farmer.expression)
-        if expr_icon:
-            screen.blit(expr_icon, (rx + rw - 30, py_y))
+        draw_slot(screen, pygame.Rect(c1_r.right - 26, py_y - 2, 20, 20), icon=self.icons.get(farmer.expression), scale=1, kit=kit)
 
-        # Metode & Alasan Precondition
         f_method = farmer.active_tree[0].chosen_method if farmer.active_tree else "m_farmer_routine"
         f_reason = farmer.active_tree[0].precondition_reason if farmer.active_tree else "Rutinitas desa aktif."
-        m_txt = f"  Metode: {f_method}"
-        screen.blit(self.font_body.render(m_txt, True, (160, 230, 180)), (rx + 10, py_y + 16))
-
-        r_txt = f"  Alasan: {f_reason[:38]}..."
-        screen.blit(self.font_body.render(r_txt, True, (170, 180, 195)), (rx + 10, py_y + 30))
-
-        # Antrean Operator Primitif Petani
-        op_txt = "  Antrean: "
-        if farmer.active_operator_queue:
-            op_names = [op.name for op in farmer.active_operator_queue[:3]]
-            op_txt += " -> ".join(op_names)
-        else:
-            op_txt += "Istirahat / Selesai"
-        screen.blit(self.font_body.render(op_txt[:42], True, (200, 210, 220)), (rx + 10, py_y + 44))
-
-        # Garis Pembatas
-        pygame.draw.line(screen, (60, 75, 90), (rx + 10, py_y + 64), (rx + rw - 10, py_y + 64), 1)
+        screen.blit(self.font_body.render(f"Metode: {f_method}", True, (14, 78, 30)), (c1_r.x + 8, py_y + 18))
+        screen.blit(self.font_body.render(f"Alasan: {f_reason[:34]}", True, (48, 40, 34)), (c1_r.x + 8, py_y + 34))
+        op_txt = "Antrean: " + (" -> ".join(op.name for op in farmer.active_operator_queue[:3]) if farmer.active_operator_queue else "Istirahat / Selesai")
+        screen.blit(self.font_body.render(op_txt[:40], True, (16, 48, 118)), (c1_r.x + 8, py_y + 50))
 
         # 4. Bagian 2: Penggiling (Kang Penggiling)
-        my_y = py_y + 74
+        c2_r = pygame.Rect(rx + 10, ry + 112, rw - 20, 74)
+        draw_panel_9slice(screen, c2_r, "Tooltips Panel.png", scale=1, kit=kit)
+        my_y = c2_r.y + 6
         m_title = f"[PENGGILING] {miller.name} | Lokasi: {miller.current_location}"
-        mt_surf = self.font_bold.render(m_title, True, (240, 230, 140))
-        screen.blit(mt_surf, (rx + 10, my_y))
+        mt_surf = self.font_bold.render(m_title, True, (22, 22, 30))
+        screen.blit(mt_surf, (c2_r.x + 8, my_y))
 
-        m_expr_icon = self.icons.get(miller.expression)
-        if m_expr_icon:
-            screen.blit(m_expr_icon, (rx + rw - 30, my_y))
+        draw_slot(screen, pygame.Rect(c2_r.right - 26, my_y - 2, 20, 20), icon=self.icons.get(miller.expression), scale=1, kit=kit)
 
         mil_method = miller.active_tree[0].chosen_method if miller.active_tree else "m_miller_day_shift"
         mil_reason = miller.active_tree[0].precondition_reason if miller.active_tree else "Kincir angin siap beroperasi."
-        mm_txt = f"  Metode: {mil_method}"
-        screen.blit(self.font_body.render(mm_txt, True, (160, 230, 180)), (rx + 10, my_y + 16))
+        screen.blit(self.font_body.render(f"Metode: {mil_method}", True, (14, 78, 30)), (c2_r.x + 8, my_y + 18))
+        screen.blit(self.font_body.render(f"Alasan: {mil_reason[:34]}", True, (48, 40, 34)), (c2_r.x + 8, my_y + 34))
+        m_op_txt = "Antrean: " + (" -> ".join(op.name for op in miller.active_operator_queue[:3]) if miller.active_operator_queue else "Istirahat / Selesai")
+        screen.blit(self.font_body.render(m_op_txt[:40], True, (16, 48, 118)), (c2_r.x + 8, my_y + 50))
 
-        mr_txt = f"  Alasan: {mil_reason[:38]}..."
-        screen.blit(self.font_body.render(mr_txt, True, (170, 180, 195)), (rx + 10, my_y + 30))
+        # 5. Riwayat Replan & Anomali Dunia
+        c3_r = pygame.Rect(rx + 10, ry + 192, rw - 20, rh - 202)
+        draw_panel_9slice(screen, c3_r, "Panel 2.png", scale=1, kit=kit)
+        hist_title = self.font_bold.render("RIWAYAT REPLAN NPC (INTERVENSI DUNIA):", True, (132, 16, 16))
+        screen.blit(hist_title, (c3_r.x + 8, c3_r.y + 8))
 
-        m_op_txt = "  Antrean: "
-        if miller.active_operator_queue:
-            m_op_names = [op.name for op in miller.active_operator_queue[:3]]
-            m_op_txt += " -> ".join(m_op_names)
-        else:
-            m_op_txt += "Istirahat / Selesai"
-        screen.blit(self.font_body.render(m_op_txt[:42], True, (200, 210, 220)), (rx + 10, my_y + 44))
-
-        # Garis Pembatas
-        pygame.draw.line(screen, (60, 75, 90), (rx + 10, my_y + 64), (rx + rw - 10, my_y + 64), 1)
-
-        # 5. Riwayat Replan & Anomali Dunia (Dynamic World Reaction)
-        hist_y = my_y + 74
-        hist_title = self.font_bold.render("RIWAYAT REPLAN NPC (INTERVENSI DUNIA):", True, (255, 200, 120))
-        screen.blit(hist_title, (rx + 10, hist_y))
-
-        history = farmer.replan_history[-2:] if farmer.replan_history else ["Belum ada replan (rutinitas stabil)"]
+        history = farmer.replan_history[-4:] if farmer.replan_history else ["Belum ada replan (rutinitas stabil)"]
         for hi, h_entry in enumerate(history):
-            h_surf = self.font_body.render(f"- {h_entry[:45]}", True, (180, 185, 195))
-            screen.blit(h_surf, (rx + 10, hist_y + 16 + hi * 14))
+            h_surf = self.font_body.render(f"- {h_entry[:42]}", True, (22, 22, 30))
+            screen.blit(h_surf, (c3_r.x + 8, c3_r.y + 28 + hi * 18))
 
 
 # ==============================================================================
@@ -522,24 +481,26 @@ class UnifiedPlannerPanel:
         self._load_icons()
 
     def warm_up(self, mas_manager: Optional[Any] = None):
-        """Memanaskan cache UIKit 9-slice, bubble NPC, dan glif/surface Tab 4 saat startup agar [F12] bebas stutter."""
+        """Memanaskan cache UIKit 9-slice, bubble NPC, dan seluruh tab 0..4 saat startup agar bebas stutter."""
         from ui.kit import get_ui_kit
         from planning.htn import _get_bubble_font, _get_9slice_tiles, _get_npc_shadow_surf
         get_ui_kit().warm_up()
         _get_bubble_font()
         _get_9slice_tiles()
         _get_npc_shadow_surf()
-        if mas_manager is not None:
-            prev_vis = self.visible
-            prev_tab = self.active_tab
-            try:
-                self.visible = True
-                self.active_tab = 4
-                dummy_surf = pygame.Surface((max(1024, self.rect.right + 10), max(768, self.rect.bottom + 10)), 0, 32)
-                self._draw_llm_mas_tab(dummy_surf, mas_manager)
-            finally:
-                self.visible = prev_vis
-                self.active_tab = prev_tab
+        prev_vis = self.visible
+        prev_tab = self.active_tab
+        try:
+            self.visible = True
+            dummy_surf = pygame.Surface((max(1024, self.rect.right + 10), max(768, self.rect.bottom + 10)), 0, 32)
+            for tab_idx in (0, 1, 2, 3):
+                self.active_tab = tab_idx
+                self.draw(dummy_surf)
+            self.active_tab = 4
+            self.draw(dummy_surf, mas_manager=mas_manager)
+        finally:
+            self.visible = prev_vis
+            self.active_tab = prev_tab
 
     def _load_icons(self):
         icon_names = {
@@ -553,6 +514,10 @@ class UnifiedPlannerPanel:
             "confirm": "UI/confirm.png",
             "cancel": "UI/cancel.png",
             "indicator": "UI/indicator.png",
+            "working": "UI/expression_working.png",
+            "confused": "UI/expression_confused.png",
+            "chat": "UI/expression_chat.png",
+            "rest": "UI/expression_rest.png",
             "radish": "Elements/Crops/radish_05.png",
             "wheat": "Elements/Crops/wheat_05.png",
         }
@@ -562,7 +527,7 @@ class UnifiedPlannerPanel:
                 if surf.get_width() > 16 or surf.get_height() > 16:
                     surf = pygame.transform.scale(surf, (16, 16))
                 self.icons[k] = surf
-                if k in ("confirm", "cancel", "indicator", "radish", "wheat"):
+                if k in ("confirm", "cancel", "indicator", "radish", "wheat", "hammer", "sword", "sandtimer"):
                     self.icons[f"{k}_12"] = pygame.transform.scale(surf, (12, 12))
         coin_surf = self.catalog.get_generated_icon("coin", scale=1)
         if coin_surf is not None:
@@ -570,6 +535,22 @@ class UnifiedPlannerPanel:
                 coin_surf = pygame.transform.scale(coin_surf, (14, 14))
             self.icons["coin"] = coin_surf
             self.icons["coin_12"] = pygame.transform.scale(coin_surf, (12, 12))
+
+    def _get_action_icon(self, act_name: str) -> Optional[pygame.Surface]:
+        name = str(act_name or "").lower()
+        if "chop" in name or "wood" in name:
+            return self.icons.get("axe")
+        if "mine" in name or "rock" in name:
+            return self.icons.get("pickaxe")
+        if "key" in name or "craft" in name:
+            return self.icons.get("hammer")
+        if "plant" in name or "harvest" in name or "farm" in name or "buy" in name:
+            return self.icons.get("shovel")
+        if "fight" in name or "boss" in name or "attack" in name:
+            return self.icons.get("sword")
+        if "fish" in name:
+            return self.icons.get("rod")
+        return self.icons.get("sandtimer")
 
     def toggle(self, tab: Optional[int] = None):
         """Membuka atau menutup panel. Bila tab diberikan, beralih langsung."""
@@ -616,63 +597,77 @@ class UnifiedPlannerPanel:
             return True
         return False
 
+    @staticmethod
+    def _pick_badge_asset(bg_col: Tuple[int, int, int], border_col: Tuple[int, int, int]) -> Tuple[str, Tuple[int, int, int]]:
+        """Memilih frame 9-slice LiteUI dan warna teks kontras tinggi untuk badge."""
+        if bg_col[0] >= 245 and bg_col[1] < 245 and bg_col[2] < 245:
+            return "Red Desc Frame.png", (132, 16, 16)
+        if bg_col[0] >= 240 and bg_col[1] >= 225 and bg_col[2] <= 215:
+            return "Gold Desc Frame.png", (120, 48, 8)
+        if bg_col[2] >= 240 and (bg_col[2] - bg_col[0] >= 6 or border_col[2] >= 190):
+            return "Blue Desc Frame.png", (16, 48, 118)
+        if bg_col[1] >= 240 and bg_col[1] > bg_col[0] + 5:
+            return "Tooltips Panel.png", (14, 78, 30)
+        return "Tooltips Panel.png", (38, 34, 42)
+
     def _draw_badge(self, screen: pygame.Surface, rect: pygame.Rect, text: str,
                     text_col: Tuple[int, int, int], bg_col: Tuple[int, int, int],
                     border_col: Tuple[int, int, int], dot_col: Optional[Tuple[int, int, int]] = None,
-                    font: Optional[pygame.font.Font] = None, center: bool = False):
-        """Menggambar badge kapsul berpenampilan modern tajam."""
-        f = font or self.font_badge
-        pygame.draw.rect(screen, bg_col, rect, border_radius=rect.height // 2)
-        pygame.draw.rect(screen, border_col, rect, 1, border_radius=rect.height // 2)
+                    font: Optional[pygame.font.Font] = None, center: bool = False,
+                    frame_name: Optional[str] = None):
+        """Menggambar badge berbingkai 9-slice LiteUI dengan teks ter-cache."""
+        from ui.kit import draw_panel_9slice, get_ui_kit
 
-        t_surf = f.render(text, True, text_col)
+        f = font or self.font_badge
+        auto_frame, auto_ink = self._pick_badge_asset(bg_col, border_col)
+        chosen_frame = frame_name or auto_frame
+        draw_panel_9slice(screen, rect, chosen_frame, scale=1, kit=get_ui_kit())
+
+        eff_col = text_col if chosen_frame == "Title Panel 2.png" else auto_ink
+        fit_txt = self._fit_text(f, text, max(16, rect.width - (16 if dot_col is not None else 10)))
+        t_surf = self._render_cached(f, fit_txt, eff_col)
         if center:
             offset_x = rect.x + (rect.width - t_surf.get_width()) // 2
         else:
             offset_x = rect.x + 6
             if dot_col is not None:
                 pygame.draw.circle(screen, dot_col, (rect.x + 8, rect.y + rect.height // 2), 2.5)
-                offset_x += 8
+                offset_x += 7
 
         screen.blit(t_surf, (offset_x, rect.y + (rect.height - t_surf.get_height()) // 2))
 
     def _draw_metric_box(self, screen: pygame.Surface, rect: pygame.Rect,
                          label: str, value: str):
-        """Menggambar satu dari 3 kolom kartu metrik modern."""
-        pygame.draw.rect(screen, (255, 255, 255), rect, border_radius=6)
-        pygame.draw.rect(screen, (226, 232, 240), rect, 1, border_radius=6)
+        """Menggambar satu dari 3 kolom kartu metrik dengan frame Tooltips Panel LiteUI."""
+        from ui.kit import draw_panel_9slice, get_ui_kit
 
-        lbl_surf = self.font_xs.render(label.upper(), True, (100, 116, 139))
+        draw_panel_9slice(screen, rect, "Tooltips Panel.png", scale=1, kit=get_ui_kit())
+        lbl_surf = self._render_cached(self.font_xs, self._fit_text(self.font_xs, label.upper(), rect.width - 14), (82, 68, 56))
         screen.blit(lbl_surf, (rect.x + 8, rect.y + 5))
 
-        val_surf = self.font_bold.render(value, True, (15, 23, 42))
-        screen.blit(val_surf, (rect.x + 8, rect.y + 19))
+        val_surf = self._render_cached(self.font_bold, self._fit_text(self.font_bold, value, rect.width - 14), (22, 22, 30))
+        screen.blit(val_surf, (rect.x + 8, rect.y + 18))
 
     def _draw_checkbox_button(self, screen: pygame.Surface, rect: pygame.Rect,
                               label: str, is_checked: bool = False):
-        """Menggambar tombol kartu checkbox bulat interaktif."""
-        pygame.draw.rect(screen, (255, 255, 255), rect, border_radius=6)
-        pygame.draw.rect(screen, (226, 232, 240), rect, 1, border_radius=6)
+        """Menggambar tombol kartu checkbox berbasis aset Checkbox Btn Frame + Check Mark."""
+        from ui.kit import draw_checkbox, draw_panel_9slice, get_ui_kit
 
-        # Checkbox icon box
-        box_r = pygame.Rect(rect.x + 7, rect.y + (rect.height - 12) // 2, 12, 12)
-        pygame.draw.rect(screen, (255, 255, 255), box_r, border_radius=2)
-        b_border = (16, 185, 129) if is_checked else (203, 213, 225)
-        pygame.draw.rect(screen, b_border, box_r, 1, border_radius=2)
+        kit = get_ui_kit()
+        draw_panel_9slice(screen, rect, "Tooltips Panel.png" if is_checked else "Slot 2.png", scale=1, kit=kit)
+        draw_checkbox(screen, (rect.x + 6, rect.y + (rect.height - 14) // 2), is_checked, size=14, kit=kit)
 
-        if is_checked:
-            inner_r = pygame.Rect(box_r.x + 2, box_r.y + 2, 8, 8)
-            pygame.draw.rect(screen, (16, 185, 129), inner_r, border_radius=2)
-
-        txt_col = (15, 23, 42) if is_checked else (71, 85, 105)
-        txt_surf = self.font_mono.render(label, True, txt_col)
+        txt_col = (14, 78, 30) if is_checked else (22, 22, 30)
+        txt_surf = self._render_cached(self.font_mono, self._fit_text(self.font_mono, label, rect.width - 28), txt_col)
         screen.blit(txt_surf, (rect.x + 24, rect.y + (rect.height - txt_surf.get_height()) // 2))
 
     def _draw_top_window_bar(self, screen: pygame.Surface):
-        """Menggambar bilah jendela atas dengan header teks bersih (tanpa bulatan warna)."""
-        rx, ry, rw = self.rect.x, self.rect.y, self.rect.width
+        """Menggambar bilah jendela atas dengan Title Panel 1 LiteUI 9-slice."""
+        from ui.kit import draw_panel_9slice, get_ui_kit
 
-        # Judul header sesuai tab aktif
+        rx, ry, rw = self.rect.x, self.rect.y, self.rect.width
+        draw_panel_9slice(screen, pygame.Rect(rx + 8, ry + 5, rw - 16, 21), "Title Panel 2.png", scale=1, kit=get_ui_kit())
+
         headers = {
             0: "DEBUG OVERLAY: AUTOMATED PLANNING",
             1: "DEBUG OVERLAY: ANALISIS HEURISTIK",
@@ -682,19 +677,24 @@ class UnifiedPlannerPanel:
         }
         header_text = headers.get(self.active_tab, "DEBUG OVERLAY: AUTOMATED PLANNING")
 
-        # Ikon status dot kecil monokrom
-        pygame.draw.circle(screen, (71, 85, 105), (rx + 16, ry + 16), 3)
+        ind = self.icons.get("indicator_12")
+        if ind is not None:
+            screen.blit(ind, (rx + 14, ry + 9))
+        else:
+            pygame.draw.circle(screen, (253, 224, 71), (rx + 19, ry + 15), 3)
 
-        title_surf = self.font_header.render(header_text, True, (71, 85, 105))
-        screen.blit(title_surf, (rx + 26, ry + 10))
+        title_surf = self._render_cached(self.font_header, header_text, (248, 244, 232))
+        screen.blit(title_surf, (rx + 29, ry + 9))
 
     def _draw_tabs(self, screen: pygame.Surface):
-        """Menggambar bilah tab segmented control kapsul."""
+        """Menggambar bilah tab LiteUI (Title Panel 2 latar + Big Wood 2 Btn untuk tab aktif)."""
+        from ui.kit import draw_panel_9slice, get_ui_kit
+
+        kit = get_ui_kit()
         rx, ry, rw = self.rect.x, self.rect.y, self.rect.width
 
         capsule_rect = pygame.Rect(rx + 10, ry + 28, rw - 20, 26)
-        pygame.draw.rect(screen, (241, 245, 249), capsule_rect, border_radius=6)
-        pygame.draw.rect(screen, (226, 232, 240), capsule_rect, 1, border_radius=6)
+        draw_panel_9slice(screen, capsule_rect, "Title Panel 2.png", scale=1, kit=kit)
 
         tab0_rect = pygame.Rect(rx + 11, ry + 29, 76, 24)
         tab1_rect = pygame.Rect(rx + 89, ry + 29, 54, 24)
@@ -713,55 +713,59 @@ class UnifiedPlannerPanel:
         for idx, t_rect, label in tabs_data:
             is_active = (self.active_tab == idx)
             if is_active:
-                pygame.draw.rect(screen, (255, 255, 255), t_rect, border_radius=5)
-                pygame.draw.rect(screen, (203, 213, 225), t_rect, 1, border_radius=5)
-                surf = self.font_tab.render(label, True, (15, 23, 42))
+                draw_panel_9slice(screen, t_rect, "Big Wood 2 Btn.png", scale=1, kit=kit)
+                surf = self._render_cached(self.font_tab, label, (22, 22, 30))
             else:
-                surf = self.font_tab.render(label, True, (100, 116, 139))
+                surf = self._render_cached(self.font_tab, label, (218, 210, 198))
             screen.blit(surf, (t_rect.x + (t_rect.width - surf.get_width()) // 2, t_rect.y + 4))
 
     def _draw_cross_module_bar(self, screen: pygame.Surface, autopilot: Optional[AutopilotController],
                                 weather_mgr: Optional[Any] = None):
-        """Strip status modul mitra dan garis pemisah horizontal."""
+        """Strip status modul mitra dan garis pemisah LiteUI."""
         rx, ry, rw = self.rect.x, self.rect.y, self.rect.width
-        cur_y = ry + 59
+        cur_y = ry + 58
 
-        # Badge status sesuai modul tab aktif
         if self.active_tab == 4:
-            b_rect = pygame.Rect(rx + 10, cur_y, 152, 18)
-            self._draw_badge(screen, b_rect, "[MAS] 3 Agen + Coordinator", (30, 64, 175), (239, 246, 255), (191, 219, 254))
-            div_x, sub_x = rx + 168, rx + 178
+            b_rect = pygame.Rect(rx + 10, cur_y, 158, 19)
+            self._draw_badge(screen, b_rect, "[MAS] 3 Agen + Coordinator", (16, 48, 118), (239, 246, 255), (191, 219, 254), frame_name="Blue Desc Frame.png")
+            div_x, sub_x = rx + 172, rx + 180
             sub_txt = "Kooperatif & Kompetitif Studio"
         else:
-            b_rect = pygame.Rect(rx + 10, cur_y, 148, 18)
-            self._draw_badge(screen, b_rect, "[UCC] Minion Combat DUU", (79, 70, 229), (238, 242, 255), (199, 210, 254))
-            div_x, sub_x = rx + 164, rx + 174
+            b_rect = pygame.Rect(rx + 10, cur_y, 156, 19)
+            self._draw_badge(screen, b_rect, "[UCC] Minion Combat DUU", (16, 48, 118), (238, 242, 255), (199, 210, 254), frame_name="Blue Desc Frame.png")
+            div_x, sub_x = rx + 170, rx + 178
             sub_txt = "Live Minion Risk Policy" if self.active_tab == 0 else "STRIPS WA* Automated Planner"
 
-        div_surf = self.font_badge.render("|", True, (203, 213, 225))
-        screen.blit(div_surf, (div_x, cur_y + 2))
-        sub_surf = self.font_body.render(sub_txt, True, (71, 85, 105))
-        screen.blit(sub_surf, (sub_x, cur_y + 1))
+        div_surf = self._render_cached(self.font_badge, "|", (120, 102, 86))
+        screen.blit(div_surf, (div_x, cur_y + 3))
+        sub_surf = self._render_cached(self.font_body, sub_txt, (48, 40, 34))
+        screen.blit(sub_surf, (sub_x, cur_y + 2))
 
-        # Garis pemisah horizontal halus
-        pygame.draw.line(screen, (226, 232, 240), (rx + 10, cur_y + 22), (rx + rw - 10, cur_y + 22), 1)
+        pygame.draw.line(screen, (139, 108, 94), (rx + 10, cur_y + 22), (rx + rw - 10, cur_y + 22), 1)
 
     def _draw_planning_tab(self, screen: pygame.Surface, autopilot: Optional[AutopilotController],
                            weather_mgr: Optional[Any] = None):
-        """Tab 0: [F7] AUTOMATED PLANNING INSPECTOR - Compact Studio."""
+        """Tab 0: [F7] AUTOMATED PLANNING INSPECTOR - LiteUI 9-slice & Sprite Assets."""
+        from ui.kit import draw_bar, draw_panel_9slice, draw_slot, get_ui_kit
+
+        kit = get_ui_kit()
         rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
+        ink_dark = (22, 22, 30)
+        ink_sub = (48, 40, 34)
+        ink_green = (14, 78, 30)
+        ink_light = (248, 244, 232)
+        ink_gold = (253, 224, 71)
 
         # Title Header & Badge
-        cur_y = ry + 86
-        t_surf = self.font_title.render("PLANNING INSPECTOR", True, (15, 23, 42))
+        cur_y = ry + 84
+        t_surf = self._render_cached(self.font_title, "PLANNING INSPECTOR", ink_dark)
         screen.blit(t_surf, (rx + 10, cur_y))
 
-        badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 84, 18)
-        self._draw_badge(screen, badge_rect, "STRIPS WA*", (71, 85, 105), (241, 245, 249), (226, 232, 240))
+        badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 84, 19)
+        self._draw_badge(screen, badge_rect, "STRIPS WA*", (48, 40, 34), (241, 245, 249), (226, 232, 240))
 
-        # Subtitle Domain
         cur_y += 20
-        dom_surf = self.font_mono.render("[DIR] data/planning/expedition.domain", True, (100, 116, 139))
+        dom_surf = self._render_cached(self.font_mono, "[DIR] data/planning/expedition.domain", ink_sub)
         screen.blit(dom_surf, (rx + 10, cur_y))
 
         monitor = getattr(autopilot, "monitor", None) if autopilot else None
@@ -782,16 +786,14 @@ class UnifiedPlannerPanel:
         # ----------------------------------------------------------------------
         # Card 1: TUJUAN & PROGRES (98px)
         # ----------------------------------------------------------------------
-        c1_rect = pygame.Rect(rx + 10, ry + 124, rw - 20, 98)
-        pygame.draw.rect(screen, (255, 255, 255), c1_rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), c1_rect, 1, border_radius=10)
+        c1_rect = pygame.Rect(rx + 10, ry + 122, rw - 20, 99)
+        draw_panel_9slice(screen, c1_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c1_rect.x + 8, c1_rect.y + 4, c1_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
-        pygame.draw.circle(screen, (37, 99, 235), (c1_rect.x + 14, c1_rect.y + 14), 3.5)
-        c1_title = self.font_bold.render("TUJUAN & PROGRES", True, (15, 23, 42))
-        screen.blit(c1_title, (c1_rect.x + 22, c1_rect.y + 6))
-
-        mode_badge_r = pygame.Rect(c1_rect.right - 96, c1_rect.y + 5, 88, 18)
-        self._draw_badge(screen, mode_badge_r, f"Mode: {mode_str}", (71, 85, 105), (241, 245, 249), (226, 232, 240), dot_col=(148, 163, 184))
+        screen.blit(self._render_cached(self.font_bold, "TUJUAN & PROGRES", ink_light), (c1_rect.x + 15, c1_rect.y + 6))
+        mode_col = (134, 239, 172) if mode_str == "AUTO" else ((186, 230, 253) if mode_str == "ADVISOR" else (226, 232, 240))
+        m_lbl = self._render_cached(self.font_badge, f"Mode: {mode_str}", mode_col)
+        screen.blit(m_lbl, (c1_rect.right - m_lbl.get_width() - 15, c1_rect.y + 7))
 
         # 3 Checkbox Buttons
         btn_w = (c1_rect.width - 20 - 12) // 3
@@ -803,52 +805,51 @@ class UnifiedPlannerPanel:
         self._draw_checkbox_button(screen, b2_r, "gate_open", is_checked=gate_done)
         self._draw_checkbox_button(screen, b3_r, "boss_defeated", is_checked=boss_done)
 
-        # Progress bar
-        bar_r = pygame.Rect(c1_rect.x + 10, c1_rect.y + 57, c1_rect.width - 20, 6)
-        pygame.draw.rect(screen, (235, 239, 245), bar_r, border_radius=3)
+        # Progress bar (LiteUI Progress Frame + Progress Bar)
+        bar_r = pygame.Rect(c1_rect.x + 10, c1_rect.y + 55, c1_rect.width - 20, 12)
         pct = min(1.0, max(0.0, step_idx / max(1, total_steps)))
-        if pct > 0:
-            fill_r = pygame.Rect(bar_r.x, bar_r.y, int(bar_r.width * pct), bar_r.height)
-            pygame.draw.rect(screen, (59, 130, 246), fill_r, border_radius=3)
+        draw_bar(screen, bar_r, pct, fill_name="Progress Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
 
         # Footer stats
         tot_cost = sum(a.cost for a in plan) if plan else 118.5
-        f_y = c1_rect.y + 71
-        screen.blit(self.font_xs.render(f"Langkah {step_idx}/{total_steps}", True, (15, 23, 42)), (c1_rect.x + 10, f_y))
-        screen.blit(self.font_xs.render("·", True, (148, 163, 184)), (c1_rect.x + 125, f_y))
-        screen.blit(self.font_xs.render(f"Biaya: {tot_cost:.1f}s", True, (15, 23, 42)), (c1_rect.x + 140, f_y))
-        screen.blit(self.font_xs.render("·", True, (148, 163, 184)), (c1_rect.x + 245, f_y))
+        f_y = c1_rect.y + 73
+        screen.blit(self._render_cached(self.font_xs, f"Langkah {step_idx}/{total_steps}", ink_dark), (c1_rect.x + 10, f_y))
+        screen.blit(self._render_cached(self.font_xs, "·", ink_sub), (c1_rect.x + 125, f_y))
+        screen.blit(self._render_cached(self.font_xs, f"Biaya: {tot_cost:.1f}s", ink_dark), (c1_rect.x + 140, f_y))
+        screen.blit(self._render_cached(self.font_xs, "·", ink_sub), (c1_rect.x + 245, f_y))
         replan_c = getattr(monitor, "consecutive_replans", 0) if monitor else 0
-        screen.blit(self.font_xs.render(f"Replan: {replan_c}/3", True, (71, 85, 105)), (c1_rect.x + 260, f_y))
+        screen.blit(self._render_cached(self.font_xs, f"Replan: {replan_c}/3", ink_sub), (c1_rect.x + 260, f_y))
 
         # ----------------------------------------------------------------------
         # Card 2: AKSI AKTIF (STRIPS) (108px)
         # ----------------------------------------------------------------------
-        c2_rect = pygame.Rect(rx + 10, ry + 228, rw - 20, 108)
-        pygame.draw.rect(screen, (245, 254, 250), c2_rect, border_radius=10)
-        pygame.draw.rect(screen, (187, 247, 208), c2_rect, 1, border_radius=10)
+        c2_rect = pygame.Rect(rx + 10, ry + 225, rw - 20, 108)
+        draw_panel_9slice(screen, c2_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c2_rect.x + 8, c2_rect.y + 4, c2_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
-        c2_title = self.font_bold.render("AKSI AKTIF (STRIPS)", True, (6, 78, 59))
-        screen.blit(c2_title, (c2_rect.x + 10, c2_rect.y + 6))
+        screen.blit(self._render_cached(self.font_bold, "AKSI AKTIF (STRIPS)", ink_light), (c2_rect.x + 15, c2_rect.y + 6))
 
         act = monitor.current_action if monitor else None
         act_status = "[BERJALAN]" if act is not None else "[SIAP]"
-        siap_r = pygame.Rect(c2_rect.right - 80, c2_rect.y + 5, 72, 18)
-        self._draw_badge(screen, siap_r, act_status, (22, 101, 52), (220, 252, 231), (134, 239, 172), dot_col=(16, 185, 129))
+        st_lbl = self._render_cached(self.font_badge, act_status, ink_gold if act is not None else (134, 239, 172))
+        screen.blit(st_lbl, (c2_rect.right - st_lbl.get_width() - 15, c2_rect.y + 7))
 
         in_box = pygame.Rect(c2_rect.x + 10, c2_rect.y + 27, c2_rect.width - 20, 26)
-        pygame.draw.rect(screen, (255, 255, 255), in_box, border_radius=6)
-        pygame.draw.rect(screen, (187, 247, 208), in_box, 1, border_radius=6)
+        draw_panel_9slice(screen, in_box, "Tooltips Panel.png", scale=1, kit=kit)
+
+        act_icon = self._get_action_icon(act.name if act else "")
+        draw_slot(screen, pygame.Rect(in_box.x + 4, in_box.y + 4, 18, 18), icon=act_icon, scale=1, kit=kit)
 
         act_name_str = f"{act.name}({', '.join(act.params)})" if act else "Ekspedisi Selesai / Siap"
-        screen.blit(self.font_bold.render(act_name_str[:34], True, (15, 23, 42)), (in_box.x + 8, in_box.y + 5))
+        act_fit = self._fit_text(self.font_bold, act_name_str, in_box.w - 72)
+        screen.blit(self._render_cached(self.font_bold, act_fit, ink_dark), (in_box.x + 26, in_box.y + 5))
 
-        f9_badge = pygame.Rect(in_box.right - 38, in_box.y + 4, 30, 18)
-        self._draw_badge(screen, f9_badge, "[F9]", (71, 85, 105), (241, 245, 249), (226, 232, 240))
+        f9_badge = pygame.Rect(in_box.right - 38, in_box.y + 4, 32, 18)
+        self._draw_badge(screen, f9_badge, "[F9]", ink_light, (53, 53, 64), (53, 53, 64), frame_name="Title Panel 2.png", center=True)
 
         # Key-Values
-        kv_y = c2_rect.y + 59
-        screen.blit(self.font_mono.render("Precondition", True, (13, 148, 136)), (c2_rect.x + 10, kv_y))
+        kv_y = c2_rect.y + 58
+        screen.blit(self._render_cached(self.font_mono, "Precondition", ink_green), (c2_rect.x + 10, kv_y))
         if not act:
             pre_val = "Semua precondition STRIPS terpenuhi."
         elif act.name == "goto":
@@ -857,10 +858,10 @@ class UnifiedPlannerPanel:
             pre_val = "[OK] at(shop) & coins mencukupi"
         else:
             pre_val = "[OK] Precondition tervalidasi"
-        screen.blit(self.font_body.render(pre_val, True, (15, 23, 42)), (c2_rect.x + 104, kv_y))
+        screen.blit(self._render_cached(self.font_body, self._fit_text(self.font_body, pre_val, c2_rect.w - 116), ink_dark), (c2_rect.x + 104, kv_y))
 
         kv_y += 16
-        screen.blit(self.font_mono.render("Effect (Eff)", True, (13, 148, 136)), (c2_rect.x + 10, kv_y))
+        screen.blit(self._render_cached(self.font_mono, "Effect (Eff)", ink_green), (c2_rect.x + 10, kv_y))
         if not act:
             eff_val = "Siap eksekusi tahap berikutnya."
         elif act.name == "goto":
@@ -873,30 +874,28 @@ class UnifiedPlannerPanel:
             eff_val = "+item_crafted, -materials"
         else:
             eff_val = "+holding, +state_applied"
-        screen.blit(self.font_body.render(eff_val, True, (15, 23, 42)), (c2_rect.x + 104, kv_y))
+        screen.blit(self._render_cached(self.font_body, self._fit_text(self.font_body, eff_val, c2_rect.w - 116), ink_dark), (c2_rect.x + 104, kv_y))
 
         kv_y += 16
         diff_txt = getattr(monitor, "last_state_diff", "-") if monitor else "-"
-        diff_display = "- (belum ada aksi selesai)" if diff_txt == "-" else f"{diff_txt[:32]}"
-        screen.blit(self.font_mono.render("State Diff", True, (100, 116, 139)), (c2_rect.x + 10, kv_y))
-        screen.blit(self.font_mono.render(diff_display, True, (100, 116, 139)), (c2_rect.x + 104, kv_y))
+        diff_display = "- (belum ada aksi selesai)" if diff_txt == "-" else self._fit_text(self.font_mono, diff_txt, c2_rect.w - 116)
+        screen.blit(self._render_cached(self.font_mono, "State Diff", ink_sub), (c2_rect.x + 10, kv_y))
+        screen.blit(self._render_cached(self.font_mono, diff_display, ink_sub), (c2_rect.x + 104, kv_y))
 
         # ----------------------------------------------------------------------
-        # Card 3: MESIN PENCARI WA* & ANTREAN (178px)
+        # Card 3: MESIN PENCARI WA* & ANTREAN (184px)
         # ----------------------------------------------------------------------
-        c3_rect = pygame.Rect(rx + 10, ry + 342, rw - 20, 178)
-        pygame.draw.rect(screen, (255, 255, 255), c3_rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), c3_rect, 1, border_radius=10)
+        c3_rect = pygame.Rect(rx + 10, ry + 337, rw - 20, 185)
+        draw_panel_9slice(screen, c3_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c3_rect.x + 8, c3_rect.y + 4, c3_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
-        pygame.draw.circle(screen, (147, 51, 234), (c3_rect.x + 14, c3_rect.y + 14), 3.5)
-        c3_title = self.font_bold.render("MESIN PENCARI WA* & ANTREAN", True, (15, 23, 42))
-        screen.blit(c3_title, (c3_rect.x + 22, c3_rect.y + 6))
+        screen.blit(self._render_cached(self.font_bold, "MESIN PENCARI WA* & ANTREAN", ink_light), (c3_rect.x + 15, c3_rect.y + 6))
 
         w_val = getattr(config, "PLANNER_WEIGHT", 1.5)
-        w_badge = pygame.Rect(c3_rect.right - 62, c3_rect.y + 5, 52, 18)
-        self._draw_badge(screen, w_badge, f"w = {w_val}", (107, 33, 168), (243, 232, 255), (216, 180, 254))
+        w_lbl = self._render_cached(self.font_badge, f"w = {w_val}", ink_gold)
+        screen.blit(w_lbl, (c3_rect.right - w_lbl.get_width() - 15, c3_rect.y + 7))
 
-        # 3 Column Metric Cards
+        # 3 Column Metric Cards (Tooltips Panel.png)
         m_w = (c3_rect.width - 20 - 12) // 3
         m1_r = pygame.Rect(c3_rect.x + 10, c3_rect.y + 27, m_w, 42)
         m2_r = pygame.Rect(c3_rect.x + 10 + m_w + 6, c3_rect.y + 27, m_w, 42)
@@ -909,27 +908,28 @@ class UnifiedPlannerPanel:
         self._draw_metric_box(screen, m2_r, "Ekspansi", f"{nodes} node")
         self._draw_metric_box(screen, m3_r, "Waktu", f"{lat:.1f} ms")
 
-        # Invariant Table Box
-        t_box = pygame.Rect(c3_rect.x + 10, c3_rect.y + 75, c3_rect.width - 20, 98)
-        pygame.draw.rect(screen, (248, 250, 252), t_box, border_radius=6)
-        pygame.draw.rect(screen, (226, 232, 240), t_box, 1, border_radius=6)
+        # Invariant Table Box (Tooltips Panel.png)
+        t_box = pygame.Rect(c3_rect.x + 10, c3_rect.y + 74, c3_rect.width - 20, 102)
+        draw_panel_9slice(screen, t_box, "Tooltips Panel.png", scale=1, kit=kit)
 
+        replan_row_txt = f"Replan: #{replan_c} (adaptasi dinamis)" if replan_c > 0 else "Replan: - (eksekusi berjalan lancar)"
+        budget_ok = (lat < 20.0)
         rows = [
-            ("Budget step(): < 20ms", "[OK]", True),
+            ("Budget step(): < 20ms", "[OK]" if budget_ok else "OVER", budget_ok),
             ("Polyline Validation", "[OK]", True),
             ("Geodesik: 40 lkg >= 38 Manhattan", "[OK]", True),
-            ("Replan: - (eksekusi berjalan lancar)", "IDLE", False),
+            (replan_row_txt, "AKTIF" if replan_c > 0 else "IDLE", replan_c > 0),
         ]
 
         for i, (r_txt, badge_txt, is_ok) in enumerate(rows):
-            ry_item = t_box.y + 6 + i * 23
-            screen.blit(self.font_mono.render(r_txt, True, (51, 65, 85)), (t_box.x + 8, ry_item))
+            ry_item = t_box.y + 7 + i * 23
+            screen.blit(self._render_cached(self.font_mono, self._fit_text(self.font_mono, r_txt, t_box.w - 64), ink_dark), (t_box.x + 8, ry_item))
 
-            b_item_r = pygame.Rect(t_box.right - 48, ry_item - 1, 40, 16)
+            b_item_r = pygame.Rect(t_box.right - 50, ry_item - 2, 42, 18)
             if is_ok:
-                self._draw_badge(screen, b_item_r, badge_txt, (22, 101, 52), (220, 252, 231), (134, 239, 172))
+                self._draw_badge(screen, b_item_r, badge_txt, (14, 78, 30), (220, 252, 231), (134, 239, 172), center=True)
             else:
-                self._draw_badge(screen, b_item_r, badge_txt, (100, 116, 139), (241, 245, 249), (203, 213, 225))
+                self._draw_badge(screen, b_item_r, badge_txt, (48, 40, 34), (241, 245, 249), (203, 213, 225), frame_name="Slot 2.png", center=True)
 
     def _draw_uncertainty_tab(self, screen: pygame.Surface, weather_mgr: Optional[Any] = None,
                                autopilot: Optional[AutopilotController] = None,
@@ -937,24 +937,28 @@ class UnifiedPlannerPanel:
                                combat_model: Optional[Any] = None,
                                goblins: Optional[List[Any]] = None,
                                world_state: Optional[Any] = None):
-        """Tab 3: [F8] DECISIONS UNDER UNCERTAINTY (UCC) - Live Combat & Bayesian Studio."""
+        """Tab 3: [F8] DECISIONS UNDER UNCERTAINTY (UCC) - LiteUI 9-slice & Sprite Assets."""
+        from ui.kit import draw_panel_9slice, get_ui_kit
+
+        kit = get_ui_kit()
         rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
+        ink_dark = (22, 22, 30)
+        ink_sub = (48, 40, 34)
+        ink_light = (248, 244, 232)
+        ink_gold = (253, 224, 71)
 
         # Title Header & Badge
-        cur_y = ry + 86
-        t_surf = self.font_title.render("DECISIONS UNDER UNCERTAINTY", True, (15, 23, 42))
+        cur_y = ry + 84
+        t_surf = self._render_cached(self.font_title, "DECISIONS UNDER UNCERTAINTY", ink_dark)
         screen.blit(t_surf, (rx + 10, cur_y))
 
-        badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 88, 18)
-        self._draw_badge(screen, badge_rect, "UCC ENGINE", (79, 70, 229), (238, 242, 255), (199, 210, 254))
+        badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 88, 19)
+        self._draw_badge(screen, badge_rect, "UCC ENGINE", (16, 48, 118), (238, 242, 255), (199, 210, 254), frame_name="Blue Desc Frame.png", center=True)
 
-        cur_y += 18
-        dom_surf = self.font_mono.render("[DIR] src/decision/combat_policy.py & probability.py", True, (100, 116, 139))
+        cur_y += 19
+        dom_surf = self._render_cached(self.font_mono, "[DIR] src/decision/combat_policy.py & probability.py", ink_sub)
         screen.blit(dom_surf, (rx + 10, cur_y))
 
-        # ----------------------------------------------------------------------
-        # DETEKSI REAL-TIME: Pindai Ancaman Goblin di Sekitar Player
-        # ----------------------------------------------------------------------
         from decision.combat_policy import CombatRiskModel, CombatDecision
 
         if combat_model is None:
@@ -971,14 +975,12 @@ class UnifiedPlannerPanel:
             for gob in goblins:
                 if getattr(gob, "alive", False) and getattr(gob, "state", "") != "DEAD":
                     d = math.hypot(gob.x - hero.px, gob.y - hero.py)
-                    # Deteksi ancaman: goblin mengejar/menyerang, atau berada dalam radius waspada (<= 280px)
                     if getattr(gob, "state", "") in ("CHASE", "ATTACK") or d <= 280.0:
                         goblin_threat_count += 1
                         if d < min_dist:
                             min_dist = d
                             target_gob = gob
 
-        # Evaluasi kondisi hero & musuh untuk MEU
         hero_hp_raw = getattr(hero, "hp", 100) if hero else 100
         hero_max_hp = getattr(hero, "max_hp", 100) if hero else 100
         hp_hero_ratio = max(0.0, min(1.0, hero_hp_raw / max(1, hero_max_hp)))
@@ -1011,159 +1013,133 @@ class UnifiedPlannerPanel:
         last_obs = getattr(combat_model, "last_observation_desc", "Menunggu kontak")
 
         # ----------------------------------------------------------------------
-        # Card 1: STATUS ANCAMAN MINION & INFERENSI BAYES (102px)
+        # Card 1: STATUS ANCAMAN MINION & INFERENSI BAYES (104px)
         # ----------------------------------------------------------------------
-        c1_rect = pygame.Rect(rx + 10, ry + 122, rw - 20, 104)
-        pygame.draw.rect(screen, (255, 255, 255), c1_rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), c1_rect, 1, border_radius=10)
+        c1_rect = pygame.Rect(rx + 10, ry + 122, rw - 20, 106)
+        draw_panel_9slice(screen, c1_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c1_rect.x + 8, c1_rect.y + 4, c1_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
-        pygame.draw.circle(screen, (37, 99, 235), (c1_rect.x + 14, c1_rect.y + 14), 3.5)
-        c1_title = self.font_bold.render("MINION GOBLIN: INFERENSI BAYES", True, (15, 23, 42))
-        screen.blit(c1_title, (c1_rect.x + 22, c1_rect.y + 6))
+        screen.blit(self._render_cached(self.font_bold, "MINION GOBLIN: INFERENSI BAYES", ink_light), (c1_rect.x + 15, c1_rect.y + 6))
 
-        # Status badge interaktif
-        mab_badge_r = pygame.Rect(c1_rect.right - 104, c1_rect.y + 5, 96, 18)
         if target_gob and getattr(target_gob, "state", "") == "ATTACK":
-            self._draw_badge(screen, mab_badge_r, "[SERANG!]", (185, 28, 28), (254, 242, 242), (252, 165, 165), dot_col=(239, 68, 68))
+            st_txt, st_col = "[SERANG!]", (252, 165, 165)
         elif target_gob and getattr(target_gob, "state", "") == "CHASE":
-            self._draw_badge(screen, mab_badge_r, "[MENGEJAR]", (194, 65, 12), (255, 247, 237), (253, 186, 116), dot_col=(249, 115, 22))
+            st_txt, st_col = "[MENGEJAR]", (253, 186, 116)
         elif target_gob and min_dist <= 280:
-            self._draw_badge(screen, mab_badge_r, "[TERDETEKSI]", (146, 64, 14), (254, 243, 199), (252, 211, 77), dot_col=(245, 158, 11))
+            st_txt, st_col = "[TERDETEKSI]", ink_gold
         else:
-            self._draw_badge(screen, mab_badge_r, "[PATROL/AMAN]", (22, 101, 52), (220, 252, 231), (134, 239, 172), dot_col=(34, 197, 94))
+            st_txt, st_col = "[PATROL/AMAN]", (134, 239, 172)
+        st_surf = self._render_cached(self.font_badge, st_txt, st_col)
+        screen.blit(st_surf, (c1_rect.right - st_surf.get_width() - 15, c1_rect.y + 7))
 
-        # Subtitle live target
         if target_gob:
             t_name = getattr(target_gob, "name", "goblin")
             t_elite = "ELIT" if getattr(target_gob, "is_elite", False) else "Biasa"
             target_str = f"Target: {t_name} ({t_elite}) | Dist: {min_dist:.0f}px | State: {target_gob.state}"
         else:
             target_str = "Status: Wilayah aman, goblin berada di luar radius deteksi"
-        screen.blit(self.font_xs.render(target_str, True, (71, 85, 105)), (c1_rect.x + 10, c1_rect.y + 25))
+        screen.blit(self._render_cached(self.font_xs, self._fit_text(self.font_xs, target_str, c1_rect.w - 20), ink_sub), (c1_rect.x + 10, c1_rect.y + 26))
 
-        # 3 Metric boxes
         m_w = (c1_rect.width - 20 - 12) // 3
-        m1_r = pygame.Rect(c1_rect.x + 10, c1_rect.y + 38, m_w, 40)
-        m2_r = pygame.Rect(c1_rect.x + 10 + m_w + 6, c1_rect.y + 38, m_w, 40)
-        m3_r = pygame.Rect(c1_rect.x + 10 + (m_w + 6) * 2, c1_rect.y + 38, m_w, 40)
+        m1_r = pygame.Rect(c1_rect.x + 10, c1_rect.y + 39, m_w, 40)
+        m2_r = pygame.Rect(c1_rect.x + 10 + m_w + 6, c1_rect.y + 39, m_w, 40)
+        m3_r = pygame.Rect(c1_rect.x + 10 + (m_w + 6) * 2, c1_rect.y + 39, m_w, 40)
 
         self._draw_metric_box(screen, m1_r, "Prior P(Elit)", f"{prior:.2f}")
         self._draw_metric_box(screen, m2_r, "Bukti Observasi", last_obs)
         self._draw_metric_box(screen, m3_r, "P(Elit | Bukti)", f"{posterior*100:.1f}%")
 
-        # Footer formula & pill klasifikasi
-        hint_y = c1_rect.y + 82
-        formula_txt = f"Bayes P(Elit|E) = {posterior*100:.1f}%"
-        screen.blit(self.font_body.render(formula_txt, True, (71, 85, 105)), (c1_rect.x + 10, hint_y))
+        hint_y = c1_rect.y + 84
+        screen.blit(self._render_cached(self.font_body, f"Bayes P(Elit|E) = {posterior*100:.1f}%", ink_dark), (c1_rect.x + 10, hint_y))
 
         b_hint_r = pygame.Rect(c1_rect.right - 108, hint_y - 2, 98, 18)
         if posterior >= 0.50:
-            self._draw_badge(screen, b_hint_r, "[TIPE: ELIT]", (185, 28, 28), (254, 242, 242), (252, 165, 165))
+            self._draw_badge(screen, b_hint_r, "[TIPE: ELIT]", (132, 16, 16), (254, 242, 242), (252, 165, 165), frame_name="Red Desc Frame.png", center=True)
         elif obs_count > 0 and posterior < 0.20:
-            self._draw_badge(screen, b_hint_r, "[TIPE: BIASA]", (22, 101, 52), (220, 252, 231), (134, 239, 172))
+            self._draw_badge(screen, b_hint_r, "[TIPE: BIASA]", (14, 78, 30), (220, 252, 231), (134, 239, 172), frame_name="Tooltips Panel.png", center=True)
         else:
-            self._draw_badge(screen, b_hint_r, "Bayes Network", (15, 23, 42), (241, 245, 249), (203, 213, 225))
+            self._draw_badge(screen, b_hint_r, "Bayes Network", ink_dark, (241, 245, 249), (203, 213, 225), frame_name="Gold Desc Frame.png", center=True)
 
         # ----------------------------------------------------------------------
-        # Card 2: KEBIJAKAN RISIKO PERTEMPURAN MEU (140px)
+        # Card 2: KEBIJAKAN RISIKO PERTEMPURAN MEU (142px)
         # ----------------------------------------------------------------------
-        c2_rect = pygame.Rect(rx + 10, ry + 232, rw - 20, 140)
-        pygame.draw.rect(screen, (255, 251, 235), c2_rect, border_radius=10)
-        pygame.draw.rect(screen, (253, 230, 138), c2_rect, 1, border_radius=10)
+        c2_rect = pygame.Rect(rx + 10, ry + 232, rw - 20, 142)
+        draw_panel_9slice(screen, c2_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c2_rect.x + 8, c2_rect.y + 4, c2_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
-        pygame.draw.circle(screen, (245, 158, 11), (c2_rect.x + 14, c2_rect.y + 14), 3.5)
-        c2_title = self.font_bold.render("KEBIJAKAN RISIKO: MEU POLICY", True, (146, 64, 14))
-        screen.blit(c2_title, (c2_rect.x + 22, c2_rect.y + 6))
+        screen.blit(self._render_cached(self.font_bold, "KEBIJAKAN RISIKO: MEU", ink_light), (c2_rect.x + 15, c2_rect.y + 6))
 
-        # Badge Rekomendasi Keputusan Real-Time
-        comb_badge_r = pygame.Rect(c2_rect.right - 152, c2_rect.y + 5, 144, 18)
         if decision == CombatDecision.ENGAGE:
-            self._draw_badge(screen, comb_badge_r, "[REKOMENDASI: ENGAGE]", (22, 101, 52), (220, 252, 231), (134, 239, 172), dot_col=(34, 197, 94))
+            rec_txt, rec_col = "[REKOMENDASI: ENGAGE]", (134, 239, 172)
         elif decision == CombatDecision.EVADE:
-            self._draw_badge(screen, comb_badge_r, "[REKOMENDASI: EVADE]", (185, 28, 28), (254, 242, 242), (252, 165, 165), dot_col=(239, 68, 68))
+            rec_txt, rec_col = "[REKOMENDASI: EVADE]", (252, 165, 165)
         elif decision == CombatDecision.HEAL:
-            self._draw_badge(screen, comb_badge_r, "[REKOMENDASI: HEAL]", (30, 64, 175), (219, 234, 254), (147, 197, 253), dot_col=(59, 130, 246))
+            rec_txt, rec_col = "[REKOMENDASI: HEAL]", (147, 197, 253)
         else:
-            self._draw_badge(screen, comb_badge_r, "[STATUS: NO THREAT]", (71, 85, 105), (241, 245, 249), (203, 213, 225), dot_col=(148, 163, 184))
+            rec_txt, rec_col = "[STATUS: NO THREAT]", (226, 232, 240)
+        rec_surf = self._render_cached(self.font_badge, rec_txt, rec_col)
+        screen.blit(rec_surf, (c2_rect.right - rec_surf.get_width() - 15, c2_rect.y + 7))
 
-        # Action Space Capsule dengan Highlighting Real-Time Aksi Terpilih
-        in_box = pygame.Rect(c2_rect.x + 10, c2_rect.y + 26, c2_rect.width - 20, 26)
-        pygame.draw.rect(screen, (255, 255, 255), in_box, border_radius=6)
-        pygame.draw.rect(screen, (253, 230, 138), in_box, 1, border_radius=6)
+        in_box = pygame.Rect(c2_rect.x + 10, c2_rect.y + 27, c2_rect.width - 20, 26)
+        draw_panel_9slice(screen, in_box, "Tooltips Panel.png", scale=1, kit=kit)
 
-        pill_w = (in_box.width - 8) // 3
-        # Pill 1: ENGAGE
-        p1_r = pygame.Rect(in_box.x + 2, in_box.y + 3, pill_w, 20)
+        pill_w = (in_box.width - 10) // 3
+        p1_r = pygame.Rect(in_box.x + 3, in_box.y + 3, pill_w, 20)
         p1_act = (decision == CombatDecision.ENGAGE)
-        p1_bg = (220, 252, 231) if p1_act else (248, 250, 252)
-        p1_border = (22, 101, 52) if p1_act else (226, 232, 240)
-        p1_txt = (22, 101, 52) if p1_act else (100, 116, 139)
-        self._draw_badge(screen, p1_r, f"ENGAGE {metrics['eu_engage']:+.1f}", p1_txt, p1_bg, p1_border, font=self.font_xs, center=True)
+        self._draw_badge(screen, p1_r, f"ENGAGE {metrics['eu_engage']:+.1f}", (14, 78, 30), (220, 252, 231) if p1_act else (241, 245, 249), (22, 101, 52),
+                         font=self.font_xs, center=True, frame_name="Big Wood 2 Btn.png" if p1_act else "Slot 2.png")
 
-        # Pill 2: EVADE
-        p2_r = pygame.Rect(in_box.x + 4 + pill_w, in_box.y + 3, pill_w, 20)
+        p2_r = pygame.Rect(in_box.x + 5 + pill_w, in_box.y + 3, pill_w, 20)
         p2_act = (decision == CombatDecision.EVADE)
-        p2_bg = (254, 226, 226) if p2_act else (248, 250, 252)
-        p2_border = (185, 28, 28) if p2_act else (226, 232, 240)
-        p2_txt = (185, 28, 28) if p2_act else (100, 116, 139)
-        self._draw_badge(screen, p2_r, f"EVADE {metrics['eu_evade']:+.1f}", p2_txt, p2_bg, p2_border, font=self.font_xs, center=True)
+        self._draw_badge(screen, p2_r, f"EVADE {metrics['eu_evade']:+.1f}", (132, 16, 16), (254, 242, 242) if p2_act else (241, 245, 249), (185, 28, 28),
+                         font=self.font_xs, center=True, frame_name="Red Desc Frame.png" if p2_act else "Slot 2.png")
 
-        # Pill 3: HEAL
-        p3_r = pygame.Rect(in_box.x + 6 + pill_w * 2, in_box.y + 3, pill_w, 20)
+        p3_r = pygame.Rect(in_box.x + 7 + pill_w * 2, in_box.y + 3, pill_w, 20)
         p3_act = (decision == CombatDecision.HEAL)
-        p3_bg = (219, 234, 254) if p3_act else (248, 250, 252)
-        p3_border = (30, 64, 175) if p3_act else (226, 232, 240)
-        p3_txt = (30, 64, 175) if p3_act else (100, 116, 139)
         heal_val_txt = f"HEAL {metrics['eu_heal']:+.1f}" if (has_potion and metrics['eu_heal'] > -100) else "HEAL N/A"
-        self._draw_badge(screen, p3_r, heal_val_txt, p3_txt, p3_bg, p3_border, font=self.font_xs, center=True)
+        self._draw_badge(screen, p3_r, heal_val_txt, (16, 48, 118), (219, 234, 254) if p3_act else (241, 245, 249), (30, 64, 175),
+                         font=self.font_xs, center=True, frame_name="Blue Desc Frame.png" if p3_act else "Slot 2.png")
 
-        # Rincian Analisis Utilitas (Tersusun rapi tanpa teks terpotong / meluap)
-        kv_y = c2_rect.y + 56
-        screen.blit(self.font_mono.render("Kondisi HP", True, (180, 83, 9)), (c2_rect.x + 10, kv_y))
+        kv_y = c2_rect.y + 57
+        screen.blit(self._render_cached(self.font_mono, "Kondisi HP", (120, 48, 8)), (c2_rect.x + 10, kv_y))
         cond_str = f"Hero: {hero_hp_raw}/{hero_max_hp} ({hp_hero_ratio*100:.0f}%) | Goblin: {hp_goblin_ratio*100:.0f}% (n={gob_count_eff})"
-        screen.blit(self.font_body.render(cond_str, True, (15, 23, 42)), (c2_rect.x + 82, kv_y))
+        screen.blit(self._render_cached(self.font_body, self._fit_text(self.font_body, cond_str, c2_rect.w - 94), ink_dark), (c2_rect.x + 84, kv_y))
 
         kv_y += 18
-        screen.blit(self.font_mono.render("P(Menang)", True, (180, 83, 9)), (c2_rect.x + 10, kv_y))
+        screen.blit(self._render_cached(self.font_mono, "P(Menang)", (120, 48, 8)), (c2_rect.x + 10, kv_y))
         p_str = f"P(win): {metrics['p_win']*100:.1f}% | Titik Impas P*: 72.55%"
-        screen.blit(self.font_body.render(p_str, True, (15, 23, 42)), (c2_rect.x + 82, kv_y))
+        screen.blit(self._render_cached(self.font_body, self._fit_text(self.font_body, p_str, c2_rect.w - 94), ink_dark), (c2_rect.x + 84, kv_y))
 
         kv_y += 18
-        screen.blit(self.font_mono.render("Ambang HP*", True, (180, 83, 9)), (c2_rect.x + 10, kv_y))
-        hp_star_str = "HP* = 35.0% | Histeresis < 25%"
-        screen.blit(self.font_bold.render(hp_star_str, True, (15, 23, 42)), (c2_rect.x + 82, kv_y))
+        screen.blit(self._render_cached(self.font_mono, "Ambang HP*", (120, 48, 8)), (c2_rect.x + 10, kv_y))
+        screen.blit(self._render_cached(self.font_bold, "HP* = 35.0% | Histeresis < 25%", ink_dark), (c2_rect.x + 84, kv_y))
 
         kv_y += 18
-        screen.blit(self.font_mono.render("Bobot MEU", True, (100, 116, 139)), (c2_rect.x + 10, kv_y))
-        u_str = "Loot:+5.5, Death:-20.0, Evade:-1.5, Heal:-3.0"
-        screen.blit(self.font_xs.render(u_str, True, (100, 116, 139)), (c2_rect.x + 82, kv_y + 1))
+        screen.blit(self._render_cached(self.font_mono, "Bobot MEU", ink_sub), (c2_rect.x + 10, kv_y))
+        screen.blit(self._render_cached(self.font_xs, "Loot:+5.5, Death:-20.0, Evade:-1.5, Heal:-3.0", ink_sub), (c2_rect.x + 84, kv_y + 1))
 
         # ----------------------------------------------------------------------
         # Card 3: FORMULASI KEPUTUSAN STOKASTIK (144px)
         # ----------------------------------------------------------------------
         c3_rect = pygame.Rect(rx + 10, ry + 378, rw - 20, 144)
-        pygame.draw.rect(screen, (255, 255, 255), c3_rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), c3_rect, 1, border_radius=10)
+        draw_panel_9slice(screen, c3_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c3_rect.x + 8, c3_rect.y + 4, c3_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
 
-        pygame.draw.circle(screen, (147, 51, 234), (c3_rect.x + 14, c3_rect.y + 14), 3.5)
-        c3_title = self.font_bold.render("FORMULASI FORMAL DUU MINION", True, (15, 23, 42))
-        screen.blit(c3_title, (c3_rect.x + 22, c3_rect.y + 6))
-
-        teori_badge = pygame.Rect(c3_rect.right - 84, c3_rect.y + 5, 76, 18)
-        self._draw_badge(screen, teori_badge, "[TEORI DUU]", (107, 33, 168), (243, 232, 255), (216, 180, 254))
+        screen.blit(self._render_cached(self.font_bold, "FORMULASI FORMAL DUU MINION", ink_light), (c3_rect.x + 15, c3_rect.y + 6))
+        t_lbl = self._render_cached(self.font_badge, "[TEORI DUU]", ink_gold)
+        screen.blit(t_lbl, (c3_rect.right - t_lbl.get_width() - 15, c3_rect.y + 7))
 
         m_w = (c3_rect.width - 20 - 12) // 3
-        m1_r = pygame.Rect(c3_rect.x + 10, c3_rect.y + 25, m_w, 36)
-        m2_r = pygame.Rect(c3_rect.x + 10 + m_w + 6, c3_rect.y + 25, m_w, 36)
-        m3_r = pygame.Rect(c3_rect.x + 10 + (m_w + 6) * 2, c3_rect.y + 25, m_w, 36)
+        m1_r = pygame.Rect(c3_rect.x + 10, c3_rect.y + 27, m_w, 36)
+        m2_r = pygame.Rect(c3_rect.x + 10 + m_w + 6, c3_rect.y + 27, m_w, 36)
+        m3_r = pygame.Rect(c3_rect.x + 10 + (m_w + 6) * 2, c3_rect.y + 27, m_w, 36)
 
         self._draw_metric_box(screen, m1_r, "Kaidah Keputusan", "argmax EU(a)")
         self._draw_metric_box(screen, m2_r, "Derivasi Impas", "P* = 72.55%")
         self._draw_metric_box(screen, m3_r, "Ambang Kritis", "HP* = 35.0%")
 
-        t_box = pygame.Rect(c3_rect.x + 10, c3_rect.y + 66, c3_rect.width - 20, 70)
-        pygame.draw.rect(screen, (248, 250, 252), t_box, border_radius=6)
-        pygame.draw.rect(screen, (226, 232, 240), t_box, 1, border_radius=6)
+        t_box = pygame.Rect(c3_rect.x + 10, c3_rect.y + 67, c3_rect.width - 20, 70)
+        draw_panel_9slice(screen, t_box, "Tooltips Panel.png", scale=1, kit=kit)
 
         ucc_rows = [
             ("Derivasi Impas: EU(Engage) = EU(Evade)", "[OK]", True),
@@ -1173,50 +1149,55 @@ class UnifiedPlannerPanel:
 
         for i, (r_txt, badge_txt, is_ok) in enumerate(ucc_rows):
             ry_item = t_box.y + 5 + i * 21
-            screen.blit(self.font_mono.render(r_txt, True, (51, 65, 85)), (t_box.x + 8, ry_item))
+            screen.blit(self._render_cached(self.font_mono, self._fit_text(self.font_mono, r_txt, t_box.w - 60), ink_dark), (t_box.x + 8, ry_item))
 
-            b_item_r = pygame.Rect(t_box.right - 48, ry_item - 1, 40, 16)
-            if is_ok:
-                self._draw_badge(screen, b_item_r, badge_txt, (22, 101, 52), (220, 252, 231), (134, 239, 172))
-            else:
-                self._draw_badge(screen, b_item_r, badge_txt, (100, 116, 139), (241, 245, 249), (203, 213, 225))
+            b_item_r = pygame.Rect(t_box.right - 48, ry_item - 1, 40, 17)
+            self._draw_badge(screen, b_item_r, badge_txt, (14, 78, 30), (220, 252, 231), (134, 239, 172), center=True)
 
     def _draw_heuristics_tab(self, screen: pygame.Surface):
-        """Tab 1: Analisis komparatif heuristik pencarian."""
-        rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
+        """Tab 1: Analisis komparatif heuristik pencarian (LiteUI 9-slice + ikon)."""
+        from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
 
-        cur_y = ry + 86
-        t_surf = self.font_title.render("ANALISIS HEURISTIK", True, (15, 23, 42))
+        kit = get_ui_kit()
+        rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
+        ink_dark = (22, 22, 30)
+        ink_sub = (48, 40, 34)
+        ink_light = (248, 244, 232)
+
+        cur_y = ry + 84
+        t_surf = self._render_cached(self.font_title, "ANALISIS HEURISTIK", ink_dark)
         screen.blit(t_surf, (rx + 10, cur_y))
 
-        badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 88, 18)
-        self._draw_badge(screen, badge_rect, "BENCHMARK", (71, 85, 105), (241, 245, 249), (226, 232, 240))
+        badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 88, 19)
+        self._draw_badge(screen, badge_rect, "BENCHMARK", ink_dark, (241, 245, 249), (226, 232, 240), frame_name="Gold Desc Frame.png", center=True)
 
-        c1_rect = pygame.Rect(rx + 10, ry + 124, rw - 20, 190)
-        pygame.draw.rect(screen, (255, 255, 255), c1_rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), c1_rect, 1, border_radius=10)
-
-        c1_title = self.font_bold.render("BENCHMARK MASALAH P1 - P4", True, (15, 23, 42))
-        screen.blit(c1_title, (c1_rect.x + 12, c1_rect.y + 10))
+        c1_rect = pygame.Rect(rx + 10, ry + 114, rw - 20, 200)
+        draw_panel_9slice(screen, c1_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c1_rect.x + 8, c1_rect.y + 4, c1_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
+        screen.blit(self._render_cached(self.font_bold, "BENCHMARK MASALAH P1 - P4", ink_light), (c1_rect.x + 15, c1_rect.y + 6))
 
         p_items = [
-            ("P1 (Key Craft)", "UCS 35 node (1.4ms) | A*(h_max) 16 node (0.8ms)"),
-            ("P2 (Open Gate)", "UCS 48 node (2.8ms) | A*(h_max) 29 node (1.5ms)"),
-            ("P3 (Potion)", "WA*(h_FF) 16 node (18.4ms) - Cost 33.0s"),
-            ("P4 (Full Ekspedisi)", "WA*(h_FF) 37 langkah (118.48s) | 876 node"),
+            ("hammer", "P1 (Key Craft)", "UCS 35 node (1.4ms) | A*(h_max) 16 node (0.8ms)"),
+            ("confirm", "P2 (Open Gate)", "UCS 48 node (2.8ms) | A*(h_max) 29 node (1.5ms)"),
+            ("radish", "P3 (Potion)", "WA*(h_FF) 16 node (18.4ms) - Cost 33.0s"),
+            ("sword", "P4 (Full Ekspedisi)", "WA*(h_FF) 37 langkah (118.48s) | 876 node"),
         ]
-        row_y = c1_rect.y + 32
-        for header, detail in p_items:
-            screen.blit(self.font_bold.render(header, True, (15, 23, 42)), (c1_rect.x + 12, row_y))
-            screen.blit(self.font_body.render(detail, True, (71, 85, 105)), (c1_rect.x + 12, row_y + 16))
-            row_y += 38
+        row_y = c1_rect.y + 29
+        for ico_k, header, detail in p_items:
+            row_box = pygame.Rect(c1_rect.x + 10, row_y, c1_rect.w - 20, 38)
+            draw_panel_9slice(screen, row_box, "Tooltips Panel.png", scale=1, kit=kit)
+            draw_slot(screen, pygame.Rect(row_box.x + 6, row_box.y + 8, 22, 22), icon=self.icons.get(ico_k), scale=1, kit=kit)
+            screen.blit(self._render_cached(self.font_bold, header, ink_dark), (row_box.x + 34, row_box.y + 4))
+            screen.blit(self._render_cached(self.font_body, self._fit_text(self.font_body, detail, row_box.w - 42), ink_sub), (row_box.x + 34, row_box.y + 19))
+            row_y += 42
 
-        c2_rect = pygame.Rect(rx + 10, ry + 322, rw - 20, 202)
-        pygame.draw.rect(screen, (255, 255, 255), c2_rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), c2_rect, 1, border_radius=10)
+        c2_rect = pygame.Rect(rx + 10, ry + 320, rw - 20, 202)
+        draw_panel_9slice(screen, c2_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c2_rect.x + 8, c2_rect.y + 4, c2_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
+        screen.blit(self._render_cached(self.font_bold, "OPTIMASI & SIFAT ADMISIBILITAS", ink_light), (c2_rect.x + 15, c2_rect.y + 6))
 
-        c2_title = self.font_bold.render("OPTIMASI & SIFAT ADMISIBILITAS", True, (15, 23, 42))
-        screen.blit(c2_title, (c2_rect.x + 12, c2_rect.y + 10))
+        inner_opt = pygame.Rect(c2_rect.x + 10, c2_rect.y + 28, c2_rect.w - 20, c2_rect.h - 36)
+        draw_panel_9slice(screen, inner_opt, "Tooltips Panel.png", scale=1, kit=kit)
 
         opts = [
             ("Planning Graph", "h_level admissible (h=4.0 pada Objek, mutex OK)"),
@@ -1224,65 +1205,89 @@ class UnifiedPlannerPanel:
             ("Incremental Budgeting", "Waktu per-frame terukur < 20ms (rata-rata 1.1ms)"),
             ("Batas Geodesik Map", "Rute riil 40 lkg >= 38 Manhattan invarian"),
         ]
-        row_y = c2_rect.y + 32
+        row_y = inner_opt.y + 8
         for header, detail in opts:
-            screen.blit(self.font_bold.render(header, True, (15, 23, 42)), (c2_rect.x + 12, row_y))
-            screen.blit(self.font_body.render(detail, True, (71, 85, 105)), (c2_rect.x + 12, row_y + 16))
-            row_y += 40
+            screen.blit(self._render_cached(self.font_bold, header, ink_dark), (inner_opt.x + 10, row_y))
+            screen.blit(self._render_cached(self.font_body, self._fit_text(self.font_body, detail, inner_opt.w - 20), ink_sub), (inner_opt.x + 10, row_y + 16))
+            row_y += 39
 
     def _draw_htn_tab(self, screen: pygame.Surface, farmer: Optional[HTNNPCAgent],
                       miller: Optional[HTNNPCAgent], clock: Optional[WorldClock]):
-        """Tab 2: HTN Task Decomposition (Opsional)."""
-        rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
+        """Tab 2: HTN Task Decomposition (LiteUI 9-slice + Expression Sprites)."""
+        from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
 
-        cur_y = ry + 86
-        t_surf = self.font_title.render("HTN TASK DECOMPOSITION", True, (15, 23, 42))
+        kit = get_ui_kit()
+        rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
+        ink_dark = (22, 22, 30)
+        ink_sub = (48, 40, 34)
+        ink_green = (14, 78, 30)
+        ink_navy = (16, 48, 118)
+        ink_light = (248, 244, 232)
+
+        cur_y = ry + 84
+        t_surf = self._render_cached(self.font_title, "HTN TASK DECOMPOSITION", ink_dark)
         screen.blit(t_surf, (rx + 10, cur_y))
 
-        badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 88, 18)
-        self._draw_badge(screen, badge_rect, "[OPSIONAL]", (71, 85, 105), (241, 245, 249), (226, 232, 240))
+        badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 1, 88, 19)
+        self._draw_badge(screen, badge_rect, "[OPSIONAL]", ink_dark, (241, 245, 249), (226, 232, 240), center=True)
 
-        c1_rect = pygame.Rect(rx + 10, ry + 124, rw - 20, 104)
-        pygame.draw.rect(screen, (255, 255, 255), c1_rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), c1_rect, 1, border_radius=10)
-
-        c1_title = self.font_bold.render("STATUS SHOP-STYLE HTN ENGINE", True, (15, 23, 42))
-        screen.blit(c1_title, (c1_rect.x + 12, c1_rect.y + 10))
+        c1_rect = pygame.Rect(rx + 10, ry + 114, rw - 20, 128)
+        draw_panel_9slice(screen, c1_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c1_rect.x + 8, c1_rect.y + 4, c1_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
+        screen.blit(self._render_cached(self.font_bold, "STATUS SHOP-STYLE HTN ENGINE", ink_light), (c1_rect.x + 15, c1_rect.y + 6))
 
         if farmer or miller:
+            f_row = pygame.Rect(c1_rect.x + 10, c1_rect.y + 28, c1_rect.w - 20, 36)
+            draw_panel_9slice(screen, f_row, "Tooltips Panel.png", scale=1, kit=kit)
+            f_expr = getattr(farmer, "expression", None) if farmer else "rest"
+            f_icon = self.icons.get(f_expr) or self.icons.get("working")
+            draw_slot(screen, pygame.Rect(f_row.x + 6, f_row.y + 7, 22, 22), icon=f_icon, scale=1, kit=kit)
             f_loc = getattr(farmer, "current_location", "farm") if farmer else "-"
             f_op = farmer.active_operator_queue[0].name if (farmer and farmer.active_operator_queue) else "idle"
-            screen.blit(self.font_body.render(f"Pak Tani (Farmer)   : Loc: {f_loc} | Op: {f_op}", True, (30, 41, 59)), (c1_rect.x + 12, c1_rect.y + 32))
+            screen.blit(self._render_cached(self.font_bold, f"Pak Tani (Farmer)  | {f_loc}", ink_dark), (f_row.x + 34, f_row.y + 4))
+            screen.blit(self._render_cached(self.font_body, f"Op aktif: {f_op}", ink_green), (f_row.x + 34, f_row.y + 19))
 
+            m_row = pygame.Rect(c1_rect.x + 10, c1_rect.y + 68, c1_rect.w - 20, 36)
+            draw_panel_9slice(screen, m_row, "Tooltips Panel.png", scale=1, kit=kit)
+            m_expr = getattr(miller, "expression", None) if miller else "rest"
+            m_icon = self.icons.get(m_expr) or self.icons.get("working")
+            draw_slot(screen, pygame.Rect(m_row.x + 6, m_row.y + 7, 22, 22), icon=m_icon, scale=1, kit=kit)
             m_loc = getattr(miller, "current_location", "windmill") if miller else "-"
             m_op = miller.active_operator_queue[0].name if (miller and miller.active_operator_queue) else "idle"
-            screen.blit(self.font_body.render(f"Penggiling (Miller) : Loc: {m_loc} | Op: {m_op}", True, (71, 85, 105)), (c1_rect.x + 12, c1_rect.y + 52))
+            screen.blit(self._render_cached(self.font_bold, f"Kang Penggiling    | {m_loc}", ink_dark), (m_row.x + 34, m_row.y + 4))
+            screen.blit(self._render_cached(self.font_body, f"Op aktif: {m_op}", ink_navy), (m_row.x + 34, m_row.y + 19))
 
-            screen.blit(self.font_body.render("Dekomposisi hierarkis NPC desa berjalan mandiri.", True, (100, 116, 139)), (c1_rect.x + 12, c1_rect.y + 72))
+            screen.blit(self._render_cached(self.font_xs, "Dekomposisi hierarkis NPC desa berjalan mandiri.", ink_sub), (c1_rect.x + 12, c1_rect.y + 110))
         else:
-            screen.blit(self.font_body.render("Status: Modul opsional di luar materi 35 slide inti", True, (30, 41, 59)), (c1_rect.x + 12, c1_rect.y + 32))
-            screen.blit(self.font_body.render("Engine mandiri tersedia di src/planning/htn.py", True, (71, 85, 105)), (c1_rect.x + 12, c1_rect.y + 52))
-            screen.blit(self.font_body.render("Dekomposisi hierarkis NPC desa berjalan mandiri.", True, (100, 116, 139)), (c1_rect.x + 12, c1_rect.y + 72))
+            info_box = pygame.Rect(c1_rect.x + 10, c1_rect.y + 28, c1_rect.w - 20, 90)
+            draw_panel_9slice(screen, info_box, "Tooltips Panel.png", scale=1, kit=kit)
+            draw_slot(screen, pygame.Rect(info_box.x + 8, info_box.y + 10, 22, 22), icon=self.icons.get("working"), scale=1, kit=kit)
+            screen.blit(self._render_cached(self.font_bold, "Modul opsional di luar materi 35 slide inti", ink_dark), (info_box.x + 36, info_box.y + 13))
+            screen.blit(self._render_cached(self.font_body, "Engine mandiri tersedia di src/planning/htn.py", ink_sub), (info_box.x + 10, info_box.y + 40))
+            screen.blit(self._render_cached(self.font_body, "Dekomposisi hierarkis NPC desa berjalan mandiri.", ink_green), (info_box.x + 10, info_box.y + 62))
 
-        c2_rect = pygame.Rect(rx + 10, ry + 236, rw - 20, 276)
-        pygame.draw.rect(screen, (255, 255, 255), c2_rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), c2_rect, 1, border_radius=10)
+        c2_rect = pygame.Rect(rx + 10, ry + 248, rw - 20, 274)
+        draw_panel_9slice(screen, c2_rect, "Panel.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, pygame.Rect(c2_rect.x + 8, c2_rect.y + 4, c2_rect.w - 16, 20), "Title Panel 2.png", scale=1, kit=kit)
+        screen.blit(self._render_cached(self.font_bold, "SILABUS RESMI AUTOMATED PLANNING", ink_light), (c2_rect.x + 15, c2_rect.y + 6))
 
-        c2_title = self.font_bold.render("SILABUS RESMI AUTOMATED PLANNING", True, (15, 23, 42))
-        screen.blit(c2_title, (c2_rect.x + 12, c2_rect.y + 10))
+        inner_syl = pygame.Rect(c2_rect.x + 10, c2_rect.y + 28, c2_rect.w - 20, c2_rect.h - 36)
+        draw_panel_9slice(screen, inner_syl, "Tooltips Panel.png", scale=1, kit=kit)
 
         syllabus = [
-            "* Formal STRIPS / PDDL Action Models (4 Masalah)",
-            "* Heuristik Admissible (h_max, h_sum, h_level)",
-            "* STRIPS Planning Graph & Mutex Validations",
-            "* Enforced Hill-Climbing & WA* Search Engine",
-            "* Real-Time Re-planning Engine (< 20ms budget)",
-            "* Integrasi Modul Bayesian & DUU Minion",
+            "Formal STRIPS / PDDL Action Models (4 Masalah)",
+            "Heuristik Admissible (h_max, h_sum, h_level)",
+            "STRIPS Planning Graph & Mutex Validations",
+            "Enforced Hill-Climbing & WA* Search Engine",
+            "Real-Time Re-planning Engine (< 20ms budget)",
+            "Integrasi Modul Bayesian & DUU Minion",
         ]
-        s_y = c2_rect.y + 34
+        s_y = inner_syl.y + 12
+        chk_mark = kit.get_scaled("Check Mark.png", size=(10, 8), scale=1)
         for item in syllabus:
-            screen.blit(self.font_body.render(item, True, (51, 65, 85)), (c2_rect.x + 12, s_y))
-            s_y += 33
+            screen.blit(chk_mark, (inner_syl.x + 10, s_y + 4))
+            screen.blit(self._render_cached(self.font_body, self._fit_text(self.font_body, item, inner_syl.w - 34), ink_dark), (inner_syl.x + 26, s_y))
+            s_y += 37
 
     def _fit_text(self, font: pygame.font.Font, text: str, max_w: int) -> str:
         """Memotong teks secara bersih dengan '...' agar tidak melebihi lebar kotak (di-cache)."""
@@ -1538,9 +1543,9 @@ class UnifiedPlannerPanel:
                 pygame.draw.line(self._shadow_surf, (0, 0, 0, alpha), (sx, 0), (sx, rh))
         screen.blit(self._shadow_surf, (rx - 10, ry))
 
-        # 2. Base canvas (#F9FAFC / White)
-        pygame.draw.rect(screen, (249, 250, 252), self.rect, border_radius=10)
-        pygame.draw.rect(screen, (226, 232, 240), self.rect, 1, border_radius=10)
+        # 2. Base canvas (LiteUI Panel 2.png)
+        from ui.kit import draw_panel_9slice, get_ui_kit
+        draw_panel_9slice(screen, self.rect, "Panel 2.png", scale=1, kit=get_ui_kit())
 
         # 3. Top Window Bar: Header teks profesional
         self._draw_top_window_bar(screen)
