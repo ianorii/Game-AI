@@ -26,6 +26,20 @@ LAYOUT PANEL (PENTING)
 import pygame
 
 import config
+from ui.theme import (
+    ACCENT_BLUE,
+    ACCENT_GREEN,
+    ACCENT_RED,
+    BORDER_SLATE,
+    CANVAS_BG,
+    DARK_HEADER_BG,
+    TEXT_LIGHT,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+    get_theme_fonts,
+)
+
+ACCENT_AMBER = (146, 64, 14)  # #92400E - kontras >= 7:1 di atas putih/terang
 
 
 class DebugOverlay:
@@ -53,9 +67,11 @@ class DebugOverlay:
     # ================================================================ util
     def _ensure_fonts(self):
         if self._font is None:
-            self._font = pygame.font.Font(None, 20)
-            self._font_small = pygame.font.Font(None, 17)
-            self._font_big = pygame.font.Font(None, 26)
+            fonts = get_theme_fonts()
+            self._font = fonts["card_title"]
+            self._font_small = fonts["label"]
+            self._font_mono = fonts["mono"]
+            self._font_big = fonts["panel_title"]
 
     def handle_key(self, key, mod=0):
         """Proses tombol F1..F4 / Shift+F5 / Shift+F12. True bila tombol terkonsumsi."""
@@ -149,20 +165,25 @@ class DebugOverlay:
         return str(v)
 
     def _panel(self, surface, rect, title=None):
-        key = (rect.w, rect.h)
+        has_title = bool(title)
+        key = (rect.w, rect.h, has_title)
         bg = self._panel_cache.get(key)
         if bg is None:
             bg = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
-            bg.fill(config.PANEL_BG)
-            pygame.draw.rect(bg, config.CYAN, bg.get_rect(), 1)
+            bg.fill((*CANVAS_BG, 245))
+            if has_title:
+                hdr_h = min(22, rect.h)
+                pygame.draw.rect(bg, (*DARK_HEADER_BG, 250), (0, 0, rect.w, hdr_h))
+                pygame.draw.line(bg, BORDER_SLATE, (0, hdr_h - 1), (rect.w - 1, hdr_h - 1), 1)
+            pygame.draw.rect(bg, BORDER_SLATE, bg.get_rect(), 1)
             if len(self._panel_cache) > 32:
                 self._panel_cache.clear()
             self._panel_cache[key] = bg
         surface.blit(bg, rect.topleft)
         if title:
-            self.text(surface, title, (rect.x + 8, rect.y + 5), config.CYAN, self._font)
+            self.text(surface, title, (rect.x + 8, rect.y + 2), TEXT_LIGHT, self._font)
 
-    def text(self, surface, msg, pos, color=config.WHITE, font=None):
+    def text(self, surface, msg, pos, color=TEXT_PRIMARY, font=None):
         key = (str(msg), color, id(font or self._font))
         surf = self._text_cache.get(key)
         if surf is None:
@@ -189,7 +210,7 @@ class DebugOverlay:
             if not is_battle:
                 self._legend_bottom = 8
             return
-        h = 18 + 16 * len(active)
+        h = 10 + 18 * len(active)
         if is_battle:
             # Battle Mode: legenda di paling atas kolom kanan
             side = config.BATTLE_SIDE_RECT
@@ -204,8 +225,8 @@ class DebugOverlay:
         rect = pygame.Rect(x, y, w, h)
         self._panel(surface, rect)
         for i, lbl in enumerate(active):
-            self.text(surface, "* " + lbl, (rect.x + 8, rect.y + 4 + 16 * i),
-                      config.YELLOW, self._font_small)
+            self.text(surface, "* " + lbl, (rect.x + 8, rect.y + 4 + 18 * i),
+                      TEXT_PRIMARY, self._font_small)
         self._legend_bottom = rect.bottom + 6
 
     # ============================================================== F1 A*
@@ -254,10 +275,10 @@ class DebugOverlay:
                 f"OPEN={len(result.open_set)}  CLOSED={len(result.closed_set)}  "
                 f"(Dijkstra: oranye)"]
         rx, ry, rw, rh = config.OVERLAY_PATH_RECT
-        self._panel(surface, pygame.Rect(rx, ry, rw, rh))
+        self._panel(surface, pygame.Rect(rx, ry, rw, max(rh, 42)))
         for i, line in enumerate(info):
-            self.text(surface, line, (rx + 6, ry + 4 + 18 * i),
-                      config.WHITE if i == 0 else config.GREY, self._font_small)
+            self.text(surface, line, (rx + 8, ry + 4 + 17 * i),
+                      TEXT_PRIMARY if i == 0 else TEXT_SECONDARY, self._font_small)
 
     # =============================================================== F2 CSP
     def draw_csp(self, surface, game):
@@ -285,33 +306,33 @@ class DebugOverlay:
         lines = []
         for code, ok, detail in report.constraints:
             lines.append((f"[{code}] {'OK ' if ok else 'VIOLATED'} - {detail}",
-                          config.GREEN if ok else config.RED))
+                          ACCENT_GREEN if ok else ACCENT_RED))
         lines.append((f"Energi: {report.energy_used}/{report.capacity}   "
                       f"Item terpasang: {len(game.placements)}",
-                      config.WHITE))
+                      TEXT_PRIMARY))
         for v in report.violations[:5]:
-            lines.append((f"! {v.rule} di {v.cell}: {v.message[:44]}", config.YELLOW))
+            lines.append((f"! {v.rule} di {v.cell}: {v.message[:44]}", ACCENT_AMBER))
         if game.hover and game.hover in report.bad_cells and not game.hover_report_ok:
             lines.append(("Kursor: penempatan DITOLAK (lihat alasan di atas)",
-                          config.RED))
+                          ACCENT_RED))
 
         w = config.OVERLAY_CSP_W
-        h = 30 + 15 * len(lines)
+        h = 32 + 17 * len(lines)
         y = max(self._legend_bottom, config.OVERLAY_CSP_Y)
         rect = pygame.Rect(config.OVERLAY_CSP_X, y, w, h)
         self._panel(surface, rect,
                     "CSP - CONSTRAINT CHECK (hijau=valid / merah=melanggar)")
         for i, (line, color) in enumerate(lines):
-            self.text(surface, line, (rect.x + 8, rect.y + 26 + 15 * i), color,
+            self.text(surface, line, (rect.x + 8, rect.y + 26 + 17 * i), color,
                       self._font_small)
 
     # ======================================================= F3 LOCAL SEARCH
     def draw_local_search(self, surface, game):
         snap = game.sa.snapshot
         if getattr(game, "state", "") == config.STATE_BATTLE:
-            rect = self._col_rect(game, config.BATTLE_SIDE_RECT[2], 168)
+            rect = self._col_rect(game, config.BATTLE_SIDE_RECT[2], 172)
         else:
-            rect = self._left_rect(config.OVERLAY_LOCAL_RECT[2], 168)
+            rect = self._left_rect(config.OVERLAY_LOCAL_RECT[2], 172)
         self._panel(surface, rect, "LOCAL SEARCH - SIMULATED ANNEALING [O]")
         rows = [
             ("Status", "RUNNING..." if snap.running else
@@ -324,16 +345,16 @@ class DebugOverlay:
             ("Accepted / Rejected", f"{snap.accepted} / {snap.rejected}"),
         ]
         for i, (k, v) in enumerate(rows):
-            y = rect.y + 26 + 18 * i
-            self.text(surface, k, (rect.x + 10, y), config.GREY, self._font_small)
-            self.text(surface, v, (rect.x + 150, y), config.WHITE, self._font_small)
+            y = rect.y + 25 + 17 * i
+            self.text(surface, k, (rect.x + 10, y), TEXT_SECONDARY, self._font_small)
+            self.text(surface, v, (rect.x + 150, y), TEXT_PRIMARY, self._font_small)
 
         # bar temperature
-        bar = pygame.Rect(rect.x + 10, rect.y + 148, rect.w - 20, 10)
-        pygame.draw.rect(surface, config.DARK_GREY, bar)
+        bar = pygame.Rect(rect.x + 10, rect.y + 152, rect.w - 20, 10)
+        pygame.draw.rect(surface, (226, 232, 240), bar)
         frac = max(0.0, min(1.0, snap.temp / config.SA_START_TEMP))
-        pygame.draw.rect(surface, config.CYAN, (bar.x, bar.y, int(bar.w * frac), bar.h))
-        pygame.draw.rect(surface, config.GREY, bar, 1)
+        pygame.draw.rect(surface, ACCENT_BLUE, (bar.x, bar.y, int(bar.w * frac), bar.h))
+        pygame.draw.rect(surface, BORDER_SLATE, bar, 1)
 
         # sparkline skor
         if len(snap.history) > 1:
@@ -344,10 +365,10 @@ class DebugOverlay:
             w = rect.w - 20
             for i, v in enumerate(vals):
                 x = rect.x + 10 + int(w * i / (len(vals) - 1))
-                y = rect.y + 152 - int(26 * (v - lo) / rng)
+                y = rect.y + 156 - int(24 * (v - lo) / rng)
                 pts.append((x, y))
             if len(pts) >= 2:
-                pygame.draw.lines(surface, config.YELLOW, False, pts, 1)
+                pygame.draw.lines(surface, ACCENT_AMBER, False, pts, 1)
 
     # =========================================================== F4 MINIMAX
     def draw_minimax(self, surface, game):
@@ -383,14 +404,14 @@ class DebugOverlay:
             "Aksi akar (skor evaluate):",
         ]
         for line in info:
-            self.text(surface, line, (rect.x + 8, y), config.WHITE, self._font_small)
-            y += 15
+            self.text(surface, line, (rect.x + 8, y), TEXT_PRIMARY, self._font_small)
+            y += 17
         for item in ai.last_root_children:
             action, score = item[0], item[1]
-            color = config.GREEN if score >= 0 else config.RED
+            color = ACCENT_GREEN if score >= 0 else ACCENT_RED
             self.text(surface, f"  {action:<8} {score:+d}", (rect.x + 12, y),
-                      color, self._font_small)
-            y += 14
+                      color, self._font_mono)
+            y += 16
 
         # gambar pohon nilai (root + anak + cucu bila muat)
         if ai.last_tree and y < rect.bottom - 20:
@@ -412,43 +433,43 @@ class DebugOverlay:
         rect = self._col_rect(game, side[2], getattr(self, "_mm_h", 536))
         self._panel(surface, rect, "ADVERSARIAL - MINIMAX + ALPHA-BETA")
 
-        y = rect.y + 24
+        y = rect.y + 25
         head = [
-            ("Score=(HP_Boss-HP_Hero)+BuffBoss-ShieldHero", config.CYAN),
-            (f"Depth {st.depth} | Nodes {st.nodes} | Pruned {st.pruned}", config.WHITE),
+            ("Score=(HP_Boss-HP_Hero)+BuffBoss-ShieldHero", ACCENT_BLUE),
+            (f"Depth {st.depth} | Nodes {st.nodes} | Pruned {st.pruned}", TEXT_PRIMARY),
             (f"Root v={st.best_value:+d}  alpha={self._ab(st.alpha)}  "
-             f"beta={self._ab(st.beta)}", config.YELLOW),
+             f"beta={self._ab(st.beta)}", ACCENT_AMBER),
             (f"Boss memilih: {game.battle['chosen'] if game.battle else '-'}",
-             config.GREEN),
-            ("Skor tiap cabang aksi yang dipertimbangkan:", config.WHITE),
+             ACCENT_GREEN),
+            ("Skor tiap cabang aksi yang dipertimbangkan:", TEXT_PRIMARY),
         ]
         for text, color in head:
             self.text(surface, text, (rect.x + 8, y), color, self._font_small)
-            y += 15
+            y += 17
 
         for item in ai.last_root_children:
             action, score = item[0], item[1]
             alpha, beta = (item[2], item[3]) if len(item) > 3 else (0, 0)
-            color = config.GREEN if score >= 0 else config.RED
+            color = ACCENT_GREEN if score >= 0 else ACCENT_RED
             self.text(surface,
                       f"  {action:<12} v={score:+5d} a={self._ab(alpha):>5} "
                       f"b={self._ab(beta):>5}",
-                      (rect.x + 12, y), color, self._font_small)
-            y += 14
+                      (rect.x + 12, y), color, self._font_mono)
+            y += 16
 
         y += 4
         self.text(surface, "Pohon keputusan (v=nilai, a=alpha, b=beta):",
-                  (rect.x + 8, y), config.WHITE, self._font_small)
-        y += 16
+                  (rect.x + 8, y), TEXT_PRIMARY, self._font_small)
+        y += 17
         for text, depth in self._tree_lines(ai.last_tree):
-            if y > rect.bottom - 14:
+            if y > rect.bottom - 17:
                 self.text(surface, "... (pohon dipotong, lihat panel F4 penuh)",
-                          (rect.x + 10, y), config.GREY, self._font_small)
+                          (rect.x + 10, y), TEXT_SECONDARY, self._font_small)
                 break
-            color = config.CYAN if depth == 0 else (
-                config.WHITE if depth == 1 else config.GREY)
-            self.text(surface, text, (rect.x + 10, y), color, self._font_small)
-            y += 14
+            color = ACCENT_BLUE if depth == 0 else (
+                TEXT_PRIMARY if depth == 1 else TEXT_SECONDARY)
+            self.text(surface, text, (rect.x + 10, y), color, self._font_mono)
+            y += 16
 
     def _tree_lines(self, node, max_depth=3, limit=30):
         """Ubah pohon nilai menjadi baris teks (indented) + levelnya."""
@@ -512,11 +533,11 @@ class DebugOverlay:
             y = area.y + 8 + (area.h - 30) * d / max(1, depth_max)
             label = n.label if n.label != "leaf" else "*"
             surf = self._font_small.render(f"{label}={n.value}", True,
-                                           config.CYAN if d == 0 else config.WHITE)
+                                           ACCENT_BLUE if d == 0 else TEXT_PRIMARY)
             x = int(cx - surf.get_width() // 2)
             surface.blit(surf, (x, int(y)))
             if d > 0:
-                pygame.draw.line(surface, config.DARK_GREY,
+                pygame.draw.line(surface, BORDER_SLATE,
                                  (int(cx), int(y) - 4), (int(cx), int(y) - 8), 1)
 
     # ============================================================= F5 STRIPS
@@ -524,24 +545,25 @@ class DebugOverlay:
         monitor = game.plan_monitor
         steps = monitor.step_states()
         w = config.OVERLAY_PLAN_W
-        h = 56 + 16 * max(1, len(steps))
+        has_fail = monitor.last_failure != "-"
+        h = 62 + 18 * max(1, len(steps)) + (18 if has_fail else 0)
         if getattr(game, "state", "") == config.STATE_BATTLE:
             rect = self._col_rect(game, config.BATTLE_SIDE_RECT[2], h)
         else:
             rect = self._left_rect(w, h)
-        status_color = {"OK": config.GREEN, "PLAN FAILURE": config.RED,
-                        "NO PLAN": config.RED}.get(monitor.status, config.YELLOW)
+        status_color = {"OK": ACCENT_GREEN, "PLAN FAILURE": ACCENT_RED,
+                        "NO PLAN": ACCENT_RED}.get(monitor.status, ACCENT_AMBER)
         self._panel(surface, rect, "AUTOMATED PLANNING - STRIPS [Shift+F5]")
         self.text(surface, f"Status: {monitor.status}    Re-plan: {monitor.replan_count}",
-                  (rect.x + 8, rect.y + 24), status_color, self._font_small)
+                  (rect.x + 8, rect.y + 25), status_color, self._font_small)
         for i, (state, action) in enumerate(steps):
-            color = {"DONE": config.GREEN, "ACTIVE": config.YELLOW,
-                     "PENDING": config.GREY}[state]
+            color = {"DONE": ACCENT_GREEN, "ACTIVE": ACCENT_AMBER,
+                     "PENDING": TEXT_SECONDARY}[state]
             mark = {"DONE": "[x]", "ACTIVE": "[>]", "PENDING": "[ ]"}[state]
             self.text(surface,
                       f"{i + 1}. {mark} {action.name:<13} - {action.description[:24]}",
-                      (rect.x + 8, rect.y + 42 + 16 * i), color, self._font_small)
-        if monitor.last_failure != "-":
+                      (rect.x + 8, rect.y + 44 + 18 * i), color, self._font_mono)
+        if has_fail:
             self.text(surface, f"Last failure: {monitor.last_failure[:42]}",
-                      (rect.x + 8, rect.y + 42 + 16 * len(steps) + 2),
-                      config.ORANGE, self._font_small)
+                      (rect.x + 8, rect.y + 44 + 18 * len(steps) + 2),
+                      ACCENT_AMBER, self._font_small)
