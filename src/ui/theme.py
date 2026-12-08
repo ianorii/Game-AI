@@ -48,15 +48,21 @@ FONT_SPECS: Dict[str, Tuple[str, int, bool]] = {
 _FONT_CACHE: Optional[Dict[str, pygame.font.Font]] = None
 _LOADED_FONT_PATHS: Dict[str, str] = {}
 
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_REPO_FONTS_DIR = os.path.join(_REPO_ROOT, "assets", "fonts")
+
 _SANS_REGULAR_CANDIDATES = (
+    os.path.join(_REPO_FONTS_DIR, "NotoSans-Regular.ttf"),
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
 )
 _SANS_BOLD_CANDIDATES = (
+    os.path.join(_REPO_FONTS_DIR, "NotoSans-Bold.ttf"),
     "/usr/share/fonts/noto/NotoSans-Bold.ttf",
     "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
 )
 _MONO_REGULAR_CANDIDATES = (
+    os.path.join(_REPO_FONTS_DIR, "NotoSansMono-Regular.ttf"),
     "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
     "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf",
     "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
@@ -64,19 +70,28 @@ _MONO_REGULAR_CANDIDATES = (
 
 
 def _load_ttf(candidates: Tuple[str, ...], size: int, bold: bool = False, mono: bool = False) -> Tuple[pygame.font.Font, str]:
-    """Memuat TTF dari font sistem yang sudah tersedia (tanpa menambah aset font baru)."""
+    """Memuat TTF dari assets/fonts/ repo lebih dulu, lalu font sistem, lalu default pygame."""
     for path in candidates:
         if os.path.exists(path):
             try:
                 return pygame.font.Font(path, size), path
             except Exception as exc:
                 logger.warning("Gagal memuat font kandidat '%s': %s", path, exc)
+
     sys_spec = "notosansmono,jetbrainsmono,liberationmono,monospace" if mono else "notosans,liberationsans,dejavusans"
     try:
-        return pygame.font.SysFont(sys_spec, size, bold=bold), f"sys:{sys_spec}"
+        matched = pygame.font.match_font(sys_spec, bold=bold)
+        if matched and os.path.exists(matched):
+            return pygame.font.Font(matched, size), matched
     except Exception as exc:
-        logger.warning("SysFont fallback (%s) gagal: %s", sys_spec, exc)
-        return pygame.font.Font(None, max(12, size)), "pygame:default"
+        logger.warning("SysFont lookup (%s) gagal: %s", sys_spec, exc)
+
+    fallback_pt = max(18, int(round(size * 1.45)))
+    logger.warning(
+        "Font repo (assets/fonts/) dan font sistem (%s) tidak ditemukan; memakai font bawaan pygame (size=%d).",
+        sys_spec, fallback_pt,
+    )
+    return pygame.font.Font(None, fallback_pt), "pygame:default"
 
 
 def get_theme_fonts() -> Dict[str, pygame.font.Font]:

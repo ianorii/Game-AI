@@ -376,21 +376,31 @@ def _get_npc_shadow_surf() -> Any:
 
 
 def _get_bubble_font() -> Any:
-    """Memuat font balon ucapan 12 px logis (cached) agar terbaca jelas dari jauh."""
+    """Memuat font balon ucapan 12 px logis (cached) dari aset font tema repo agar portabel."""
     global _BUBBLE_FONT_CACHE
     if _BUBBLE_FONT_CACHE is None:
-        import os
-        import pygame
-        for p in (
-            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
-            "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-SemiBold.ttf",
-            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
-        ):
-            if os.path.exists(p):
-                _BUBBLE_FONT_CACHE = pygame.font.Font(p, 12)
-                break
-        if _BUBBLE_FONT_CACHE is None:
-            _BUBBLE_FONT_CACHE = pygame.font.Font(None, 18)
+        try:
+            from ui.theme import get_theme_fonts
+            _BUBBLE_FONT_CACHE = get_theme_fonts()["label_bold"]
+        except Exception:
+            import logging
+            import os
+            import pygame
+            repo_font = os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "..", "..", "assets", "fonts", "NotoSans-Bold.ttf")
+            )
+            for p in (
+                repo_font,
+                "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+                "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-SemiBold.ttf",
+                "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+            ):
+                if os.path.exists(p):
+                    _BUBBLE_FONT_CACHE = pygame.font.Font(p, 12)
+                    break
+            if _BUBBLE_FONT_CACHE is None:
+                logging.getLogger(__name__).warning("Bubble font fallback ke pygame default (size=18).")
+                _BUBBLE_FONT_CACHE = pygame.font.Font(None, 18)
     return _BUBBLE_FONT_CACHE
 
 

@@ -253,6 +253,44 @@ class TestUIKit(unittest.TestCase):
         )
         overlay.draw(canvas, fake_game)
 
+    def test_10_repo_fonts_bundled_and_loaded_first(self):
+        """Font UI dimuat dari assets/fonts/ repo (+ OFL.txt), dan fallback default memicu warning."""
+        import os
+        from unittest import mock
+        import ui.theme as theme
+        from planning import htn
+
+        repo_fonts_dir = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "assets", "fonts")
+        )
+        for fname in ("NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "NotoSansMono-Regular.ttf", "OFL.txt"):
+            self.assertTrue(os.path.exists(os.path.join(repo_fonts_dir, fname)), f"Hilang: {fname}")
+
+        # Reset cache agar menguji pemuatan fresh dari repo
+        theme._FONT_CACHE = None
+        theme._LOADED_FONT_PATHS.clear()
+        fonts = theme.get_theme_fonts()
+        paths = theme.get_loaded_font_paths()
+        self.assertEqual(set(paths.keys()), set(theme.FONT_SPECS.keys()))
+        for role, loaded_path in paths.items():
+            self.assertTrue(
+                loaded_path.startswith(repo_fonts_dir),
+                f"Font '{role}' bukan dari repo assets/fonts/: {loaded_path}"
+            )
+            self.assertTrue(os.path.exists(loaded_path))
+
+        # Speech bubble memakai font tema repo
+        htn._BUBBLE_FONT_CACHE = None
+        self.assertIs(htn._get_bubble_font(), fonts["label_bold"])
+
+        # Fallback ke font bawaan pygame harus memicu log warning
+        with mock.patch("ui.theme.os.path.exists", return_value=False), \
+             mock.patch("ui.theme.pygame.font.match_font", return_value=None):
+            with self.assertLogs("ui.theme", level="WARNING"):
+                f_fb, src_fb = theme._load_ttf(("nonexistent.ttf",), 12)
+            self.assertEqual(src_fb, "pygame:default")
+            self.assertGreaterEqual(f_fb.get_height(), 12)
+
 
 if __name__ == "__main__":
     unittest.main()
