@@ -2791,20 +2791,20 @@ class Game:
         Indikator Mode Kontrol & Lokasi di pojok kiri atas layar memakai LiteUI 9-slice.
         """
         from ui.kit import draw_panel_9slice, get_ui_kit
-        from ui.theme import ACCENT_BLUE, ACCENT_GREEN, TEXT_LIGHT
+        from ui.theme import ACCENT_GREEN, TEXT_LIGHT, TEXT_PRIMARY
 
         kit = get_ui_kit()
         rx, ry, rw, rh = config.OVERLAY_CONTROL_RECT
         is_auto = (getattr(self, "planner_mode", "OFF") == "AUTO") or (self.control_mode == config.CONTROL_AUTOPILOT)
 
         mode_str = "AI AUTO [TAB]" if is_auto else "MANUAL [TAB]"
-        mode_col = ACCENT_GREEN if is_auto else ACCENT_BLUE
+        mode_col = ACCENT_GREEN if is_auto else TEXT_PRIMARY
 
         draw_panel_9slice(screen, pygame.Rect(rx, ry, rw, rh), "Title Panel 2.png", scale=1, kit=kit)
 
         badge_w = 104
         b_rect = pygame.Rect(rx + 5, ry + 4, badge_w, rh - 8)
-        draw_panel_9slice(screen, b_rect, "Big Wood 2 Btn.png" if is_auto else "Blue Desc Frame.png", scale=1, kit=kit)
+        draw_panel_9slice(screen, b_rect, "Big Wood 2 Btn.png" if is_auto else "Tooltips Panel.png", scale=1, kit=kit)
         m_surf = self.font_xs.render(mode_str, True, mode_col)
         screen.blit(m_surf, m_surf.get_rect(center=b_rect.center))
 
@@ -3041,7 +3041,7 @@ class Game:
 
         # ---- kolom tengah: PERLENGKAPAN TEMPUR (CSP LOADOUT) --------------
         cx = 240
-        screen.blit(self._txt("GEAR & LOADOUT (CSP SOLVER)", TEXT_GOLD_ON_DARK, self.font_s),
+        screen.blit(self._txt("GEAR & LOADOUT (CSP SOLVER)", TEXT_LIGHT, self.font_s),
                     (cx, y0 + 8))
 
         cur_loadout = getattr(self, "last_loadout", None) or {}
@@ -3055,32 +3055,31 @@ class Game:
         c_name = cur_loadout.get("charm") or cur_loadout.get("CHARM") or "Tanpa Jimat"
         p_name = cur_loadout.get("consumable") or cur_loadout.get("CONSUMABLE") or "Potion Standar"
 
-        def _draw_gear_slot(sx, sy, label, item_name, color):
+        def _draw_gear_slot(sx, sy, label, item_name, _color=None):
             slot_w, slot_h = 144, 24
-            draw_panel_9slice(screen, pygame.Rect(sx, sy, slot_w, slot_h), "Slot 2.png", scale=1, kit=kit)
-            lbl_col = (146, 64, 14) if color == config.GOLD else (ACCENT_BLUE if color == config.CYAN else ((107, 33, 168) if color == config.PURPLE else ACCENT_GREEN))
-            screen.blit(self._txt(label, lbl_col, self.font_xs), (sx + 6, sy + 3))
+            draw_panel_9slice(screen, pygame.Rect(sx, sy, slot_w, slot_h), "Tooltips Panel.png", scale=1, kit=kit)
+            screen.blit(self._txt(label, (62, 76, 97), self.font_xs), (sx + 6, sy + 3))
             disp = str(item_name)
             while self.font_xs.size(disp)[0] > slot_w - 40 and len(disp) > 5:
                 disp = disp[:-4] + "..."
             screen.blit(self._txt(disp, TEXT_PRIMARY, self.font_xs), (sx + 34, sy + 3))
 
-        _draw_gear_slot(cx, y0 + 34, "[W]", w_name, config.GOLD)
-        _draw_gear_slot(cx + 150, y0 + 34, "[A]", a_name, config.CYAN)
-        _draw_gear_slot(cx, y0 + 64, "[C]", c_name, config.PURPLE)
-        _draw_gear_slot(cx + 150, y0 + 64, "[I]", p_name, config.GREEN)
+        _draw_gear_slot(cx, y0 + 34, "[W]", w_name)
+        _draw_gear_slot(cx + 150, y0 + 34, "[A]", a_name)
+        _draw_gear_slot(cx, y0 + 64, "[C]", c_name)
+        _draw_gear_slot(cx + 150, y0 + 64, "[I]", p_name)
 
         zone = self.zone_name or "PADANG LIAR ELDORIA"
-        screen.blit(self._txt(f"WILAYAH: {zone}", TEXT_LIGHT, self.font_xs),
+        screen.blit(self._txt(f"WILAYAH: {zone}", TEXT_MUTED_DARK, self.font_xs),
                     (cx, y0 + 99))
 
         # ---- kolom kanan: PETUNJUK KONTROL CEPAT --------------------------
         lx = 550
-        screen.blit(self._txt("KONTROL CEPAT", TEXT_GOLD_ON_DARK, self.font_s), (lx, y0 + 8))
+        screen.blit(self._txt("KONTROL CEPAT", TEXT_LIGHT, self.font_s), (lx, y0 + 8))
         legend = [
-            ("[F7] Planning  | [F8] DUU | [F12] LLM", (186, 230, 253)),
-            ("[G] Spatial    | [N] Step Aksi", TEXT_GOLD_ON_DARK),
-            ("[TAB] Mode AI  | [E] Interaksi", TEXT_MINT_ON_DARK),
+            ("[F7] Planning  | [F8] DUU | [F12] LLM", TEXT_MUTED_DARK),
+            ("[G] Spatial    | [N] Step Aksi", TEXT_MUTED_DARK),
+            ("[TAB] Mode AI  | [E] Interaksi", TEXT_MUTED_DARK),
             ("[SPACE] Serang | [P] Pause | [R] Reset", TEXT_MUTED_DARK),
         ]
         for i, (line, color) in enumerate(legend):

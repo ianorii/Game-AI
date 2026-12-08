@@ -636,25 +636,33 @@ class UnifiedPlannerPanel:
                          right_col: Optional[Tuple[int, int, int]] = None,
                          bg_col: Optional[Tuple[int, int, int]] = None,
                          stripe_col: Optional[Tuple[int, int, int]] = None):
-        """Menggambar kartu tema putih/tint ber-strip gelap Title Panel 2 dan bilah status 4px."""
-        from ui.kit import draw_panel_9slice, get_ui_kit
+        """Menggambar kartu tema studio putih tenang ber-header slate muda & aksen tipis."""
         from ui import theme
 
         pygame.draw.rect(screen, bg_col or theme.CARD_BG, rect, border_radius=6)
+        hdr_r = pygame.Rect(rect.x + 1, rect.y + 1, rect.w - 2, 22)
+        pygame.draw.rect(screen, theme.CARD_HEADER_BG, hdr_r, border_top_left_radius=6, border_top_right_radius=6)
+        pygame.draw.line(screen, theme.BORDER_SUBTLE, (rect.x + 1, rect.y + 23), (rect.right - 2, rect.y + 23), 1)
         pygame.draw.rect(screen, theme.BORDER_SLATE, rect, 1, border_radius=6)
         if stripe_col is not None:
-            pygame.draw.rect(screen, stripe_col, (rect.x + 1, rect.y + 26, 4, max(4, rect.h - 29)), border_radius=2)
+            pygame.draw.rect(screen, stripe_col, (rect.x + 1, rect.y + 25, 3, max(4, rect.h - 28)), border_radius=1)
 
-        hdr_r = pygame.Rect(rect.x + 6, rect.y + 4, rect.w - 12, 20)
-        draw_panel_9slice(screen, hdr_r, "Title Panel 2.png", scale=1, kit=get_ui_kit())
         title_fit = self._fit_text(self.font_bold, title, max(80, rect.w - 90))
-        title_surf = self._render_cached(self.font_bold, title_fit, theme.TEXT_LIGHT)
-        screen.blit(title_surf, (rect.x + 13, rect.y + 5))
+        title_surf = self._render_cached(self.font_bold, title_fit, theme.TEXT_PRIMARY)
+        screen.blit(title_surf, (rect.x + 11, rect.y + 3))
         if right_text:
-            r_col = right_col or theme.TEXT_MUTED_DARK
-            max_rw = max(48, rect.w - title_surf.get_width() - 32)
+            col_map = {
+                theme.TEXT_LIGHT: theme.TEXT_PRIMARY,
+                theme.TEXT_MUTED_DARK: theme.TEXT_SECONDARY,
+                theme.TEXT_GOLD_ON_DARK: theme.TEXT_PRIMARY,
+                theme.TEXT_MINT_ON_DARK: theme.ACCENT_GREEN,
+                theme.TEXT_RED_ON_DARK: theme.ACCENT_RED,
+                theme.TEXT_BLUE_ON_DARK: theme.ACCENT_BLUE,
+            }
+            r_col = col_map.get(right_col, right_col or theme.TEXT_SECONDARY)
+            max_rw = max(48, rect.w - title_surf.get_width() - 30)
             r_surf = self._render_cached(self.font_badge, self._fit_text(self.font_badge, right_text, max_rw), r_col)
-            screen.blit(r_surf, (rect.right - r_surf.get_width() - 13, rect.y + 6))
+            screen.blit(r_surf, (rect.right - r_surf.get_width() - 11, rect.y + 4))
 
     @staticmethod
     def _pick_badge_style(bg_col: Tuple[int, int, int], border_col: Tuple[int, int, int]) -> Tuple[Tuple[int, int, int], Tuple[int, int, int], Tuple[int, int, int]]:
@@ -715,26 +723,33 @@ class UnifiedPlannerPanel:
 
     def _draw_checkbox_button(self, screen: pygame.Surface, rect: pygame.Rect,
                               label: str, is_checked: bool = False):
-        """Menggambar tombol checkbox status putih/mint (>= 12px + ikon Check Mark)."""
-        from ui.kit import draw_checkbox, get_ui_kit
+        """Menggambar tombol checkbox status studio bersih (>= 12px) tanpa benturan pixel cokelat."""
         from ui import theme
 
-        kit = get_ui_kit()
         pygame.draw.rect(screen, theme.TINT_MINT if is_checked else theme.CARD_BG, rect, border_radius=5)
         pygame.draw.rect(screen, theme.ACCENT_GREEN if is_checked else theme.BORDER_SLATE, rect, 1, border_radius=5)
-        draw_checkbox(screen, (rect.x + 5, rect.y + (rect.height - 14) // 2), is_checked, size=14, kit=kit)
+        box = pygame.Rect(rect.x + 6, rect.y + (rect.height - 13) // 2, 13, 13)
+        if is_checked:
+            pygame.draw.rect(screen, theme.ACCENT_GREEN, box, border_radius=3)
+            pygame.draw.lines(
+                screen, theme.CARD_BG, False,
+                [(box.x + 3, box.y + 7), (box.x + 5, box.y + 10), (box.x + 10, box.y + 3)],
+                2,
+            )
+        else:
+            pygame.draw.rect(screen, theme.CARD_BG, box, border_radius=3)
+            pygame.draw.rect(screen, theme.BORDER_SLATE, box, 1, border_radius=3)
 
         txt_col = theme.ACCENT_GREEN if is_checked else theme.TEXT_PRIMARY
         txt_surf = self._render_cached(self.font_badge, self._fit_text(self.font_badge, label, rect.width - 24), txt_col)
-        screen.blit(txt_surf, (rect.x + 22, rect.y + (rect.height - txt_surf.get_height()) // 2))
+        screen.blit(txt_surf, (rect.x + 23, rect.y + (rect.height - txt_surf.get_height()) // 2))
 
     def _draw_top_window_bar(self, screen: pygame.Surface):
-        """Menggambar bilah jendela atas dengan Title Panel 2 gelap & teks terang >= 12px."""
-        from ui.kit import draw_panel_9slice, get_ui_kit
+        """Menggambar bilah jendela atas slate gelap tunggal sebagai anchor visual panel."""
         from ui import theme
 
         rx, ry, rw = self.rect.x, self.rect.y, self.rect.width
-        draw_panel_9slice(screen, pygame.Rect(rx + 8, ry + 5, rw - 16, 21), "Title Panel 2.png", scale=1, kit=get_ui_kit())
+        pygame.draw.rect(screen, theme.DARK_HEADER_BG, pygame.Rect(rx + 6, ry + 5, rw - 12, 22), border_radius=5)
 
         headers = {
             0: "DEBUG OVERLAY: AUTOMATED PLANNING",
@@ -745,14 +760,9 @@ class UnifiedPlannerPanel:
         }
         header_text = headers.get(self.active_tab, "DEBUG OVERLAY: AUTOMATED PLANNING")
 
-        ind = self.icons.get("indicator")
-        if ind is not None:
-            screen.blit(ind, (rx + 14, ry + 12))
-        else:
-            pygame.draw.circle(screen, theme.TEXT_GOLD_ON_DARK, (rx + 18, ry + 15), 3)
-
+        pygame.draw.circle(screen, theme.TEXT_MUTED_DARK, (rx + 17, ry + 16), 3)
         title_surf = self._render_cached(self.font_header, header_text, theme.TEXT_LIGHT)
-        screen.blit(title_surf, (rx + 28, ry + 7))
+        screen.blit(title_surf, (rx + 26, ry + 7))
 
     def _draw_tabs(self, screen: pygame.Surface):
         """Menggambar bilah tab terang dengan kapsul aktif putih & aksen biru 3px."""
@@ -798,12 +808,12 @@ class UnifiedPlannerPanel:
 
         if self.active_tab == 4:
             b_rect = pygame.Rect(rx + 10, cur_y, 174, 20)
-            self._draw_badge(screen, b_rect, "[MAS] 3 Agen + Coord.", theme.ACCENT_BLUE, (239, 246, 255), (191, 219, 254))
+            self._draw_badge(screen, b_rect, "[MAS] 3 Agen + Coord.", theme.TEXT_PRIMARY, theme.CARD_HEADER_BG, theme.BORDER_SLATE)
             div_x, sub_x = rx + 188, rx + 196
             sub_txt = "Kooperatif & Kompetitif"
         else:
             b_rect = pygame.Rect(rx + 10, cur_y, 174, 20)
-            self._draw_badge(screen, b_rect, "[UCC] Minion Combat DUU", theme.ACCENT_BLUE, (238, 242, 255), (199, 210, 254))
+            self._draw_badge(screen, b_rect, "[UCC] Minion Combat DUU", theme.TEXT_PRIMARY, theme.CARD_HEADER_BG, theme.BORDER_SLATE)
             div_x, sub_x = rx + 188, rx + 196
             sub_txt = "Live Minion Risk Policy" if self.active_tab == 0 else "STRIPS WA* Planner"
 
@@ -863,9 +873,12 @@ class UnifiedPlannerPanel:
         self._draw_checkbox_button(screen, b2_r, "gate_open", is_checked=gate_done)
         self._draw_checkbox_button(screen, b3_r, "boss_defeated", is_checked=boss_done)
 
-        bar_r = pygame.Rect(c1_rect.x + 12, c1_rect.y + 55, c1_rect.width - 22, 12)
+        bar_r = pygame.Rect(c1_rect.x + 12, c1_rect.y + 57, c1_rect.width - 22, 8)
         pct = min(1.0, max(0.0, step_idx / max(1, total_steps)))
-        draw_bar(screen, bar_r, pct, fill_name="Progress Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
+        pygame.draw.rect(screen, theme.BORDER_SUBTLE, bar_r, border_radius=4)
+        if pct > 0.0:
+            fill_w = max(8, int(round(bar_r.w * pct)))
+            pygame.draw.rect(screen, theme.ACCENT_BLUE, (bar_r.x, bar_r.y, fill_w, bar_r.h), border_radius=4)
 
         tot_cost = sum(a.cost for a in plan) if plan else 118.5
         replan_c = getattr(monitor, "consecutive_replans", 0) if monitor else 0
@@ -882,9 +895,9 @@ class UnifiedPlannerPanel:
         self._draw_white_card(
             screen, c2_rect, "AKSI AKTIF (STRIPS)",
             right_text=act_status,
-            right_col=theme.TEXT_GOLD_ON_DARK if act is not None else theme.TEXT_MINT_ON_DARK,
+            right_col=theme.ACCENT_GREEN,
             bg_col=c2_bg,
-            stripe_col=theme.ACCENT_GREEN,
+            stripe_col=theme.ACCENT_GREEN if act is not None else theme.BORDER_SLATE,
         )
 
         in_box = pygame.Rect(c2_rect.x + 12, c2_rect.y + 27, c2_rect.width - 22, 26)
@@ -898,10 +911,10 @@ class UnifiedPlannerPanel:
         screen.blit(self._render_cached(self.font_bold, act_fit, theme.TEXT_PRIMARY), (in_box.x + 28, in_box.y + 4))
 
         f9_badge = pygame.Rect(in_box.right - 40, in_box.y + 4, 34, 18)
-        self._draw_badge(screen, f9_badge, "[F9]", theme.TEXT_LIGHT, (53, 53, 64), (53, 53, 64), frame_name="Title Panel 2.png", center=True)
+        self._draw_badge(screen, f9_badge, "[F9]", theme.TEXT_PRIMARY, theme.CARD_HEADER_BG, theme.BORDER_SLATE, center=True)
 
         kv_y = c2_rect.y + 56
-        screen.blit(self._render_cached(self.font_mono, "Precond", theme.ACCENT_GREEN), (c2_rect.x + 12, kv_y))
+        screen.blit(self._render_cached(self.font_mono, "Precond", theme.TEXT_SECONDARY), (c2_rect.x + 12, kv_y))
         if not act:
             pre_val = "Semua precondition STRIPS terpenuhi."
         elif act.name == "goto":
@@ -913,7 +926,7 @@ class UnifiedPlannerPanel:
         screen.blit(self._render_cached(self.font_body, self._fit_text(self.font_body, pre_val, c2_rect.w - 112), theme.TEXT_PRIMARY), (c2_rect.x + 98, kv_y))
 
         kv_y += 17
-        screen.blit(self._render_cached(self.font_mono, "Effect", theme.ACCENT_GREEN), (c2_rect.x + 12, kv_y))
+        screen.blit(self._render_cached(self.font_mono, "Effect", theme.TEXT_SECONDARY), (c2_rect.x + 12, kv_y))
         if not act:
             eff_val = "Siap eksekusi tahap berikutnya."
         elif act.name == "goto":
@@ -1387,19 +1400,23 @@ class UnifiedPlannerPanel:
 
         def _paint_mode_bar(s: pygame.Surface, lr: pygame.Rect):
             m_r = pygame.Rect(0, 0, 204, 30)
-            draw_panel_9slice(s, m_r, "Title Panel 2.png", scale=1, kit=kit)
+            pygame.draw.rect(s, theme.CARD_HEADER_BG, m_r, border_radius=6)
+            pygame.draw.rect(s, theme.BORDER_SLATE, m_r, 1, border_radius=6)
             pill_r = pygame.Rect(m_r.x + 44, m_r.y + 4, m_r.w - 50, m_r.h - 8)
             pill_bg = theme.TINT_AMBER if mode_is_mock else theme.TINT_MINT
-            pill_bdr = (180, 130, 30) if mode_is_mock else theme.ACCENT_GREEN
+            pill_bdr = theme.BORDER_SLATE if mode_is_mock else theme.ACCENT_GREEN
             pygame.draw.rect(s, pill_bg, pill_r, border_radius=4)
             pygame.draw.rect(s, pill_bdr, pill_r, 1, border_radius=4)
-            draw_toggle(s, (m_r.x + 8, m_r.y + 7), not mode_is_mock, scale=2, kit=kit)
+            sw_r = pygame.Rect(m_r.x + 7, m_r.y + 7, 30, 16)
+            pygame.draw.rect(s, theme.ACCENT_GREEN if not mode_is_mock else theme.BORDER_SLATE, sw_r, border_radius=8)
+            knob_x = sw_r.right - 8 if not mode_is_mock else sw_r.x + 8
+            pygame.draw.circle(s, theme.CARD_BG, (knob_x, sw_r.centery), 6)
             mode_txt = self._fit_text(self.font_tab4_title, mode_lbl, pill_r.w - 10)
             m_surf = self._render_cached(self.font_tab4_title, mode_txt, ink_dark if mode_is_mock else ink_green)
             s.blit(m_surf, (pill_r.x + (pill_r.w - m_surf.get_width()) // 2, pill_r.y + 2))
 
             ag_rect = pygame.Rect(210, 0, lr.w - 210, 30)
-            draw_panel_9slice(s, ag_rect, "Title Panel 2.png", scale=1, kit=kit)
+            pygame.draw.rect(s, theme.DARK_HEADER_BG, ag_rect, border_radius=6)
             ag_txt = self._fit_text(self.font_tab4_title, f"[C] {sel_name}", ag_rect.w - 16)
             ag_surf = self._render_cached(self.font_tab4_title, ag_txt, ink_light)
             s.blit(ag_surf, (ag_rect.x + (ag_rect.w - ag_surf.get_width()) // 2, ag_rect.y + 5))
@@ -1566,7 +1583,7 @@ class UnifiedPlannerPanel:
         foot_rect = pygame.Rect(rx + 10, foot_y, rw - 20, 38)
 
         def _paint_foot(s: pygame.Surface, lr: pygame.Rect):
-            draw_panel_9slice(s, lr, "Title Panel 2.png", scale=1, kit=kit)
+            pygame.draw.rect(s, theme.DARK_HEADER_BG, lr, border_radius=6)
             s.blit(self._render_cached(self.font_tab4_label, "[1] Festival   [2] Perang Harga   [3] Injection", ink_light), (14, 4))
             s.blit(self._render_cached(self.font_tab4_label, "[4] LLM  [5] Fault  [R] Replay  [C] Agen  [0] Reset", ink_light), (14, 19))
 
@@ -1760,13 +1777,7 @@ class UnifiedPlannerPanel:
         if self._base_chrome_cache is None or self._base_chrome_cache.get_size() != (rw, rh):
             chrome = pygame.Surface((rw, rh), 0, 32)
             chrome.fill(theme.CANVAS_BG)
-            orig_r = self.rect
-            self.rect = pygame.Rect(0, 0, rw, rh)
-            try:
-                draw_panel_9slice(chrome, self.rect, "Tooltips Panel.png", scale=1, kit=get_ui_kit())
-                pygame.draw.rect(chrome, theme.CANVAS_BG, pygame.Rect(4, 4, rw - 8, rh - 8), border_radius=6)
-            finally:
-                self.rect = orig_r
+            pygame.draw.rect(chrome, theme.BORDER_SLATE, pygame.Rect(0, 0, rw, rh), 1, border_radius=8)
             self._base_chrome_cache = chrome
 
         if self._panel_surf_cache is None or self._panel_surf_cache.get_size() != (rw, rh):

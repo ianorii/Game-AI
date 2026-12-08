@@ -10,15 +10,17 @@ logger = logging.getLogger(__name__)
 # ==============================================================================
 # PALET TEMA INSPECTOR & MODAL (BATCH 9 - SIAP PROYEKTOR)
 # ==============================================================================
-CANVAS_BG: Tuple[int, int, int] = (249, 250, 252)        # #F9FAFC
+CANVAS_BG: Tuple[int, int, int] = (248, 250, 252)        # #F8FAFC
 CARD_BG: Tuple[int, int, int] = (255, 255, 255)          # #FFFFFF
-TINT_MINT: Tuple[int, int, int] = (227, 244, 234)        # #E3F4EA
-TINT_AMBER: Tuple[int, int, int] = (251, 239, 201)       # #FBEFC9 (hanya latar dgn teks gelap)
-TINT_RED: Tuple[int, int, int] = (251, 228, 228)         # #FBE4E4
-TINT_BLUE: Tuple[int, int, int] = (232, 240, 254)        # #E8F0FE
+CARD_HEADER_BG: Tuple[int, int, int] = (241, 245, 249)   # #F1F5F9 (header kartu terang tenang)
+TINT_MINT: Tuple[int, int, int] = (236, 253, 245)        # #ECFDF5 (pastel mint lembut)
+TINT_AMBER: Tuple[int, int, int] = (254, 249, 231)       # #FEF9E7 (pastel krem lembut)
+TINT_RED: Tuple[int, int, int] = (254, 242, 242)         # #FEF2F2 (pastel mawar lembut)
+TINT_BLUE: Tuple[int, int, int] = (239, 246, 255)        # #EFF6FF (pastel biru lembut)
 TOOLTIP_CREAM: Tuple[int, int, int] = (251, 242, 235)    # #FBF2EB (Tooltips Panel.png)
-DARK_HEADER_BG: Tuple[int, int, int] = (53, 53, 64)      # #353540 (Title Panel 2.png)
+DARK_HEADER_BG: Tuple[int, int, int] = (30, 41, 59)      # #1E293B (Slate gelap tenang)
 BORDER_SLATE: Tuple[int, int, int] = (203, 213, 225)     # #CBD5E1
+BORDER_SUBTLE: Tuple[int, int, int] = (226, 232, 240)    # #E2E8F0
 
 TEXT_PRIMARY: Tuple[int, int, int] = (30, 41, 59)        # #1E293B (~14.6:1 di putih)
 TEXT_SECONDARY: Tuple[int, int, int] = (62, 76, 97)     # #3E4C61 (>= 7.8:1 di putih/krem)
@@ -166,25 +168,27 @@ def build_contrast_table() -> List[Dict[str, Any]]:
     """Menyusun tabel rasio kontras untuk seluruh pasangan warna teks/latar aktif."""
     pairs = [
         ("TEXT_PRIMARY (#1E293B) on CARD_BG (#FFFFFF)", TEXT_PRIMARY, CARD_BG, "text"),
-        ("TEXT_PRIMARY (#1E293B) on CANVAS_BG (#F9FAFC)", TEXT_PRIMARY, CANVAS_BG, "text"),
-        ("TEXT_PRIMARY (#1E293B) on TINT_MINT (#E3F4EA)", TEXT_PRIMARY, TINT_MINT, "text"),
-        ("TEXT_PRIMARY (#1E293B) on TINT_AMBER (#FBEFC9)", TEXT_PRIMARY, TINT_AMBER, "text"),
-        ("TEXT_PRIMARY (#1E293B) on TINT_RED (#FBE4E4)", TEXT_PRIMARY, TINT_RED, "text"),
-        ("TEXT_PRIMARY (#1E293B) on TINT_BLUE (#E8F0FE)", TEXT_PRIMARY, TINT_BLUE, "text"),
+        ("TEXT_PRIMARY (#1E293B) on CANVAS_BG (#F8FAFC)", TEXT_PRIMARY, CANVAS_BG, "text"),
+        ("TEXT_PRIMARY (#1E293B) on CARD_HEADER_BG (#F1F5F9)", TEXT_PRIMARY, CARD_HEADER_BG, "text"),
+        ("TEXT_PRIMARY (#1E293B) on TINT_MINT (#ECFDF5)", TEXT_PRIMARY, TINT_MINT, "text"),
+        ("TEXT_PRIMARY (#1E293B) on TINT_AMBER (#FEF9E7)", TEXT_PRIMARY, TINT_AMBER, "text"),
+        ("TEXT_PRIMARY (#1E293B) on TINT_RED (#FEF2F2)", TEXT_PRIMARY, TINT_RED, "text"),
+        ("TEXT_PRIMARY (#1E293B) on TINT_BLUE (#EFF6FF)", TEXT_PRIMARY, TINT_BLUE, "text"),
         ("TEXT_PRIMARY (#1E293B) on TOOLTIP_CREAM (#FBF2EB)", TEXT_PRIMARY, TOOLTIP_CREAM, "text"),
         ("TEXT_SECONDARY (#3E4C61) on CARD_BG (#FFFFFF)", TEXT_SECONDARY, CARD_BG, "text"),
-        ("TEXT_SECONDARY (#3E4C61) on CANVAS_BG (#F9FAFC)", TEXT_SECONDARY, CANVAS_BG, "text"),
+        ("TEXT_SECONDARY (#3E4C61) on CANVAS_BG (#F8FAFC)", TEXT_SECONDARY, CANVAS_BG, "text"),
+        ("TEXT_SECONDARY (#3E4C61) on CARD_HEADER_BG (#F1F5F9)", TEXT_SECONDARY, CARD_HEADER_BG, "text"),
         ("TEXT_SECONDARY (#3E4C61) on TOOLTIP_CREAM (#FBF2EB)", TEXT_SECONDARY, TOOLTIP_CREAM, "text"),
         ("ACCENT_BLUE (#1E40AF) on CARD_BG (#FFFFFF)", ACCENT_BLUE, CARD_BG, "accent"),
-        ("ACCENT_BLUE (#1E40AF) on TINT_BLUE (#E8F0FE)", ACCENT_BLUE, TINT_BLUE, "accent"),
+        ("ACCENT_BLUE (#1E40AF) on TINT_BLUE (#EFF6FF)", ACCENT_BLUE, TINT_BLUE, "accent"),
         ("ACCENT_RED (#8F1D1D) on CARD_BG (#FFFFFF)", ACCENT_RED, CARD_BG, "accent"),
-        ("ACCENT_RED (#8F1D1D) on TINT_RED (#FBE4E4)", ACCENT_RED, TINT_RED, "accent"),
+        ("ACCENT_RED (#8F1D1D) on TINT_RED (#FEF2F2)", ACCENT_RED, TINT_RED, "accent"),
         ("ACCENT_GREEN (#14532D) on CARD_BG (#FFFFFF)", ACCENT_GREEN, CARD_BG, "accent"),
-        ("ACCENT_GREEN (#14532D) on TINT_MINT (#E3F4EA)", ACCENT_GREEN, TINT_MINT, "accent"),
-        ("TEXT_LIGHT (#F8F4E8) on DARK_HEADER_BG (#353540)", TEXT_LIGHT, DARK_HEADER_BG, "header"),
-        ("TEXT_GOLD_ON_DARK (#FDE047) on DARK_HEADER_BG (#353540)", TEXT_GOLD_ON_DARK, DARK_HEADER_BG, "header"),
-        ("TEXT_MINT_ON_DARK (#86EFAC) on DARK_HEADER_BG (#353540)", TEXT_MINT_ON_DARK, DARK_HEADER_BG, "header"),
-        ("TEXT_RED_ON_DARK (#FECACA) on DARK_HEADER_BG (#353540)", TEXT_RED_ON_DARK, DARK_HEADER_BG, "header"),
+        ("ACCENT_GREEN (#14532D) on TINT_MINT (#ECFDF5)", ACCENT_GREEN, TINT_MINT, "accent"),
+        ("TEXT_LIGHT (#F8F4E8) on DARK_HEADER_BG (#1E293B)", TEXT_LIGHT, DARK_HEADER_BG, "header"),
+        ("TEXT_GOLD_ON_DARK (#FDE047) on DARK_HEADER_BG (#1E293B)", TEXT_GOLD_ON_DARK, DARK_HEADER_BG, "header"),
+        ("TEXT_MINT_ON_DARK (#86EFAC) on DARK_HEADER_BG (#1E293B)", TEXT_MINT_ON_DARK, DARK_HEADER_BG, "header"),
+        ("TEXT_RED_ON_DARK (#FECACA) on DARK_HEADER_BG (#1E293B)", TEXT_RED_ON_DARK, DARK_HEADER_BG, "header"),
         ("BORDER_SLATE (#CBD5E1) on CARD_BG (#FFFFFF)", BORDER_SLATE, CARD_BG, "decorative"),
     ]
     rows: List[Dict[str, Any]] = []
