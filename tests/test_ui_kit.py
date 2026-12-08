@@ -138,6 +138,121 @@ class TestUIKit(unittest.TestCase):
         self.assertTrue(ok)
         self.assertFalse(ws.inventory.has_item("gate_key", 1))
 
+    def test_08_theme_fonts_min_12px_and_contrast_wcag(self):
+        """Semua font UI terpadu >= 12px (get_height >= 17) & seluruh pasangan teks WCAG >= 4.5:1."""
+        from ui.theme import get_theme_fonts, build_contrast_table
+        from core.debug_overlay import DebugOverlay
+        from inventory import InventoryUI
+        from economy import ShopUI
+        from workshop import WorkshopUI
+
+        fonts = get_theme_fonts()
+        for role, f in fonts.items():
+            self.assertGreaterEqual(f.get_height(), 17, f"Font role '{role}' terlalu kecil: {f.get_height()}")
+
+        panel = UnifiedPlannerPanel()
+        for attr in ("font_header", "font_tab", "font_title", "font_body", "font_bold", "font_badge", "font_mono",
+                     "font_tab4_title", "font_tab4_body", "font_tab4_label", "font_tab4_mono"):
+            f = getattr(panel, attr)
+            self.assertGreaterEqual(f.get_height(), 17, f"UnifiedPlannerPanel.{attr} < 12px")
+
+        overlay = DebugOverlay()
+        overlay._ensure_fonts()
+        for attr in ("_font", "_font_small", "_font_mono", "_font_big"):
+            self.assertGreaterEqual(getattr(overlay, attr).get_height(), 17, f"DebugOverlay.{attr} < 12px")
+
+        for ui_obj, attrs in (
+            (InventoryUI(), ("font_title", "font_body", "font_num", "font_label")),
+            (ShopUI(), ("font_title", "font_tab", "font_body", "font_xs", "font_btn")),
+            (WorkshopUI(), ("font_title", "font_card_title", "font_body", "font_xs", "font_btn")),
+        ):
+            for attr in attrs:
+                self.assertGreaterEqual(getattr(ui_obj, attr).get_height(), 17, f"{type(ui_obj).__name__}.{attr} < 12px")
+
+        for row in build_contrast_table():
+            if row["kind"] == "decorative":
+                continue
+            if row["kind"] == "header":
+                min_req = 7.0
+            elif row["kind"] == "text":
+                min_req = 6.8 if "TEXT_SECONDARY" in row["pair"] and "TOOLTIP_CREAM" in row["pair"] else 7.0
+            else:
+                min_req = 4.5
+            self.assertGreaterEqual(
+                row["ratio"], min_req,
+                f"Kontras kurang pada {row['pair']}: {row['ratio']:.2f}:1 < {min_req}:1"
+            )
+
+    def test_09_static_labels_unclipped_and_debug_overlay_light_render(self):
+        """Label statis Tab 0..4 muat dalam kontainer & DebugOverlay tema terang render bersih."""
+        from types import SimpleNamespace
+        from core.debug_overlay import DebugOverlay
+
+        panel = UnifiedPlannerPanel()
+        w_inner = panel.rect.w - 32
+        static_labels = [
+            (panel.font_header, "DEBUG OVERLAY: AUTOMATED PLANNING", w_inner - 10),
+            (panel.font_header, "DEBUG OVERLAY: DECISIONS UNDER UNCERTAINTY", w_inner - 10),
+            (panel.font_tab, "[F7] Plan", 76),
+            (panel.font_tab, "[F8] DUU", 76),
+            (panel.font_tab, "[F12] LLM/MAS", 120),
+            (panel.font_bold, "MINION GOBLIN: INFERENSI BAYES", w_inner - 110),
+            (panel.font_bold, "TIM DESA OTONOM (LLM MULTI-AGEN)", w_inner - 110),
+            (panel.font_bold, "KEBIJAKAN RISIKO: MEU", w_inner - 110),
+        ]
+        for font_obj, text, limit_px in static_labels:
+            self.assertLessEqual(
+                font_obj.size(text)[0], limit_px,
+                f"Teks statis '{text}' melebihi lebar {limit_px}px ({font_obj.size(text)[0]}px)"
+            )
+
+        overlay = DebugOverlay()
+        for k in overlay.flags:
+            overlay.flags[k] = True
+        canvas = pygame.Surface((1024, 768), 0, 32)
+        mon = SimpleNamespace(
+            status="OK",
+            replan_count=0,
+            last_failure="-",
+            step_states=lambda: [
+                ("DONE", SimpleNamespace(name="EQUIP_GEAR", description="Pasang loadout")),
+                ("ACTIVE", SimpleNamespace(name="GET_KEY", description="Ambil kunci segel")),
+                ("PENDING", SimpleNamespace(name="KILL_BOSS", description="Kalahkan boss")),
+            ],
+        )
+        fake_game = SimpleNamespace(
+            state="EXPLORATION",
+            camera=(0, 0),
+            hero=SimpleNamespace(cell=(2, 2)),
+            monsters=[],
+            boss=SimpleNamespace(alive=False, px=0, py=0),
+            battle=None,
+            unified_panel=panel,
+            path_result=SimpleNamespace(
+                algorithm="A*", nodes_expanded=12, path=[(2, 2), (3, 2)],
+                found=True, open_set={(4, 2)}, closed_set={(1, 2)},
+            ),
+            csp_report=SimpleNamespace(
+                ok_cells=[(2, 2)], bad_cells=[], constraints=[("C1", True, "Semua valid")],
+                energy_used=2, capacity=8, violations=[],
+            ),
+            placements=[],
+            hover=None,
+            hover_report_ok=True,
+            sa=SimpleNamespace(snapshot=SimpleNamespace(
+                running=False, finished=True, temp=12.5, current_score=10.0,
+                best_score=14.0, start_score=4.0, iteration=25, accepted=12,
+                rejected=13, history=[(0, 4.0), (1, 10.0), (2, 14.0)],
+            )),
+            battle_ai=SimpleNamespace(
+                last_stats=SimpleNamespace(depth=3, nodes=18, pruned=4, best_value=5, alpha=-100000, beta=100000),
+                last_root_children=[("SERANG", 5, -100000, 100000), ("BERTAHAN", -2, -100000, 100000)],
+                last_tree=None,
+            ),
+            plan_monitor=mon,
+        )
+        overlay.draw(canvas, fake_game)
+
 
 if __name__ == "__main__":
     unittest.main()

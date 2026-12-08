@@ -317,7 +317,7 @@ class DebugOverlay:
                           ACCENT_RED))
 
         w = config.OVERLAY_CSP_W
-        h = 32 + 17 * len(lines)
+        h = 38 + 17 * len(lines)
         y = max(self._legend_bottom, config.OVERLAY_CSP_Y)
         rect = pygame.Rect(config.OVERLAY_CSP_X, y, w, h)
         self._panel(surface, rect,
@@ -561,7 +561,7 @@ class DebugOverlay:
                      "PENDING": TEXT_SECONDARY}[state]
             mark = {"DONE": "[x]", "ACTIVE": "[>]", "PENDING": "[ ]"}[state]
             self.text(surface,
-                      f"{i + 1}. {mark} {action.name:<13} - {action.description[:24]}",
+                      f"{i + 1}. {mark} {action.name:<13} - {action.description[:20]}",
                       (rect.x + 8, rect.y + 44 + 18 * i), color, self._font_mono)
         if has_fail:
             self.text(surface, f"Last failure: {monitor.last_failure[:42]}",
