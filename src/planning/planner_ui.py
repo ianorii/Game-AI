@@ -169,6 +169,10 @@ class ExpeditionPlanPanel:
         self.icons: Dict[str, pygame.Surface] = {}
         self._fit_cache: Dict[Tuple[int, str, int], str] = {}
         self._text_surf_cache: Dict[Tuple[int, str, Tuple[int, int, int]], pygame.Surface] = {}
+        self._panel_surf_cache: Optional[pygame.Surface] = None
+        self._panel_surf_key: Optional[Any] = None
+        self._panel_cache_hits: int = 0
+        self._panel_cache_misses: int = 0
         self._load_icons()
 
     def _load_icons(self):
@@ -318,6 +322,10 @@ class HTNPlanPanel:
         self.icons: Dict[str, pygame.Surface] = {}
         self._fit_cache: Dict[Tuple[int, str, int], str] = {}
         self._text_surf_cache: Dict[Tuple[int, str, Tuple[int, int, int]], pygame.Surface] = {}
+        self._panel_surf_cache: Optional[pygame.Surface] = None
+        self._panel_surf_key: Optional[Any] = None
+        self._panel_cache_hits: int = 0
+        self._panel_cache_misses: int = 0
         self._load_icons()
 
     def _load_icons(self):
@@ -490,6 +498,10 @@ class UnifiedPlannerPanel:
         self.icons: Dict[str, pygame.Surface] = {}
         self._fit_cache: Dict[Tuple[int, str, int], str] = {}
         self._text_surf_cache: Dict[Tuple[int, str, Tuple[int, int, int]], pygame.Surface] = {}
+        self._panel_surf_cache: Optional[pygame.Surface] = None
+        self._panel_surf_key: Optional[Any] = None
+        self._panel_cache_hits: int = 0
+        self._panel_cache_misses: int = 0
         self._load_icons()
 
     def warm_up(self, mas_manager: Optional[Any] = None):
@@ -1504,52 +1516,205 @@ class UnifiedPlannerPanel:
         screen.blit(self._render_cached(self.font_tab4_label, "[1] Festival   [2] Perang Harga   [3] Injection", ink_light), (foot_rect.x + 14, foot_rect.y + 4))
         screen.blit(self._render_cached(self.font_tab4_label, "[4] LLM  [5] Fault  [R] Replay  [C] Agen  [0] Reset", ink_light), (foot_rect.x + 14, foot_rect.y + 19))
 
+    def invalidate_cache(self):
+        """Memaksa render ulang panel surface pada pemanggilan draw berikutnya."""
+        self._panel_surf_key = None
+
+    def _compute_panel_cache_key(
+        self,
+        autopilot: Optional[AutopilotController],
+        farmer: Optional[HTNNPCAgent],
+        miller: Optional[HTNNPCAgent],
+        clock: Optional[WorldClock],
+        weather_mgr: Optional[Any],
+        hero: Optional[Any],
+        combat_model: Optional[Any],
+        goblins: Optional[List[Any]],
+        world_state: Optional[Any],
+        mas_manager: Optional[Any],
+    ) -> Any:
+        """Membentuk kunci snapshot ringkas untuk cache permukaan panel per tab."""
+        tab = self.active_tab
+        common = (
+            tab,
+            self.rect.x, self.rect.y, self.rect.width, self.rect.height,
+            getattr(autopilot, "mode", None) if autopilot else None,
+            getattr(autopilot, "status", None) if autopilot else None,
+        )
+        if tab == 0:
+            mon = getattr(autopilot, "monitor", None) if autopilot else None
+            plan = mon.current_plan if mon else None
+            act = mon.current_action if mon else None
+            ws = getattr(autopilot, "world_state", None) if autopilot else None
+            return (
+                common,
+                len(plan) if plan else 0,
+                getattr(mon, "current_step_idx", 0) if mon else 0,
+                getattr(mon, "consecutive_replans", 0) if mon else 0,
+                (act.name, tuple(act.params), act.cost) if act else None,
+                getattr(mon, "last_state_diff", "-") if mon else "-",
+                getattr(mon, "last_nodes_expanded", 886) if mon else 886,
+                round(getattr(mon, "last_search_latency_ms", 1.1), 2) if mon else 1.1,
+                bool(ws.inventory.has_item("gate_key", 1) or ws.inventory.has_item("key", 1)) if ws and hasattr(ws, "inventory") else False,
+                bool(ws.gate.is_open) if ws and hasattr(ws, "gate") else False,
+                bool(getattr(getattr(ws, "boss", None), "is_defeated", False)) if ws else False,
+            )
+        if tab == 1:
+            return (common, "heur")
+        if tab == 2:
+            f_op = farmer.active_operator_queue[0].name if (farmer and farmer.active_operator_queue) else None
+            m_op = miller.active_operator_queue[0].name if (miller and miller.active_operator_queue) else None
+            return (
+                common,
+                getattr(farmer, "current_location", None) if farmer else None,
+                getattr(farmer, "expression", None) if farmer else None,
+                f_op,
+                getattr(miller, "current_location", None) if miller else None,
+                getattr(miller, "expression", None) if miller else None,
+                m_op,
+            )
+        if tab == 3:
+            cm = combat_model or (getattr(hero, "combat_model", None) if hero else None)
+            belief = getattr(cm, "belief", None)
+            gob_sig = None
+            if hero and goblins:
+                best_d = 1e9
+                gob_cnt = 0
+                for g in goblins:
+                    if getattr(g, "alive", False) and getattr(g, "state", "") != "DEAD":
+                        d = math.hypot(g.x - hero.px, g.y - hero.py)
+                        st = getattr(g, "state", "")
+                        if st in ("CHASE", "ATTACK") or d <= 280.0:
+                            gob_cnt += 1
+                            if d < best_d:
+                                best_d = d
+                                gob_sig = (id(g), getattr(g, "name", "goblin"), bool(getattr(g, "is_elite", False)), st, getattr(g, "hp", 0), int(round(d)))
+                gob_sig = (gob_cnt, gob_sig)
+            has_pot = False
+            if world_state and hasattr(world_state, "inventory"):
+                has_pot = bool(world_state.inventory.has_item("potion_red", 1) or world_state.inventory.has_item("potion", 1))
+            return (
+                common,
+                getattr(hero, "hp", None) if hero else None,
+                getattr(hero, "max_hp", None) if hero else None,
+                gob_sig,
+                has_pot,
+                (round(belief.prior_elite, 4), round(belief.posterior_elite, 4), belief.observations_count) if belief else None,
+                getattr(cm, "last_observation_desc", None) if cm else None,
+            )
+        if tab == 4:
+            if mas_manager is None:
+                return (common, None)
+            sel_name = getattr(mas_manager, "selected_agent_name", "Pak Tani")
+            agent = mas_manager.agents.get(sel_name) or next(iter(mas_manager.agents.values()))
+            last_tr = agent.traces[-1] if agent and agent.traces else None
+            tr_sig = (
+                last_tr.status, round(last_tr.latency_ms, 1),
+                last_tr.thought, last_tr.action, repr(last_tr.args), last_tr.observation,
+            ) if last_tr else None
+            recent = mas_manager.board.recent_messages(1)
+            msg_sig = (recent[-1].sender, recent[-1].recipient, recent[-1].content, recent[-1].trusted) if recent else None
+            pw = mas_manager.price_war
+            ws_mas = getattr(mas_manager, "world_state", None)
+            shop_sig = (
+                ws_mas.shop.get_buy_price("seeds_radish"),
+                ws_mas.shop.get_buy_price("seeds_wheat"),
+            ) if ws_mas and hasattr(ws_mas, "shop") else None
+            return (
+                common,
+                sel_name,
+                agent.mode_label if agent else None,
+                agent.status if agent else None,
+                agent.total_error_count() if (agent and hasattr(agent, "total_error_count")) else getattr(agent, "error_count", 0),
+                len(agent.traces) if agent else 0,
+                tr_sig,
+                agent.memory.short_term.estimate_tokens() if agent else 0,
+                len(agent.memory.episodic.events) if agent else 0,
+                tuple(agent.memory.episodic.lessons[-1:]) if agent else (),
+                mas_manager.guardrails.blocked_count,
+                tuple(mas_manager.semantic_rag.last_hits[:1]),
+                tuple(sorted(mas_manager.ledger.locks.items())),
+                tuple((t.task_id, t.title, t.owner, t.status) for t in list(mas_manager.ledger.tasks.values())[:4]),
+                msg_sig,
+                (pw.round, pw.max_rounds, pw.active, len(pw.history), pw.betrayal_count,
+                 pw.cumulative_payoffs.get("farmer"), pw.cumulative_payoffs.get("miller")),
+                shop_sig,
+            )
+        return common
+
     def draw(self, screen: pygame.Surface, autopilot: Optional[AutopilotController] = None,
              farmer: Optional[HTNNPCAgent] = None, miller: Optional[HTNNPCAgent] = None,
              clock: Optional[WorldClock] = None, weather_mgr: Optional[Any] = None,
              camera: Optional[Tuple[int, int]] = None, hero: Optional[Any] = None,
              combat_model: Optional[Any] = None, goblins: Optional[List[Any]] = None,
              world_state: Optional[Any] = None, mas_manager: Optional[Any] = None):
-        """Menggambar panel terpadu satu jendela dengan styling modern compact studio."""
+        """Menggambar panel terpadu satu jendela dengan surface cache berbasis invalidasi data."""
         if not self.visible:
             return
 
         rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
+        state_key = self._compute_panel_cache_key(
+            autopilot, farmer, miller, clock, weather_mgr, hero,
+            combat_model, goblins, world_state, mas_manager,
+        )
+        cache_w, cache_h = rw + 10, rh
+        if (
+            self._panel_surf_cache is not None
+            and self._panel_surf_cache.get_size() == (cache_w, cache_h)
+            and self._panel_surf_key == state_key
+        ):
+            self._panel_cache_hits += 1
+            screen.blit(self._panel_surf_cache, (rx - 10, ry))
+            return
 
-        # 1. Floating shadow kiri
-        if not hasattr(self, "_shadow_surf") or self._shadow_surf is None or self._shadow_surf.get_height() != rh:
-            self._shadow_surf = pygame.Surface((10, rh), pygame.SRCALPHA)
-            for sx in range(10):
-                alpha = int(45 * (sx + 1) / 10)
-                pygame.draw.line(self._shadow_surf, (0, 0, 0, alpha), (sx, 0), (sx, rh))
-        screen.blit(self._shadow_surf, (rx - 10, ry))
+        self._panel_cache_misses += 1
+        if self._panel_surf_cache is None or self._panel_surf_cache.get_size() != (cache_w, cache_h):
+            self._panel_surf_cache = pygame.Surface((cache_w, cache_h), pygame.SRCALPHA)
+        buf = self._panel_surf_cache
+        buf.fill((0, 0, 0, 0))
 
-        # 2. Bingkai luar Tooltips Panel krem-putih + latar canvas #F9FAFC
-        from ui.kit import draw_panel_9slice, get_ui_kit
-        from ui import theme
-        draw_panel_9slice(screen, self.rect, "Tooltips Panel.png", scale=1, kit=get_ui_kit())
-        pygame.draw.rect(screen, theme.CANVAS_BG, pygame.Rect(rx + 4, ry + 4, rw - 8, rh - 8), border_radius=6)
+        orig_rect = self.rect
+        self.rect = pygame.Rect(10, 0, rw, rh)
+        try:
+            # 1. Floating shadow kiri
+            if not hasattr(self, "_shadow_surf") or self._shadow_surf is None or self._shadow_surf.get_height() != rh:
+                self._shadow_surf = pygame.Surface((10, rh), pygame.SRCALPHA)
+                for sx in range(10):
+                    alpha = int(45 * (sx + 1) / 10)
+                    pygame.draw.line(self._shadow_surf, (0, 0, 0, alpha), (sx, 0), (sx, rh))
+            buf.blit(self._shadow_surf, (0, 0))
 
-        # 3. Top Window Bar: Header teks profesional
-        self._draw_top_window_bar(screen)
+            # 2. Bingkai luar Tooltips Panel krem-putih + latar canvas #F9FAFC
+            from ui.kit import draw_panel_9slice, get_ui_kit
+            from ui import theme
+            draw_panel_9slice(buf, self.rect, "Tooltips Panel.png", scale=1, kit=get_ui_kit())
+            pygame.draw.rect(buf, theme.CANVAS_BG, pygame.Rect(14, 4, rw - 8, rh - 8), border_radius=6)
 
-        # 4. Tab Bar (Segmented Capsule)
-        self._draw_tabs(screen)
+            # 3. Top Window Bar: Header teks profesional
+            self._draw_top_window_bar(buf)
 
-        # 5. Cross-Module Status Ribbon & Divider
-        self._draw_cross_module_bar(screen, autopilot, weather_mgr)
+            # 4. Tab Bar (Segmented Capsule)
+            self._draw_tabs(buf)
 
-        # 6. Konten per Tab
-        if self.active_tab == 0:
-            self._draw_planning_tab(screen, autopilot, weather_mgr)
-        elif self.active_tab == 1:
-            self._draw_heuristics_tab(screen)
-        elif self.active_tab == 2:
-            self._draw_htn_tab(screen, farmer, miller, clock)
-        elif self.active_tab == 3:
-            self._draw_uncertainty_tab(screen, weather_mgr, autopilot, hero=hero,
-                                       combat_model=combat_model, goblins=goblins,
-                                       world_state=world_state)
-        elif self.active_tab == 4:
-            self._draw_llm_mas_tab(screen, mas_manager=mas_manager)
+            # 5. Cross-Module Status Ribbon & Divider
+            self._draw_cross_module_bar(buf, autopilot, weather_mgr)
+
+            # 6. Konten per Tab
+            if self.active_tab == 0:
+                self._draw_planning_tab(buf, autopilot, weather_mgr)
+            elif self.active_tab == 1:
+                self._draw_heuristics_tab(buf)
+            elif self.active_tab == 2:
+                self._draw_htn_tab(buf, farmer, miller, clock)
+            elif self.active_tab == 3:
+                self._draw_uncertainty_tab(buf, weather_mgr, autopilot, hero=hero,
+                                           combat_model=combat_model, goblins=goblins,
+                                           world_state=world_state)
+            elif self.active_tab == 4:
+                self._draw_llm_mas_tab(buf, mas_manager=mas_manager)
+        finally:
+            self.rect = orig_rect
+
+        self._panel_surf_key = state_key
+        screen.blit(buf, (rx - 10, ry))
 

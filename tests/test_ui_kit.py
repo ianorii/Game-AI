@@ -407,6 +407,39 @@ class TestUIKit(unittest.TestCase):
         )
         overlay.draw(canvas, long_game)
 
+    def test_12_panel_surface_cache_hit_and_invalidation(self):
+        """Cache permukaan UnifiedPlannerPanel mempercepat frame statis & invalidasi saat data berubah."""
+        from types import SimpleNamespace
+
+        panel = UnifiedPlannerPanel()
+        panel.visible = True
+        panel.active_tab = 0
+        canvas = pygame.Surface((1024, 768), 0, 32)
+        mon = SimpleNamespace(
+            current_plan=[], current_step_idx=0, current_action=None,
+            consecutive_replans=0, last_state_diff="-", last_nodes_expanded=10,
+            last_search_latency_ms=1.0,
+        )
+        auto = SimpleNamespace(monitor=mon, mode="OFF", status="idle", world_state=None)
+
+        panel.draw(canvas, autopilot=auto)
+        misses_1 = panel._panel_cache_misses
+        hits_1 = panel._panel_cache_hits
+        panel.draw(canvas, autopilot=auto)
+        panel.draw(canvas, autopilot=auto)
+        self.assertEqual(panel._panel_cache_misses, misses_1)
+        self.assertEqual(panel._panel_cache_hits, hits_1 + 2)
+
+        # Ubah data -> wajib invalidate & render ulang
+        mon.current_step_idx = 2
+        panel.draw(canvas, autopilot=auto)
+        self.assertEqual(panel._panel_cache_misses, misses_1 + 1)
+
+        # Pindah tab -> wajib invalidate
+        panel.active_tab = 4
+        panel.draw(canvas, autopilot=auto, mas_manager=None)
+        self.assertEqual(panel._panel_cache_misses, misses_1 + 2)
+
 
 if __name__ == "__main__":
     unittest.main()
