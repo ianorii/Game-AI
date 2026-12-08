@@ -172,15 +172,9 @@ class TestUIKit(unittest.TestCase):
         for row in build_contrast_table():
             if row["kind"] == "decorative":
                 continue
-            if row["kind"] == "header":
-                min_req = 7.0
-            elif row["kind"] == "text":
-                min_req = 6.8 if "TEXT_SECONDARY" in row["pair"] and "TOOLTIP_CREAM" in row["pair"] else 7.0
-            else:
-                min_req = 4.5
             self.assertGreaterEqual(
-                row["ratio"], min_req,
-                f"Kontras kurang pada {row['pair']}: {row['ratio']:.2f}:1 < {min_req}:1"
+                row["ratio"], 7.0,
+                f"Kontras < 7.0:1 pada {row['pair']}: {row['ratio']:.2f}:1"
             )
 
     def test_09_static_labels_unclipped_and_debug_overlay_light_render(self):
