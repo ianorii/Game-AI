@@ -21,35 +21,24 @@ Dunia dibangkitkan secara deterministik dari `seed`:
 - **Reruntuhan Obsidian Keep** — pelataran batu, pilar, brazier, Gerbang, Core, dan Boss.
 - **Padang Liar Eldoria** — hamparan rumput terbuka yang menghubungkan semua wilayah.
 
-## 1) Struktur Proyek & Dokumentasi Resmi
-
-### Dokumentasi & Panduan Khusus Modul AI
-- 📘 **Automated Planning**: [docs/README_AUTOMATED_PLANNING.md](docs/README_AUTOMATED_PLANNING.md) *(Panduan STRIPS, WA\*, HTN, Plan Monitor, & Masalah P1-P4)*
-- 📙 **Decisions Under Uncertainty**: [docs/README_DECISION_UNCERTAINTY.md](docs/README_DECISION_UNCERTAINTY.md) *(Panduan Teori Bayes, Banjir Pesisir f\*, MAB Nelayan, & Live Combat)*
-- 📑 **Laporan Induk Sintesis**: [docs/LAPORAN_INDUK.md](docs/LAPORAN_INDUK.md) *(Dokumen Induk Lengkap Seluruh Modul AI)*
-- 🔬 **Laporan Formal Planning**: [docs/LAPORAN_AUTOMATED_PLANNING.md](docs/LAPORAN_AUTOMATED_PLANNING.md)
-- 🎲 **Laporan Formal Uncertainty**: [docs/DECISION_UNCERTAINTY.md](docs/DECISION_UNCERTAINTY.md)
+## 1) Struktur Proyek
 
 ```text
 Game AI/
 ├── assets/
+│   ├── fonts/              # Font Noto Sans & lisensi OFL
+│   ├── generated/          # Ikon & aset gerbang/item yang digenerate
+│   ├── LiteUI-Fantasy/     # Aset frame/panel UI
 │   ├── maps/               # Peta pulau Sunnyside, walkable mask, & building footprints
-│   ├── sunnyside_world/    # Karakter, prop, bangunan desa, & VFX
-│   └── tilesets/           # Atlas tileset Sunnyside & lisensi
+│   └── sunnyside_world/    # Karakter, prop, bangunan desa, & VFX
 ├── data/
 │   ├── catalog.json        # Katalog data-driven item, properti, & harga
 │   ├── collision_overrides.json # Override koordinat rintangan fisik
-│   ├── planning/           # Berkas domain & problem PDDL (.domain, .problem, .htn)
-│   └── screenshots/        # Tangkapan layar referensi pengujian
-├── docs/                   # Laporan teknis resmi & dokumentasi modul AI
-│   ├── README_AUTOMATED_PLANNING.md # Panduan resmi modul Automated Planning
-│   ├── README_DECISION_UNCERTAINTY.md # Panduan resmi modul Decisions Under Uncertainty
-│   ├── LAPORAN_INDUK.md    # Dokumen sintesis induk seluruh modul AI
-│   ├── LAPORAN_AUTOMATED_PLANNING.md
-│   ├── DECISION_UNCERTAINTY.md
-│   ├── figures/            # Grafik distribusi, grafik sensitivitas, & peta analitis
-│   ├── report_data/        # Data mentah benchmark JSON (ground truth)
-│   └── screenshots/        # Tangkapan layar verifikasi UI & gameplay
+│   ├── llm/                # Konfigurasi agen LLM & Multi-Agent System
+│   └── planning/           # Berkas domain & problem PDDL (.domain, .problem, .htn)
+├── docs/
+│   ├── figures/            # Fixture visualisasi footprint yang dipakai test
+│   └── report_data/        # Fixture JSON hasil audit footprint & simulasi game loop
 ├── src/
 │   ├── main.py             # Titik masuk utama game loop Pygame
 │   ├── config.py           # Konfigurasi konstanta, geometri, & parameter game
@@ -59,10 +48,13 @@ Game AI/
 │   ├── core/               # Animal, Battle UI, Entity, Map, WorldGen
 │   ├── decision/           # Decisions Under Uncertainty: Bayes, MDP, Flood, MAB
 │   ├── entities/           # Sprite dinamis (Goblin, VFX)
+│   ├── llm/                # Agen LLM, memory RAG, guardrails, & worker asinkron
+│   ├── multiagent/         # Coordinator, board, task ledger, & Prisoner's Dilemma
 │   ├── planning/           # STRIPS, PDDL Parser, WA*, HTN, Plan Monitor, Unified Dock
+│   ├── ui/                 # Theme & komponen UI reusable
 │   └── world/              # GameMap, Village Deco, Collision Editor
-├── tests/                  # 236 Unit tests otomatis (100% PASS)
-├── tools/                  # Script benchmark, evaluasi, verifikasi, & capture data
+├── tests/                  # Unit tests otomatis
+├── tools/                  # Script benchmark, evaluasi, verifikasi, & utilitas peta
 └── requirements.txt        # Dependensi Python
 ```
 
@@ -179,8 +171,6 @@ Boss menggunakan **Minimax + Alpha-Beta depth 3** untuk memilih aksinya.
 | **Enter / SPACE** | Eksekusi aksi menu terpilih |
 | **F3** | Toggle panel AI Adversarial Thinking |
 | **F4** | Toggle modal perbandingan Loadout CSP (`PrepUI`) |
-
-> Info lengkap seluruh keybinding dan prioritas dispatch tersedia di `docs/KEYMAP.md`.
 
 ### Debug Overlay & Alat Pengembang
 | Tombol | Tampilan |
