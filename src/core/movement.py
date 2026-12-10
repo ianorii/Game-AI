@@ -14,7 +14,7 @@ Fitur:
 from collections import deque
 from dataclasses import dataclass, field
 import math
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import pygame
 
@@ -454,6 +454,57 @@ def _draw_dashed_line(
         pos += dash_len + gap_len
 
 
+_TILE_BLOCK_CACHE: Dict[Tuple[int, Tuple[int, int, int, int], Tuple[int, int, int, int]], pygame.Surface] = {}
+
+
+def _get_tile_highlight_surf(
+    tile_size: int,
+    fill_rgba: Tuple[int, int, int, int],
+    border_rgba: Tuple[int, int, int, int],
+) -> pygame.Surface:
+    key = (tile_size, fill_rgba, border_rgba)
+    surf = _TILE_BLOCK_CACHE.get(key)
+    if surf is None:
+        surf = pygame.Surface((tile_size, tile_size), pygame.SRCALPHA)
+        inner = pygame.Rect(2, 2, max(4, tile_size - 4), max(4, tile_size - 4))
+        pygame.draw.rect(surf, fill_rgba, inner, border_radius=5)
+        pygame.draw.rect(surf, border_rgba, inner, 2, border_radius=5)
+        if len(_TILE_BLOCK_CACHE) > 24:
+            _TILE_BLOCK_CACHE.clear()
+        _TILE_BLOCK_CACHE[key] = surf
+    return surf
+
+
+def _remaining_path_cells(order: MoveOrder, hero_cell: Tuple[int, int]) -> List[Tuple[int, int]]:
+    """Kembalikan daftar blok tile yang akan dilewati Hero mulai dari sel berikutnya hingga target."""
+    raw_path = list(order.result.path) if (order.result is not None and order.result.path) else []
+    if raw_path:
+        if hero_cell in raw_path:
+            # Mulai tepat setelah posisi Hero saat ini
+            idx = max(i for i, c in enumerate(raw_path) if c == hero_cell)
+            cells = raw_path[idx + 1:]
+        else:
+            best_i = min(
+                range(len(raw_path)),
+                key=lambda i: abs(raw_path[i][0] - hero_cell[0]) + abs(raw_path[i][1] - hero_cell[1]),
+            )
+            cells = raw_path[best_i:]
+        if cells:
+            return cells
+
+    rem = order.remaining_waypoints()
+    if not rem:
+        return []
+    out: List[Tuple[int, int]] = []
+    prev = hero_cell
+    for wp in rem:
+        for c in _supercover_cells(prev, wp):
+            if c != hero_cell and (not out or out[-1] != c):
+                out.append(c)
+        prev = wp
+    return out
+
+
 def draw_move_markers(
     surface: pygame.Surface,
     camera: Tuple[float, float],
@@ -461,7 +512,7 @@ def draw_move_markers(
     hero,
     tile_size: int = config.TILE_SIZE,
 ):
-    """Gambar indikator Dota click-to-move di peta (cincin klik, target diamond, sisa jalur)."""
+    """Gambar indikator Dota click-to-move di peta (cincin klik, highlight blok tile, & target diamond)."""
     if order is None:
         return
     if order.state in ("CANCELLED", "BLOCKED") and order.click_anim_t <= 0.0:
@@ -485,36 +536,38 @@ def draw_move_markers(
         ring_col = (217, 119, 6) if order.best_effort else (22, 163, 74)
         pygame.draw.circle(surface, ring_col, (target_cx, target_cy), rad, 2)
 
-    # 2. Jalur tersisa (hanya saat MOVING)
+    # 2. Highlight blok-blok tile yang akan dilewati (hanya saat MOVING)
     if order.state == "MOVING":
-        hero_cx = int(hero.px + tile_size // 2 - camx)
-        hero_cy = int(hero.py + tile_size - 6 - camy)
-        rem = order.remaining_waypoints()
-        pts = [(hero_cx, hero_cy)] + [
-            (wx * tile_size + tile_size // 2 - int(camx),
-             wy * tile_size + tile_size // 2 - int(camy))
-            for (wx, wy) in rem
-        ]
-        line_col = (217, 119, 6) if order.best_effort else (37, 99, 235)
-        for i in range(len(pts) - 1):
-            _draw_dashed_line(surface, line_col, pts[i], pts[i + 1], dash_len=5, gap_len=4, width=2)
-        for i, p in enumerate(pts[1:]):
-            r = 4 if i == 0 else 2
-            pygame.draw.circle(surface, (255, 255, 255), p, r + 1)
-            pygame.draw.circle(surface, line_col, p, r)
+        hero_cell = getattr(hero, "cell", (int(hero.px // tile_size), int(hero.py // tile_size)))
+        cells = _remaining_path_cells(order, hero_cell)
+        if not cells:
+            cells = [order.actual_tile]
 
-        # 3. Marker target persisten
         if order.best_effort:
-            # Diamond amber di titik walkable yang benar-benar dicapai + ghost garis putus ke target terblokir
-            if (actual_cx, actual_cy) != (target_cx, target_cy):
-                _draw_dashed_line(surface, (180, 83, 9), (actual_cx, actual_cy), (target_cx, target_cy), 4, 4, 1)
+            step_surf = _get_tile_highlight_surf(tile_size, (245, 158, 11, 58), (217, 119, 6, 185))
+            end_surf = _get_tile_highlight_surf(tile_size, (245, 158, 11, 92), (180, 83, 9, 235))
+        else:
+            step_surf = _get_tile_highlight_surf(tile_size, (59, 130, 246, 56), (37, 99, 235, 185))
+            end_surf = _get_tile_highlight_surf(tile_size, (34, 197, 94, 82), (22, 163, 74, 235))
+
+        sw, sh = surface.get_size()
+        for cx, cy in cells:
+            rx = cx * tile_size - int(camx)
+            ry = cy * tile_size - int(camy)
+            if -tile_size <= rx <= sw and -tile_size <= ry <= sh:
+                is_end = (cx, cy) == order.actual_tile
+                surface.blit(end_surf if is_end else step_surf, (rx, ry))
+
+        # 3. Marker target persisten di tile akhir
+        if order.best_effort:
             pts_d = [(actual_cx, actual_cy - 6), (actual_cx + 6, actual_cy),
                      (actual_cx, actual_cy + 6), (actual_cx - 6, actual_cy)]
             pygame.draw.polygon(surface, (245, 158, 11), pts_d)
             pygame.draw.polygon(surface, (120, 53, 15), pts_d, 1)
-            # X kecil pada sel target yang terblokir
-            pygame.draw.line(surface, (220, 38, 38), (target_cx - 4, target_cy - 4), (target_cx + 4, target_cy + 4), 2)
-            pygame.draw.line(surface, (220, 38, 38), (target_cx - 4, target_cy + 4), (target_cx + 4, target_cy - 4), 2)
+            if (actual_cx, actual_cy) != (target_cx, target_cy):
+                # X kecil pada sel target yang terblokir
+                pygame.draw.line(surface, (220, 38, 38), (target_cx - 4, target_cy - 4), (target_cx + 4, target_cy + 4), 2)
+                pygame.draw.line(surface, (220, 38, 38), (target_cx - 4, target_cy + 4), (target_cx + 4, target_cy - 4), 2)
         else:
             pts_d = [(target_cx, target_cy - 6), (target_cx + 6, target_cy),
                      (target_cx, target_cy + 6), (target_cx - 6, target_cy)]
