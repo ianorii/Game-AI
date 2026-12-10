@@ -119,9 +119,9 @@ class DebugOverlay:
     def any_active(self) -> bool:
         return any(self.flags.values())
 
-    def handle_click(self, pos: Tuple[int, int], game) -> bool:
-        """Tangani klik pada chip interaktif kartu debug & telan klik yang jatuh di dalam kartu."""
-        if not self.any_active():
+    def handle_click(self, pos: Tuple[int, int], game, button: int = 1) -> bool:
+        """Tangani klik hanya pada chip kontrol ([V]/[T]); klik area peta tetap tembus agar bisa berjalan."""
+        if not self.any_active() or button != 1:
             return False
         if self.flags.get("path") and self._path_state.level_chip_rect and self._path_state.level_chip_rect.collidepoint(pos):
             lvl = self.cycle_path_level()
@@ -133,11 +133,6 @@ class DebugOverlay:
                 game.toggle_build_mode()
             else:
                 game.build_mode = not bool(getattr(game, "build_mode", False))
-            return True
-        for r in self._active_rects:
-            if r is not None and r.collidepoint(pos):
-                return True
-        if self.last_allocation and self.last_allocation.badge_rect and self.last_allocation.badge_rect.collidepoint(pos):
             return True
         return False
 
@@ -329,7 +324,7 @@ class DebugOverlay:
             if avail < 64:
                 break
             if cid == "minimax":
-                h = max(170, min(286, avail - reserved_bottom))
+                h = max(170, min(312, avail - reserved_bottom))
                 r = pygame.Rect(safe_x, y, safe_w, h)
                 mode = "compact" if h < 120 else "full"
                 tip = mm_panel.draw_card_panel(surface, r, mode, game, self._mm_state, mouse_pos=mouse_pos, fonts=fmap)

@@ -212,7 +212,7 @@ class MinimaxPanelState:
 def build_request() -> CardRequest:
     return CardRequest(
         card_id=CARD_ID,
-        full_h=302,
+        full_h=316,
         compact_h=64,
         width=314,
         priority=3,
@@ -361,7 +361,7 @@ def draw_card_panel(
 
     if st is None or src_lbl == "IDLE":
         chip = ("IDLE", TEXT_SECONDARY, CHIP_NEUTRAL_BG, BORDER_SLATE)
-        stack = draw_card(surface, rect, "Minimax + Alpha-Beta", hotkey="F4", status_chip=chip, fonts=fmap)
+        stack = draw_card(surface, rect, "Minimax + Alpha-Beta", hotkey="F4", status_chip=chip, fonts=fmap, accent_color=(79, 70, 229))
         draw_metric_row(surface, stack, "Status", "Menunggu inisialisasi BattleAI", TEXT_SECONDARY, fonts=fmap)
         return None
 
@@ -398,7 +398,7 @@ def draw_card_panel(
         else:
             chip = ("PREVIEW", ACCENT_BLUE, CHIP_BLUE_BG, ACCENT_BLUE)
 
-        stack = draw_card(card_surf, lrect, "Minimax + Alpha-Beta", hotkey="F4", status_chip=chip, fonts=fmap)
+        stack = draw_card(card_surf, lrect, "Minimax + Alpha-Beta", hotkey="F4", status_chip=chip, fonts=fmap, accent_color=(79, 70, 229))
 
         pure_computed = pure_nodes > 0
         pure_txt = (f">={pure_nodes}" if pure_capped else str(pure_nodes)) if pure_computed else "..."
@@ -428,6 +428,15 @@ def draw_card_panel(
                 fonts=fmap,
                 h=16,
             )
+            draw_text(
+                card_surf,
+                "Heuristik: Selisih HP% + Ancaman | Prior",
+                (stack.x, stack.y),
+                TEXT_SECONDARY,
+                fmap["badge"],
+                max_w=stack.w,
+            )
+            stack.space(14)
 
             items = [
                 ("Depth", str(st.depth), TEXT_PRIMARY),

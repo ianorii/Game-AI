@@ -152,7 +152,7 @@ def draw_card_panel(
     csp = getattr(game, "csp", None)
     if report is None:
         chip = ("IDLE", TEXT_SECONDARY, CHIP_NEUTRAL_BG, BORDER_SLATE)
-        draw_card(surface, rect, "CSP Constraints", hotkey="F2", status_chip=chip, fonts=fmap)
+        draw_card(surface, rect, "CSP Constraints", hotkey="F2", status_chip=chip, fonts=fmap, accent_color=ACCENT_GREEN)
         state.build_chip_rect = None
         return
 
@@ -162,7 +162,7 @@ def draw_card_panel(
         if all_ok
         else ("VIOLATED", ACCENT_RED, CHIP_RED_BG, ACCENT_RED)
     )
-    stack = draw_card(surface, rect, "CSP Placement Check", hotkey="F2", status_chip=chip, fonts=fmap)
+    stack = draw_card(surface, rect, "CSP Placement Check", hotkey="F2", status_chip=chip, fonts=fmap, accent_color=ACCENT_GREEN)
 
     placements = getattr(game, "placements", [])
     selected_kind = getattr(game, "selected_kind", "fire_trap")
@@ -267,6 +267,6 @@ def draw_card_panel(
             draw_text(surface, f"! [{v.rule}] {v.cell}: {v.message}", (stack.x, stack.y), ACCENT_AMBER, fmap["badge"], max_w=stack.w)
             stack.space(16)
     elif stack.remaining_h() >= 16:
-        draw_text(surface, "R1: Path Spawn->Core | R2: Fire!=Ice | R3: E<=Cap", (stack.x, stack.y), TEXT_SECONDARY, fmap["badge"], max_w=stack.w)
+        draw_text(surface, "Cek: A* (R1) + 4-Tetangga (R2) + Cap (R3)", (stack.x, stack.y), TEXT_SECONDARY, fmap["badge"], max_w=stack.w)
         stack.space(16)
 

@@ -100,7 +100,7 @@ def draw_card_panel(
     snap = getattr(sa, "snapshot", None) if sa is not None else None
     if snap is None:
         chip = ("IDLE", TEXT_SECONDARY, CHIP_NEUTRAL_BG, BORDER_SLATE)
-        draw_card(surface, rect, "Local Search (SA)", hotkey="F3", status_chip=chip, fonts=fmap)
+        draw_card(surface, rect, "Local Search (SA)", hotkey="F3", status_chip=chip, fonts=fmap, accent_color=ACCENT_AMBER)
         return
 
     state.sync(snap)
@@ -113,7 +113,7 @@ def draw_card_panel(
     else:
         chip = ("IDLE [O]", TEXT_SECONDARY, CHIP_NEUTRAL_BG, BORDER_SLATE)
 
-    stack = draw_card(surface, rect, "Local Search (SA)", hotkey="F3", status_chip=chip, fonts=fmap)
+    stack = draw_card(surface, rect, "Local Search (SA)", hotkey="F3", status_chip=chip, fonts=fmap, accent_color=ACCENT_AMBER)
 
     if mode == "compact":
         draw_metric_row(
@@ -159,7 +159,7 @@ def draw_card_panel(
     draw_bar(
         surface,
         stack,
-        "Temperature (T / T0)",
+        "Suhu T | exp(dE/T)",
         snap.temp / t0,
         value_text=f"{metrics['temp_pct']:.1f}% ({snap.temp:.1f}/{t0:.0f})",
         fill_color=ACCENT_BLUE,

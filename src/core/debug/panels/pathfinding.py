@@ -22,7 +22,7 @@ from core.debug.cards import (
     get_debug_fonts,
 )
 from core.debug.layout import CardRequest
-from core.movement import _draw_dashed_line
+from core.movement import _draw_dashed_line, _get_tile_highlight_surf
 from ui.theme import ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, BORDER_SLATE, TEXT_PRIMARY, TEXT_SECONDARY
 
 
@@ -48,7 +48,7 @@ def build_request(monster_count: int = 0, has_order: bool = False) -> CardReques
     extra_o = 18 if has_order else 0
     return CardRequest(
         card_id=CARD_ID,
-        full_h=min(264, 166 + extra_o + extra_m),
+        full_h=min(282, 184 + extra_o + extra_m),
         compact_h=64,
         width=312,
         priority=0,
@@ -135,19 +135,18 @@ def draw_world(
             state._cache_key = key
         surface.blit(state._cached_surf, (0, 0))
 
-    # ---- L1+: Jalur A* Hero (hanya jika belum digambar aktif oleh MoveOrder) ----
+    # ---- L1+: Highlight blok tile jalur A* Hero (bila belum digambar MoveOrder) ----
     if (order is None or not order.active) and result.path:
-        pts = [
-            (x * t + t // 2 - int(camx), y * t + t // 2 - int(camy))
-            for (x, y) in [game.hero.cell] + list(result.path)
-        ]
-        if len(pts) >= 2:
-            line_col = (217, 119, 6) if not result.found else (37, 99, 235)
-            pygame.draw.lines(surface, line_col, False, pts, 3)
-            for p in pts[1::max(1, len(pts) // 16)]:
-                if view.collidepoint(p):
-                    pygame.draw.circle(surface, (255, 255, 255), p, 3)
-                    pygame.draw.circle(surface, line_col, p, 2)
+        fill = (245, 158, 11, 50) if not result.found else (59, 130, 246, 46)
+        bd = (217, 119, 6, 170) if not result.found else (37, 99, 235, 170)
+        step_surf = _get_tile_highlight_surf(t, fill, bd)
+        end_surf = _get_tile_highlight_surf(t, (22, 163, 74, 72), (22, 163, 74, 220))
+        last_cell = result.path[-1]
+        for (px, py) in result.path:
+            rx = px * t - int(camx)
+            ry = py * t - int(camy)
+            if -t <= rx <= view_w and -t <= ry <= view_h:
+                surface.blit(end_surf if (px, py) == last_cell else step_surf, (rx, ry))
 
     # ---- L3 / L4: Jalur Dijkstra monster & hover tooltip f/g/h ----
     if path_level in ("L3", "L4"):
@@ -181,6 +180,17 @@ def draw_world(
     return None
 
 
+def _format_heuristic(raw: str) -> str:
+    h = str(raw or "manhattan").strip().lower()
+    if h == "manhattan":
+        return "Manhattan (|dx|+|dy|)"
+    if h == "euclidean":
+        return "Euclidean"
+    if h in ("none", "zero", "0"):
+        return "Uniform-Cost (h=0)"
+    return str(raw)
+
+
 def draw_card_panel(
     surface: pygame.Surface,
     rect: pygame.Rect,
@@ -190,13 +200,13 @@ def draw_card_panel(
     path_level: str = "L1",
     fonts: Optional[Dict[str, pygame.font.Font]] = None,
 ):
-    """Render kartu metrik Pathfinding [F1] dengan VStack anti-overlap."""
+    """Render kartu metrik Pathfinding [F1] dengan info heuristik eksplisit & VStack anti-overlap."""
     fmap = fonts or get_debug_fonts()
     result, src, order = _get_active_result_and_source(game)
 
     if result is None:
         chip = ("IDLE", TEXT_SECONDARY, CHIP_NEUTRAL_BG, BORDER_SLATE)
-        stack = draw_card(surface, rect, "Pathfinding", hotkey="F1", status_chip=chip, fonts=fmap)
+        stack = draw_card(surface, rect, "Pathfinding", hotkey="F1", status_chip=chip, fonts=fmap, accent_color=ACCENT_BLUE)
         draw_metric_row(surface, stack, "Status", "Belum ada hasil pencarian", TEXT_SECONDARY, fonts=fmap)
         state.level_chip_rect = None
         return
@@ -208,12 +218,14 @@ def draw_card_panel(
     else:
         chip = ("NO PATH", ACCENT_RED, CHIP_RED_BG, ACCENT_RED)
 
-    stack = draw_card(surface, rect, "Pathfinding (A*/Dijkstra)", hotkey="F1", status_chip=chip, fonts=fmap)
+    stack = draw_card(surface, rect, "Pathfinding (A* / Dijkstra)", hotkey="F1", status_chip=chip, fonts=fmap, accent_color=ACCENT_BLUE)
 
     res_goal = getattr(result, "goal", None)
     res_elapsed = float(getattr(result, "elapsed_ms", 0.0))
     res_cost = float(getattr(result, "cost", len(result.path)))
     res_alg = getattr(result, "algorithm", "A*")
+    heur_raw = getattr(result, "heuristic", "manhattan")
+    heur_lbl = _format_heuristic(heur_raw)
 
     if mode == "compact":
         goal_txt = str(res_goal) if res_goal else "-"
@@ -221,7 +233,7 @@ def draw_card_panel(
             surface,
             stack,
             f"[{src}] {goal_txt}",
-            f"exp={result.nodes_expanded} len={len(result.path)} {res_elapsed:.2f}ms",
+            f"exp={result.nodes_expanded} | h={str(heur_raw).capitalize()} | {res_elapsed:.2f}ms",
             TEXT_PRIMARY,
             TEXT_SECONDARY,
             fonts=fmap,
@@ -255,6 +267,18 @@ def draw_card_panel(
         max_w=max(40, lvl_chip.x - band.x - 6),
     )
 
+    # Baris eksplisit Algoritma & Heuristik yang dipakai
+    draw_metric_row(
+        surface,
+        stack,
+        f"Heuristik ({res_alg})",
+        heur_lbl,
+        ACCENT_BLUE,
+        TEXT_SECONDARY,
+        fonts=fmap,
+        h=16,
+    )
+
     # Grid 2x3 metrik inti
     plen = len(result.path)
     exp = max(0, int(result.nodes_expanded))
@@ -273,7 +297,7 @@ def draw_card_panel(
         surface,
         stack,
         "Efisiensi (len/exp)",
-        f"{eff_pct:.1f}% | {res_alg}",
+        f"{eff_pct:.1f}% | f=g+h",
         TEXT_PRIMARY,
         TEXT_SECONDARY,
         fonts=fmap,
@@ -285,7 +309,7 @@ def draw_card_panel(
         draw_metric_row(
             surface,
             stack,
-            "Click-to-Move [RMB]",
+            "Click-to-Move [Klik]",
             f"WP {min(order.wp_index + 1, len(order.waypoints))}/{len(order.waypoints)} | {rem:.1f} tile",
             ACCENT_BLUE,
             TEXT_SECONDARY,
@@ -296,7 +320,7 @@ def draw_card_panel(
     # Ringkasan Dijkstra monster (atau info bila tidak ada monster patrol aktif)
     monsters = getattr(game, "monsters", ())
     if monsters and stack.remaining_h() >= 34:
-        draw_text(surface, "Dijkstra Monster Patrol:", (stack.x, stack.y), TEXT_SECONDARY, fmap["badge"], max_w=stack.w)
+        draw_text(surface, "Patrol Monster: Dijkstra (h=0, Uniform-Cost)", (stack.x, stack.y), TEXT_SECONDARY, fmap["badge"], max_w=stack.w)
         stack.space(15)
         shown = 0
         max_show = 3 if (order is not None and order.active) else 4

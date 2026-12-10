@@ -153,63 +153,79 @@ def draw_card(
     hotkey: str = "",
     status_chip: Optional[Tuple[str, Tuple[int, int, int], Tuple[int, int, int], Tuple[int, int, int]]] = None,
     fonts: Optional[Dict[str, pygame.font.Font]] = None,
+    accent_color: Tuple[int, int, int] = ACCENT_BLUE,
 ) -> VStack:
     """
-    Gambar kontainer kartu putih/slate dengan header bar gelap 24px dan badge status.
-    Mengembalikan VStack yang sudah diposisikan di bawah header.
+    Gambar kontainer kartu frosted-light dengan strip aksen kiri, header terang beresolusi tinggi,
+    dan badge status/hotkey yang jelas tanpa blok header gelap berat.
     """
     fmap = fonts or get_debug_fonts()
-    hdr_h = min(24, rect.h)
-    key = (rect.w, rect.h, True)
+    hdr_h = min(26, rect.h)
+    key = (rect.w, rect.h, accent_color)
     bg = _PANEL_BG_CACHE.get(key)
     if bg is None:
         bg = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
-        bg.fill((*CARD_BG, 242))
-        pygame.draw.rect(bg, (*DARK_HEADER_BG, 250), (0, 0, rect.w, hdr_h), border_top_left_radius=6, border_top_right_radius=6)
-        pygame.draw.rect(bg, BORDER_SLATE, bg.get_rect(), 1, border_radius=6)
-        if len(_PANEL_BG_CACHE) > 40:
+        bg.fill((252, 253, 255, 240))
+        pygame.draw.rect(
+            bg,
+            (236, 241, 248, 250),
+            (0, 0, rect.w, hdr_h),
+            border_top_left_radius=8,
+            border_top_right_radius=8,
+        )
+        pygame.draw.line(bg, (214, 222, 234), (1, hdr_h), (rect.w - 2, hdr_h), 1)
+        # Strip aksen vertikal kiri sesuai identitas algoritma
+        pygame.draw.rect(
+            bg,
+            (*accent_color, 255),
+            (0, 2, 4, max(4, rect.h - 4)),
+            border_top_left_radius=6,
+            border_bottom_left_radius=6,
+        )
+        pygame.draw.rect(bg, (186, 198, 214), bg.get_rect(), 1, border_radius=8)
+        if len(_PANEL_BG_CACHE) > 48:
             _PANEL_BG_CACHE.clear()
         _PANEL_BG_CACHE[key] = bg
     surface.blit(bg, rect.topleft)
 
-    right_cursor = rect.right - 6
+    right_cursor = rect.right - 8
     if status_chip is not None:
         st_txt, st_fg, st_bg, st_bd = status_chip
         cr = draw_chip(
             surface,
-            (right_cursor, rect.y + 3),
+            (right_cursor, rect.y + 4),
             st_txt,
             fg=st_fg,
             bg=st_bg,
             border=st_bd,
             font=fmap["badge"],
-            pad_x=5,
+            pad_x=6,
             height=18,
             max_w=108,
             right_align=True,
         )
-        right_cursor = cr.x - 4
+        right_cursor = cr.x - 5
 
-    title_x = rect.x + 8
+    title_x = rect.x + 10
     if hotkey:
         hr = draw_chip(
             surface,
-            (title_x, rect.y + 3),
+            (title_x, rect.y + 4),
             hotkey,
-            fg=TEXT_LIGHT,
-            bg=(51, 65, 85),
-            border=(100, 116, 139),
+            fg=(255, 255, 255),
+            bg=accent_color,
+            border=accent_color,
             font=fmap["badge"],
-            pad_x=5,
+            pad_x=6,
             height=18,
         )
         title_x = hr.right + 6
 
     max_title_w = max(20, right_cursor - title_x - 2)
-    t_surf = render_cached_text(title, TEXT_LIGHT, fmap["title"], max_w=max_title_w)
+    t_surf = render_cached_text(title, TEXT_PRIMARY, fmap["title"], max_w=max_title_w)
     surface.blit(t_surf, (title_x, rect.y + (hdr_h - t_surf.get_height()) // 2))
 
-    return VStack(rect, pad_x=8, top_offset=hdr_h + 6, bottom_pad=6, gap=4)
+    return VStack(rect, pad_x=11, top_offset=hdr_h + 6, bottom_pad=6, gap=4)
 
 
 def draw_metric_grid(
@@ -240,10 +256,10 @@ def draw_metric_grid(
             lbl, val, col = items[idx]
             cx = band.x + c_idx * (cell_w + gap_x)
             box = pygame.Rect(cx, band.y, cell_w, band.h)
-            pygame.draw.rect(surface, CARD_HEADER_BG, box, border_radius=4)
-            pygame.draw.rect(surface, BORDER_SLATE, box, 1, border_radius=4)
-            draw_text(surface, lbl, (box.x + 5, box.y + 2), TEXT_SECONDARY, fmap["badge"], max_w=box.w - 10)
-            draw_text(surface, val, (box.x + 5, box.y + 15), col, fmap["mono"], max_w=box.w - 10)
+            pygame.draw.rect(surface, (244, 247, 252), box, border_radius=5)
+            pygame.draw.rect(surface, (226, 232, 240), box, 1, border_radius=5)
+            draw_text(surface, lbl, (box.x + 6, box.y + 2), TEXT_SECONDARY, fmap["badge"], max_w=box.w - 12)
+            draw_text(surface, val, (box.x + 6, box.y + 15), col, fmap["mono"], max_w=box.w - 12)
             rects.append(box)
     return rects
 

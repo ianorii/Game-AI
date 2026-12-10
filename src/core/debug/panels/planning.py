@@ -54,7 +54,7 @@ def draw_card_panel(
     else:
         chip = (monitor.status, ACCENT_AMBER, CHIP_AMBER_BG, ACCENT_AMBER)
 
-    stack = draw_card(surface, rect, "Boss Plan Monitor", hotkey="Shift+F5", status_chip=chip, fonts=fmap)
+    stack = draw_card(surface, rect, "Boss Plan Monitor", hotkey="Shift+F5", status_chip=chip, fonts=fmap, accent_color=(15, 118, 110))
 
     if mode == "compact":
         done_n = sum(1 for st, _ in steps if st == "DONE")
@@ -72,7 +72,7 @@ def draw_card_panel(
     draw_metric_row(
         surface,
         stack,
-        "Plan Status",
+        "STRIPS + h_FF (Relaxed)",
         f"{monitor.status} | Re-plan: {monitor.replan_count}",
         ACCENT_GREEN if monitor.status == "OK" else ACCENT_AMBER,
         TEXT_SECONDARY,

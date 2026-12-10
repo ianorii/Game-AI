@@ -458,10 +458,28 @@ class TestDebugOverlayV2(unittest.TestCase):
         game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (420, 320), "button": 3}))
         self.assertFalse(game.build_mode)
 
-        # 6. Render semua F1..F4 + V tanpa error
+        # 6. Render semua F1..F4 + V tanpa error & klik daerah peta tetap jalan saat Debug Overlay terbuka!
         for key in (pygame.K_F1, pygame.K_v, pygame.K_F2, pygame.K_F3, pygame.K_F4):
             game.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": key, "mod": 0}))
         game.render()
+
+        # Klik LMB/RMB pada area di dalam kartu debug (bukan tombol chip) tetap menggerakkan Hero ke tile peta di bawahnya
+        game.overlay.flags = {k: (k == "path") for k in game.overlay.flags}
+        game.render()
+        if game.overlay._active_rects:
+            card_r = game.overlay._active_rects[0]
+            body_pt = (card_r.x + 24, card_r.bottom - 20)
+            game.move_controller.cancel("CANCELLED")
+            game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": body_pt, "button": 1}))
+            self.assertTrue(game.move_controller.has_active(), "Klik LMB saat Debug Overlay terbuka harus tetap menggerakkan Hero!")
+            # Sedangkan klik chip [V] L* mengganti path_level
+            lvl_before = game.overlay.path_level
+            chip_r = game.overlay._path_state.level_chip_rect
+            if chip_r is not None:
+                game.move_controller.cancel("CANCELLED")
+                game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": chip_r.center, "button": 1}))
+                self.assertNotEqual(game.overlay.path_level, lvl_before)
+                self.assertFalse(game.move_controller.has_active(), "Klik tombol chip [V] tidak boleh bocor menjadi perintah jalan")
 
     def test_09_wcag_contrast_and_minimax_card_cache(self):
         """Semua token warna teks/chip >= 4.5:1 WCAG AA, dan cache Surface F4 terpakai ulang."""

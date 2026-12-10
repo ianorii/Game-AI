@@ -1160,7 +1160,7 @@ class Game:
                     self.show_expedition_panel = self.unified_panel.visible and (self.unified_panel.active_tab == 0)
                     self.show_htn_panel = False
                 return
-            if hasattr(self, "overlay") and self.overlay.handle_click(event.pos, self):
+            if hasattr(self, "overlay") and self.overlay.handle_click(event.pos, self, button=event.button):
                 return
             if self.state == config.STATE_BATTLE:
                 if event.button == 1 and not self.battle_ui.is_animating() and self.battle and self.battle.get("phase") == "HERO":
@@ -1183,9 +1183,14 @@ class Game:
                     return
                 # Normal eksplorasi: LMB di musuh = serang, LMB di tanah = Click-to-Move, RMB = Click-to-Move
                 if event.button == 1:
-                    if getattr(self, "debug_map_collision", False) and hasattr(self, "game_map") and self.game_map:
+                    if (
+                        getattr(self, "debug_map_collision", False)
+                        and getattr(getattr(self, "overlay", None), "path_level", "L1") == "L4"
+                        and hasattr(self, "game_map")
+                        and self.game_map
+                    ):
                         self.game_map.handle_debug_click(event.pos, self.camera)
-                    elif cell:
+                    if cell:
                         camx, camy = self.camera
                         wx, wy = event.pos[0] + camx, event.pos[1] + camy
                         clicked_goblin = any(
