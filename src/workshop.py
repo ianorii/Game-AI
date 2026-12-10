@@ -17,7 +17,7 @@ class WorkshopUI:
 
     def __init__(self):
         self.is_open: bool = False
-        self.status_msg: str = "Pilih aksi yang ingin dilakukan di bengkel."
+        self.status_msg: str = "Pilih layanan bengkel."
         self.status_color: Tuple[int, int, int] = config.CYAN
 
         from ui.theme import get_theme_fonts
@@ -49,7 +49,7 @@ class WorkshopUI:
 
     def open(self):
         self.is_open = True
-        self.status_msg = "Pilih aksi yang ingin dilakukan di bengkel."
+        self.status_msg = "Pilih layanan bengkel."
         self.status_color = config.CYAN
 
     def close(self):
@@ -106,7 +106,7 @@ class WorkshopUI:
             world_state.equipped_weapon = pddl_map.get(selected_weapon, "sword_basic")
             world_state.equipped_armor = pddl_map.get(selected_armor, "cloth_armor")
             world_state.equipped_ok = True
-            return True, f"Loadout berhasil dipasang: {selected_weapon} & {selected_armor}!"
+            return True, f"Perlengkapan aktif: {selected_weapon} & {selected_armor}."
         return False, res.message
 
     def handle_event(self, event: pygame.event.Event, world_state: Any) -> Tuple[bool, Optional[str]]:
@@ -206,9 +206,9 @@ class WorkshopUI:
         hdr_r = pygame.Rect(self.modal_rect.x + 16, self.modal_rect.y + 12, self.modal_rect.w - 32, 48)
         draw_panel_9slice(screen, hdr_r, "Title Panel 2.png", scale=1, kit=kit)
 
-        title_txt = self.font_title.render("BENGKEL TEMPA & PERLENGKAPAN", True, TEXT_GOLD_ON_DARK)
+        title_txt = self.font_title.render("BENGKEL DESA", True, TEXT_GOLD_ON_DARK)
         screen.blit(title_txt, (hdr_r.x + 12, hdr_r.y + 5))
-        sub_txt = self.font_xs.render("Tempa Kunci Segel, Racik Ramuan, & Pasang Perlengkapan Tempur", True, TEXT_LIGHT)
+        sub_txt = self.font_xs.render("Tempa kunci gerbang, racik ramuan, & atur perlengkapan", True, TEXT_LIGHT)
         screen.blit(sub_txt, (hdr_r.x + 12, hdr_r.y + 26))
 
         # Close [X] Button
@@ -222,32 +222,32 @@ class WorkshopUI:
         cx = self.close_btn_rect.left - 125
         cy = hdr_r.y + 8
         screen.blit(coin_icon, (cx, cy))
-        screen.blit(self.font_body.render(f": {coins} Koin", True, TEXT_GOLD_ON_DARK), (cx + 20, hdr_r.y + 7))
+        screen.blit(self.font_body.render(f"{coins} Koin", True, TEXT_GOLD_ON_DARK), (cx + 20, hdr_r.y + 7))
 
         # ======================================================================
-        # CARD 1: PASANG PERLENGKAPAN TEMPUR (GEAR)
+        # CARD 1: PERLENGKAPAN TEMPUR
         # ======================================================================
         draw_panel_9slice(screen, self.card_gear_rect, "Tooltips Panel.png", scale=1, kit=kit)
         sw_icon = get_asset_catalog().get_generated_icon("sword", scale=1)
         draw_slot(screen, pygame.Rect(self.card_gear_rect.x + 10, self.card_gear_rect.y + 14, 28, 28), icon=sw_icon, scale=1, kit=kit)
-        screen.blit(self.font_card_title.render("[1] Pasang Gear (Loadout Tempur)", True, ink_dark), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 12))
+        screen.blit(self.font_card_title.render("[1] Perlengkapan Tempur", True, ink_dark), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 12))
 
         if is_equipped:
-            eq_desc = f"Terpasang: {curr_weapon} (Senjata) + {curr_armor} (Zirah)"
+            eq_desc = f"Dipakai: {curr_weapon} · {curr_armor}"
             eq_col = ink_green
         else:
-            eq_desc = f"Tersedia di Tas: {curr_weapon} & {curr_armor} (Belum Terpasang)"
+            eq_desc = f"Di tas: {curr_weapon} · {curr_armor} (belum dipakai)"
             eq_col = ink_warn
         screen.blit(self.font_body.render(eq_desc, True, eq_col), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 36))
-        screen.blit(self.font_xs.render("Wajib dipasang sebelum ekspedisi tempur menghadapi boss", True, ink_sub), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 60))
+        screen.blit(self.font_xs.render("Memilih senjata dan zirah terbaik yang tersedia di tas", True, ink_sub), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 60))
 
-        btn_g_txt = "[PASANG ULANG]" if is_equipped else "[PASANG GEAR]"
+        btn_g_txt = "Ganti" if is_equipped else "Pakai"
         draw_panel_9slice(screen, self.btn_gear_rect, "Big Wood 2 Btn.png", scale=1, kit=kit)
         bg_t = self.font_btn.render(btn_g_txt, True, ink_green if is_equipped else ACCENT_BLUE)
         screen.blit(bg_t, bg_t.get_rect(center=self.btn_gear_rect.center))
 
         # ======================================================================
-        # CARD 2: TEMPA KUNCI SEGEL BOS
+        # CARD 2: KUNCI GERBANG BOS
         # ======================================================================
         wood_c = inv.get_item_count("wood") if inv else 0
         rock_c = inv.get_item_count("rock") if inv else 0
@@ -258,24 +258,24 @@ class WorkshopUI:
         draw_panel_9slice(screen, self.card_key_rect, "Tooltips Panel.png", scale=1, kit=kit)
         hm_icon = get_asset_catalog().get_generated_icon("hammer", scale=1)
         draw_slot(screen, pygame.Rect(self.card_key_rect.x + 10, self.card_key_rect.y + 14, 28, 28), icon=hm_icon, scale=1, kit=kit)
-        screen.blit(self.font_card_title.render("[2] Tempa Kunci Segel Bos", True, ink_dark), (self.card_key_rect.x + 44, self.card_key_rect.y + 12))
+        screen.blit(self.font_card_title.render("[2] Kunci Gerbang Bos", True, ink_dark), (self.card_key_rect.x + 44, self.card_key_rect.y + 12))
 
         if has_key or gate_open:
-            k_desc = "Kunci Segel sudah siap / Gerbang Reruntuhan telah terbuka!"
+            k_desc = "Kunci siap — gerbang Reruntuhan bisa dibuka"
             k_col = ink_green
         else:
-            k_desc = f"Bahan: 1x Kayu ({wood_c}/1) + 1x Batu ({rock_c}/1)"
+            k_desc = f"Bahan: 1 Kayu ({wood_c}/1) · 1 Batu ({rock_c}/1)"
             k_col = ink_green if (wood_c >= 1 and rock_c >= 1) else ink_red
         screen.blit(self.font_body.render(k_desc, True, k_col), (self.card_key_rect.x + 44, self.card_key_rect.y + 36))
-        screen.blit(self.font_xs.render("Dibutuhkan untuk membuka gerbang batu Reruntuhan Obsidian", True, ink_sub), (self.card_key_rect.x + 44, self.card_key_rect.y + 60))
+        screen.blit(self.font_xs.render("Membuka segel batu menuju Skeleton Overlord", True, ink_sub), (self.card_key_rect.x + 44, self.card_key_rect.y + 60))
 
-        btn_k_txt = "[SUDAH ADA]" if (has_key or gate_open) else ("[TEMPA KUNCI]" if can_craft_key else "[BAHAN KURANG]")
+        btn_k_txt = "Selesai" if (has_key or gate_open) else ("Tempa Kunci" if can_craft_key else "Bahan Kurang")
         draw_panel_9slice(screen, self.btn_key_rect, "Big Wood 2 Btn.png" if can_craft_key else "Big Dark Btn.png", scale=1, kit=kit)
         bk_t = self.font_btn.render(btn_k_txt, True, ink_green if can_craft_key else TEXT_MUTED_DARK)
         screen.blit(bk_t, bk_t.get_rect(center=self.btn_key_rect.center))
 
         # ======================================================================
-        # CARD 3: RACIK HEALTH POTION
+        # CARD 3: RAMUAN MERAH
         # ======================================================================
         radish_c = inv.get_item_count("radish") if inv else 0
         bottle_c = inv.get_item_count("bottle_empty") if inv else 0
@@ -285,14 +285,14 @@ class WorkshopUI:
         draw_panel_9slice(screen, self.card_potion_rect, "Tooltips Panel.png", scale=1, kit=kit)
         pt_icon = get_asset_catalog().get_generated_icon("sandtimer", scale=1)
         draw_slot(screen, pygame.Rect(self.card_potion_rect.x + 10, self.card_potion_rect.y + 14, 28, 28), icon=pt_icon, scale=1, kit=kit)
-        screen.blit(self.font_card_title.render("[3] Racik Health Potion", True, ink_dark), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 12))
+        screen.blit(self.font_card_title.render("[3] Ramuan Merah", True, ink_dark), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 12))
 
-        p_desc = f"Bahan: 1x Lobak ({radish_c}/1) + 1x Botol Kosong ({bottle_c}/1) | Potion: {potion_c}"
+        p_desc = f"Bahan: 1 Lobak ({radish_c}/1) · 1 Botol ({bottle_c}/1)  |  Stok: {potion_c}"
         p_col = ink_green if can_craft_potion else ink_red
         screen.blit(self.font_body.render(p_desc, True, p_col), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 36))
-        screen.blit(self.font_xs.render("Memulihkan HP hero saat bertarung melawan musuh atau boss", True, ink_sub), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 60))
+        screen.blit(self.font_xs.render("Memulihkan 30 HP saat bertarung", True, ink_sub), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 60))
 
-        btn_p_txt = "[RACIK POTION]" if can_craft_potion else "[BAHAN KURANG]"
+        btn_p_txt = "Racik" if can_craft_potion else "Bahan Kurang"
         draw_panel_9slice(screen, self.btn_potion_rect, "Big Wood 2 Btn.png" if can_craft_potion else "Big Dark Btn.png", scale=1, kit=kit)
         bp_t = self.font_btn.render(btn_p_txt, True, ink_green if can_craft_potion else TEXT_MUTED_DARK)
         screen.blit(bp_t, bp_t.get_rect(center=self.btn_potion_rect.center))
@@ -313,6 +313,6 @@ class WorkshopUI:
         msg_s = self.font_body.render(self.status_msg, True, msg_col)
         screen.blit(msg_s, (footer_rect.x + 12, footer_rect.y + 5))
 
-        hint_s = self.font_xs.render("Gunakan tombol [1..3] atau Klik Mouse · Tekan [E] atau [ESC] untuk Tutup", True, ink_sub)
+        hint_s = self.font_xs.render("Pintasan: [1-3] Pilih cepat  ·  [E] / [ESC] Tutup", True, ink_sub)
         screen.blit(hint_s, (footer_rect.x + 12, footer_rect.y + 24))
 

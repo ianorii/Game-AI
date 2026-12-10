@@ -2544,8 +2544,8 @@ class Game:
             text = "Buka Toko Desa"
             sub = "Beli benih, botol, senjata, & jual hasil panen"
         elif ttype == "WORKSHOP":
-            text = "Buka Bengkel Tempa & Gear"
-            sub = "Pasang Perlengkapan Tempur, Tempa Kunci, atau Racik Potion"
+            text = "Bengkel Desa"
+            sub = "Tempa kunci gerbang, racik ramuan, dan siapkan senjata"
         elif ttype == "BED":
             text = "Istirahat di Ranjang"
             sub = "Memulihkan 100% HP hero ke kondisi prima"
