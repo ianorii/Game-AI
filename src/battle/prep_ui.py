@@ -108,6 +108,7 @@ class PrepUI:
 
         # CSP Solver instance & stats
         self.owned_items = None
+        self.base_potion_count: Optional[int] = None
         self.solver = LoadoutCSPSolver()
         self.last_csp_stats: CSPStats = CSPStats()
 
@@ -168,11 +169,37 @@ class PrepUI:
         for x in range(0, 1024, 32):
             pygame.draw.line(self.bg_surface, (33, 33, 56), (x, 0), (x, 768), 1)
 
+    def _default_valid_loadout(self) -> dict:
+        """Kembalikan loadout awal yang pasti sah terhadap kepemilikan item & batasan CSP."""
+        if self.owned_items is None:
+            return dict(config.CSP_DEFAULT_LOADOUT)
+        try:
+            best, _ = self.solver.best_loadout()
+            if best:
+                ok, _ = check_constraints(best, partial=False, constraints=getattr(self.solver, "constraints", DEFAULT_CONSTRAINTS))
+                if ok:
+                    return dict(best)
+        except Exception:
+            pass
+        return {
+            "WEAPON": "Pedang Biasa",
+            "ARMOR": "Kain",
+            "CHARM": "Kosong",
+            "CONSUMABLE": "Kosong",
+        }
+
     def set_owned_items(self, owned_items: Optional[set]):
-        """Menyetel batasan item yang dimiliki hero dari inventori tas."""
+        """Menyetel batasan item yang dimiliki hero dari inventori tas & pastikan loadout aktif sah."""
         self.owned_items = set(owned_items) if owned_items is not None else None
         self.solver = LoadoutCSPSolver(owned_items=self.owned_items)
         self._recalculate_validation()
+        if self.owned_items is not None and not self.is_valid:
+            self.loadout = self._default_valid_loadout()
+            self._recalculate_validation()
+
+    def set_base_potions(self, potion_count: Optional[int]):
+        """Setel jumlah potion dasar dari inventori agar Preview Battle sama dengan tas nyata."""
+        self.base_potion_count = None if potion_count is None else max(0, int(potion_count))
 
     def _recalculate_validation(self):
         """
@@ -192,6 +219,9 @@ class PrepUI:
         if new_loadout:
             self.loadout = dict(new_loadout)
             self._recalculate_validation()
+            if self.owned_items is not None and not self.is_valid:
+                self.loadout = self._default_valid_loadout()
+                self._recalculate_validation()
 
     def set_local_search_data(self, stats: dict, weights: tuple, opponent_model: OpponentModel, plan: list = None):
         """Memperbarui data Local Search untuk tab modal F4."""
@@ -279,9 +309,9 @@ class PrepUI:
                 return None
 
             if event.key == pygame.K_r:
-                self.loadout = dict(config.CSP_DEFAULT_LOADOUT)
+                self.loadout = self._default_valid_loadout()
                 self._recalculate_validation()
-                self.show_toast("Loadout di-reset ke default!", self.COLOR_CYAN)
+                self.show_toast("Loadout di-reset!", self.COLOR_CYAN)
                 return None
 
             # Navigasi slot keyboard
@@ -324,9 +354,9 @@ class PrepUI:
                 self.apply_csp_recommendation()
                 return None
             elif rects["btn_reset"].collidepoint(pos):
-                self.loadout = dict(config.CSP_DEFAULT_LOADOUT)
+                self.loadout = self._default_valid_loadout()
                 self._recalculate_validation()
-                self.show_toast("Loadout di-reset ke default!", self.COLOR_CYAN)
+                self.show_toast("Loadout di-reset!", self.COLOR_CYAN)
                 return None
             elif rects["btn_start"].collidepoint(pos):
                 if self.is_valid:
@@ -344,7 +374,7 @@ class PrepUI:
                 it = get_item_dict(slot, item_name)
                 if it.get("locked", False):
                     self.show_toast(f"Item '{item_name}' masih terkunci!", self.COLOR_RED)
-                elif self.owned_items is not None and item_name not in self.owned_items:
+                elif self.owned_items is not None and item_name not in (self.owned_items | {"Pedang Biasa", "Kain", "Kosong"}):
                     self.show_toast(f"Hero belum memiliki '{item_name}' di tas inventori!", self.COLOR_RED)
                 else:
                     self.loadout[slot] = item_name
@@ -364,8 +394,10 @@ class PrepUI:
         cur_idx = names.index(cur_val) if cur_val in names else 0
         new_idx = (cur_idx + direction) % len(names)
 
+        allowed_owned = (set(self.owned_items) | {"Pedang Biasa", "Kain", "Kosong"}) if self.owned_items is not None else None
         for _ in range(len(names)):
-            if not domain[new_idx].get("locked", False):
+            it = domain[new_idx]
+            if not it.get("locked", False) and (allowed_owned is None or it["name"] in allowed_owned):
                 break
             new_idx = (new_idx + direction) % len(names)
 
@@ -395,7 +427,8 @@ class PrepUI:
 
         for slot_idx, slot in enumerate(self.slots):
             domain = config.CSP_ITEMS.get(slot, [])
-            row_y = col_c.y + 36 + slot_idx * 136
+            row_y = col_c.y + 44 + slot_idx * 138
+            cards_y = row_y + 22
             n = len(domain)
             card_w = 98 if n == 4 else 114
             gap = 8 if n == 4 else 16
@@ -403,7 +436,7 @@ class PrepUI:
             start_x = col_c.x + (col_c.width - total_w) // 2
 
             for i, it in enumerate(domain):
-                c_rect = pygame.Rect(start_x + i * (card_w + gap), row_y, card_w, 98)
+                c_rect = pygame.Rect(start_x + i * (card_w + gap), cards_y, card_w, 98)
                 if c_rect.collidepoint(pos):
                     return (slot, it["name"])
         return None
@@ -583,7 +616,8 @@ class PrepUI:
                 trial_loadout[slot_key] = item_name
                 is_sat, vio_reason = check_constraints(trial_loadout, partial=False, constraints=active_constraints)
                 is_locked = it.get("locked", False)
-                not_owned = (self.owned_items is not None and item_name not in self.owned_items)
+                allowed_owned = (set(self.owned_items) | {"Pedang Biasa", "Kain", "Kosong"}) if self.owned_items is not None else None
+                not_owned = (allowed_owned is not None and item_name not in allowed_owned)
                 is_disabled = (not is_sat) or is_locked or not_owned
 
                 # Tentukan warna kartu
@@ -636,15 +670,17 @@ class PrepUI:
                 # Status / Alasan jika disabled
                 if is_disabled:
                     if not_owned:
-                        short_rsn = "Tak Dimiliki"
+                        short_rsn = "Terkunci (Toko)"
+                        rsn_col = (150, 150, 170) if not is_selected else self.COLOR_GOLD
                     elif is_locked:
                         short_rsn = "Terkunci"
+                        rsn_col = (150, 150, 170)
                     else:
                         short_rsn = self._summarize_reason(vio_reason)
-                    rsn_col = self.COLOR_RED if not is_selected else self.COLOR_GOLD
+                        rsn_col = self.COLOR_RED if not is_selected else self.COLOR_GOLD
                     screen.blit(self.font_small.render(short_rsn, True, rsn_col), (c_rect.x + 5, c_rect.bottom - 18))
                 elif is_selected:
-                    screen.blit(self.font_small.render("[TERPILIH]", True, self.COLOR_GOLD), (c_rect.x + 5, c_rect.bottom - 18))
+                    screen.blit(self.font_small.render("DIPAKAI", True, self.COLOR_GOLD), (c_rect.x + 5, c_rect.bottom - 18))
                 else:
                     screen.blit(self.font_small.render(f"+{it.get('effects', {}).get('attack_bonus', 0)} DMG" if "attack_bonus" in it.get("effects", {}) else "Siap Pakai", True, (150, 180, 160)), (c_rect.x + 5, c_rect.bottom - 18))
 
@@ -661,6 +697,8 @@ class PrepUI:
             return "! Bentrok"
         elif "jubah" in low or "armor" in low:
             return "! Butuh Kain"
+        elif "dimiliki" in low:
+            return "Tak Dimiliki"
         elif "defensif" in low:
             return "! Butuh Def"
         return "! Batal"
@@ -683,10 +721,6 @@ class PrepUI:
         c_over = cost > config.CSP_BUDGET
         lbl_cost = f"ANGGARAN: {cost} / {config.CSP_BUDGET}"
         draw_text_outlined(screen, self.font_body, lbl_cost, (rect.x + 12, y), self.COLOR_RED if c_over else self.COLOR_WHITE)
-        cat = get_asset_catalog()
-        c_lvl = max(0, min(5, int(round((cost / config.CSP_BUDGET) * 5))))
-        c_sprite = cat.get_ui_icon(f"bluebar_0{c_lvl}.png", scale=2)
-        screen.blit(c_sprite, (rect.right - 44, y))
         y += 20
 
         bar_w = rect.width - 24
@@ -715,9 +749,6 @@ class PrepUI:
         w_over = weight > config.CSP_WEIGHT_LIMIT
         lbl_wt = f"BEBAN: {weight} / {config.CSP_WEIGHT_LIMIT}"
         draw_text_outlined(screen, self.font_body, lbl_wt, (rect.x + 12, y), self.COLOR_RED if w_over else self.COLOR_WHITE)
-        w_lvl = max(0, min(6, int(round((weight / config.CSP_WEIGHT_LIMIT) * 6))))
-        w_sprite = cat.get_ui_icon(f"redbar_0{w_lvl}.png", scale=2)
-        screen.blit(w_sprite, (rect.right - 44, y))
         y += 20
 
         w_box = pygame.Rect(rect.x + 12, y, bar_w, bar_h)
@@ -739,18 +770,20 @@ class PrepUI:
         y += 28
 
         # 3. Preview Stat Battle (Hasil apply_loadout)
-        st_preview = apply_loadout(BattleState(), self.loadout)
+        base_pot = 3 if self.base_potion_count is None else self.base_potion_count
+        st_preview = apply_loadout(BattleState(potion_count=base_pot), self.loadout, base_potion_count=base_pot)
         stat_box = pygame.Rect(rect.x + 10, y, rect.width - 20, 142)
         pygame.draw.rect(screen, (30, 30, 50), stat_box, border_radius=4)
         pygame.draw.rect(screen, (55, 55, 88), stat_box, 1, border_radius=4)
 
         draw_text_outlined(screen, self.font_head, "PREVIEW STAT PERTARUNGAN", (stat_box.x + 8, stat_box.y + 8), self.COLOR_GOLD)
 
+        pot_diff = f"+{st_preview.potion_count - base_pot}" if st_preview.potion_count > base_pot else f"Tas: {base_pot}"
         stats_list = [
-            ("Max HP Hero", f"{st_preview.player_max_hp} HP", f"+{st_preview.player_max_hp - 100}" if st_preview.player_max_hp > 100 else "Normal"),
-            ("Serangan Rata2", f"{21 + st_preview.hero_attack_bonus} DMG", f"+{st_preview.hero_attack_bonus}" if st_preview.hero_attack_bonus > 0 else "Normal"),
+            ("Max HP Hero", f"{st_preview.player_max_hp} HP", f"+{st_preview.player_max_hp - 100}" if st_preview.player_max_hp > 100 else "Base"),
+            ("Serangan Rata2", f"{21 + st_preview.hero_attack_bonus} DMG", f"+{st_preview.hero_attack_bonus}" if st_preview.hero_attack_bonus > 0 else "Base"),
             ("Reduksi Defend", f"{int(round((0.60 + st_preview.hero_defend_bonus) * 100))}%", f"+{int(round(st_preview.hero_defend_bonus * 100))}%" if st_preview.hero_defend_bonus > 0 else "Base 60%"),
-            ("Bekal Potion", f"{st_preview.potion_count} Pcs", f"+{st_preview.potion_count - 3}" if st_preview.potion_count > 3 else "Normal (3)"),
+            ("Bekal Potion", f"{st_preview.potion_count} Pcs", pot_diff),
         ]
 
         sy = stat_box.y + 32
@@ -766,12 +799,18 @@ class PrepUI:
         draw_text_outlined(screen, self.font_head, "STATUS BATASAN CSP:", (rect.x + 12, y), self.COLOR_GOLD)
         y += 24
 
+        active_constraints = getattr(self.solver, "constraints", DEFAULT_CONSTRAINTS)
+        has_def_item = any(get_item_dict(s, self.loadout.get(s, "")).get("is_defensive", False) for s in self.slots)
+        def_constraints = [c for c in active_constraints if getattr(c, "name", "").startswith("Combinatorial:")]
+        def_ok = all(c.is_satisfied(self.loadout, partial=False)[0] for c in def_constraints) if def_constraints else has_def_item
+        def_label = "5. Min. 1 Item Defensif" if (has_def_item or not def_ok) else "5. Item Defensif (Starter OK)"
+
         c_names = [
             ("1. Batas Anggaran (<=10)", cost <= config.CSP_BUDGET),
             ("2. Batas Beban (<=10)", weight <= config.CSP_WEIGHT_LIMIT),
             ("3. Kapak vs Kritikal", not (self.loadout.get("WEAPON") == "Kapak Berat" and self.loadout.get("CHARM") == "Jimat Kritikal")),
             ("4. Tongkat vs Jubah Ringan", not (self.loadout.get("WEAPON") == "Tongkat Api" and self.loadout.get("ARMOR") == "Besi")),
-            ("5. Min. 1 Item Defensif", any(get_item_dict(s, self.loadout.get(s, "")).get("is_defensive", False) for s in self.slots)),
+            (def_label, def_ok),
         ]
 
         for c_title, c_ok in c_names:

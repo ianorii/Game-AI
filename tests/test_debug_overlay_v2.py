@@ -451,9 +451,12 @@ class TestDebugOverlayV2(unittest.TestCase):
         game.handle_event(pygame.event.Event(pygame.KEYUP, {"key": pygame.K_w, "mod": 0}))
         self.assertFalse(game.move_controller.has_active(), "WASD harus membatalkan Click-to-Move!")
 
-        # 5. Toggle Build Mode via [T], klik kiri pada area valid (jika ada) / RMB keluar Build Mode
+        # 5. Toggle Build Mode via [T]: LMB di Build Mode TIDAK memicu MoveOrder, RMB keluar Build Mode
         game.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_t, "mod": 0}))
         self.assertTrue(game.build_mode)
+        game.move_controller.cancel("CANCELLED")
+        game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (420, 320), "button": 1}))
+        self.assertFalse(game.move_controller.has_active(), "LMB di Build Mode [T] harus pasang trap, bukan jalan")
         # Klik kanan di sel kosong keluar dari Build Mode
         game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (420, 320), "button": 3}))
         self.assertFalse(game.build_mode)
@@ -556,6 +559,112 @@ class TestDebugOverlayV2(unittest.TestCase):
         self.assertIsNotNone(first_cached)
         mm_panel.draw_card_panel(surf, rect, "full", game, mstate, fonts=fmap)
         self.assertIs(mstate._card_cache_surf, first_cached)
+
+    def test_10_presentation_qa_guards(self):
+        """Battle Prep game baru valid & hitbox sejajar, Battle Esc mundur aman, dan Potion sesuai tas."""
+        import tempfile
+        from asset_loader import AssetManager
+        from main import Game
+        from battle.prep_ui import get_prep_layout_rects
+
+        screen = pygame.display.set_mode(config.WINDOW_SIZE)
+        assets = AssetManager()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            iso_ov = os.path.join(tmpdir, "collision_overrides.json")
+            orig_ov, orig_bak = config.COLLISION_OVERRIDES_PATH, config.COLLISION_BACKUP_PATH
+            config.COLLISION_OVERRIDES_PATH = iso_ov
+            config.COLLISION_BACKUP_PATH = os.path.join(tmpdir, "collision_overrides.json.bak")
+            try:
+                g = Game(screen, assets, seed=42, collision_override_path=iso_ov)
+            finally:
+                config.COLLISION_OVERRIDES_PATH = orig_ov
+                config.COLLISION_BACKUP_PATH = orig_bak
+
+        # 1. Masuk Battle Prep dari game baru -> loadout valid terhadap item dimiliki & [Enter] aktif
+        g.start_battle_transition()
+        g.battle_transition["timer"] = 0.0
+        g.update(0.016)
+        self.assertEqual(g.state, config.STATE_BATTLE_PREP)
+        self.assertTrue(g.prep_ui.is_valid, f"Battle Prep game baru tidak boleh terblokir: {g.prep_ui.invalid_reason}")
+        owned_allowed = set(g.world_state.inventory.get_owned_items()) | {"Pedang Biasa", "Kain", "Kosong"}
+        for slot_val in g.prep_ui.loadout.values():
+            self.assertIn(slot_val, owned_allowed)
+        self.assertEqual(g.prep_ui.base_potion_count, g.world_state.inventory.get_item_count("potion_red"))
+
+        # Hitbox _get_card_at_pos tepat mengenai baris ke-2 (ARMOR slot) kartu digambar
+        col_c = get_prep_layout_rects()["col_center"]
+        armor_y = col_c.y + 44 + 1 * 138 + 22 + 40
+        hit = g.prep_ui._get_card_at_pos((col_c.centerx, armor_y))
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit[0], "ARMOR")
+
+        # 2. Tekan Enter -> masuk STATE_BATTLE dengan stat konsisten & F4 LIVE sudah terisi di frame pertama
+        g.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_RETURN, "mod": 0}))
+        self.assertEqual(g.state, config.STATE_BATTLE)
+        self.assertGreater(g.battle_ai.last_stats.nodes, 0, "F4 LIVE BattleAI harus sudah terisi di frame pertama")
+        g.overlay.flags["minimax"] = True
+        g.render()
+        self.assertGreater(g.battle_ai.last_stats.pure_nodes, 0, "Pure comparison harus ikut tampil di frame pertama")
+        from core.debug.panels.minimax import MinimaxPanelState
+        from core.debug.cards import get_debug_fonts
+        _, _, _, src_lbl, target_lbl = MinimaxPanelState().ensure_data(g)
+        self.assertEqual(src_lbl, "LIVE")
+        self.assertTrue(target_lbl.startswith("Boss"), f"Label F4 Battle harus eksplisit Boss, bukan {target_lbl}")
+        fmap = get_debug_fonts()
+        rhs_lbl = f"HEAVY (+80) | d={config.MINIMAX_DEPTH}"
+        self.assertLessEqual(
+            fmap["body"].size(target_lbl)[0] + fmap["body"].size(rhs_lbl)[0] + 12,
+            290,
+            f"Header F4 terlalu lebar dan berisiko terpotong: {target_lbl}"
+        )
+        self.assertEqual(g.battle["state"].player_max_hp, config.HERO_MAX_HP)
+        self.assertEqual(g.battle["state"].potion_count, g.world_state.inventory.get_item_count("potion_red"))
+
+        # 3. Tekan [Esc] pertama -> konfirmasi (tetap di BATTLE), tekan [Esc] kedua -> mundur ke EXPLORE
+        g.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_ESCAPE, "mod": 0}))
+        self.assertEqual(g.state, config.STATE_BATTLE, "Esc pertama harus meminta konfirmasi sebelum kabur")
+        self.assertIsNotNone(g.battle)
+        g.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_ESCAPE, "mod": 0}))
+        self.assertEqual(g.state, config.STATE_EXPLORATION)
+        self.assertIsNone(g.battle)
+
+        # 4. Masuk ulang Battle Prep & Battle -> state Boss HP penuh & bersih
+        g.start_battle_transition()
+        g.battle_transition["timer"] = 0.0
+        g.update(0.016)
+        self.assertEqual(g.state, config.STATE_BATTLE_PREP)
+        g.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_RETURN, "mod": 0}))
+        self.assertEqual(g.state, config.STATE_BATTLE)
+        self.assertEqual(g.battle["state"].boss_hp, config.BOSS_MAX_HP)
+
+        # 5. Semua item CSP non-starter dijual di Toko & terdefinisi di ITEM_DEFINITIONS
+        from economy import DEFAULT_SHOP_CATALOG
+        from inventory import ITEM_DEFINITIONS
+        for slot_items in config.CSP_ITEMS.values():
+            for it in slot_items:
+                nm = it["name"]
+                if nm in ("Pedang Biasa", "Kain", "Kosong"):
+                    continue
+                self.assertIn(nm, DEFAULT_SHOP_CATALOG, f"{nm} belum ada di katalog Toko!")
+                self.assertIn(nm, ITEM_DEFINITIONS, f"{nm} belum ada di ITEM_DEFINITIONS!")
+
+        # 6. Beli Perisai Kertas (18 koin) -> PrepUI mengenali owned & [S] SARAN CSP valid
+        ok, new_coins, _ = g.world_state.shop.buy_item("Perisai Kertas", 1, g.world_state.coins, g.world_state.inventory)
+        self.assertTrue(ok)
+        g.world_state.coins = new_coins
+        g.prep_ui.set_owned_items(g.world_state.inventory.get_owned_items())
+        self.assertIn("Perisai Kertas", g.prep_ui.owned_items)
+        g.state = config.STATE_BATTLE_PREP
+        g.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_s, "mod": 0}))
+        self.assertTrue(g.prep_ui.is_valid)
+
+        # 7. Ikon aksi Battle UI tersedia (bukan None) & rendering BattleUI mulus tanpa error
+        from asset_catalog import get_asset_catalog
+        cat = get_asset_catalog()
+        for fname in ("sword.png", "potion_red.png", "axe.png"):
+            self.assertIsNotNone(cat.get_ui_icon(fname, scale=1), f"Ikon Battle UI {fname} hilang")
+        g.state = config.STATE_BATTLE
+        g.render()
 
 
 if __name__ == "__main__":

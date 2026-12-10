@@ -373,7 +373,7 @@ class Game:
         self.zone_name = self.current_zone
         self.log("ELDORIA: dunia terbuka - jelajahi desa, hutan, dan sungai!",
                  config.GREEN)
-        self.log("[SPACE] Serang  |  [TAB] Mode AI  |  [WASD/panah] gerak manual",
+        self.log("[Klik] Jalan  |  [SPACE] Serang  |  [TAB] Mode AI  |  [WASD] Gerak",
                  config.CYAN)
         self.log("Cari Core di RERUNTUHAN OBSIDIAN KEEP (timur laut).",
                  config.YELLOW)
@@ -788,8 +788,9 @@ class Game:
         self.saved_player_pos = (float(self.hero.px), float(self.hero.py))
         self.hero.stop()
         if hasattr(self, "world_state") and self.world_state:
-            owned = set(self.world_state.inventory.get_owned_items())
+            owned = set(self.world_state.inventory.get_owned_items()) | {"Pedang Biasa", "Kain", "Kosong"}
             self.prep_ui.set_owned_items(owned)
+            self.prep_ui.set_base_potions(self.world_state.inventory.get_item_count("potion_red"))
 
     def respawn_at_village(self):
         """Respawn player di desa Meadowbrook dengan HP penuh dan reset Boss."""
@@ -826,8 +827,24 @@ class Game:
         if not getattr(self, "saved_player_pos", None):
             self.saved_player_pos = (float(self.hero.px), float(self.hero.py))
 
-        chosen_loadout = dict(loadout or self.last_loadout or config.CSP_DEFAULT_LOADOUT)
-        self.last_loadout = chosen_loadout
+        if loadout is not None:
+            chosen_loadout = dict(loadout)
+        elif hasattr(self, "prep_ui") and getattr(self.prep_ui, "loadout", None) and getattr(self.prep_ui, "is_valid", False):
+            chosen_loadout = dict(self.prep_ui.loadout)
+        else:
+            chosen_loadout = dict(self.last_loadout or config.CSP_DEFAULT_LOADOUT)
+
+        if hasattr(self, "world_state") and self.world_state:
+            owned = set(self.world_state.inventory.get_owned_items()) | {"Pedang Biasa", "Kain", "Kosong"}
+            starter_fallback = {"WEAPON": "Pedang Biasa", "ARMOR": "Kain", "CHARM": "Kosong", "CONSUMABLE": "Kosong"}
+            for slot_k, fallback_v in starter_fallback.items():
+                val = chosen_loadout.get(slot_k) or fallback_v
+                if val not in owned:
+                    val = fallback_v
+                chosen_loadout[slot_k] = val
+        self.last_loadout = dict(chosen_loadout)
+        if hasattr(self, "prep_ui"):
+            self.prep_ui.set_loadout(chosen_loadout)
 
         inv_potions = self.world_state.inventory.get_item_count("potion_red") if hasattr(self, "world_state") and self.world_state else 0
         self.initial_battle_potions = inv_potions
@@ -850,6 +867,10 @@ class Game:
             weights=self.boss_weights,
             move_prior_provider=self.rotation_planner
         )
+        # Jalankan pra-komputasi sinkron ronde-1 (<1ms) agar kartu F4 LIVE langsung menampilkan statistik AB + Tree pada frame pertama
+        forecast_state = battle_state.clone()
+        forecast_state.turn = "boss"
+        self.battle_ai.choose_move(forecast_state)
 
         self.prep_ui.set_local_search_data(
             stats={
@@ -1005,6 +1026,24 @@ class Game:
         if s.player_hp <= 50 and not s.player_defending and self.rng.random() < 0.45:
             return "DEFEND"
         return "ATTACK"
+
+    def retreat_from_battle(self):
+        """Kabur dari Battle Mode kembali ke posisi eksplorasi sebelum menantang Boss."""
+        if self.state != config.STATE_BATTLE:
+            return
+        self._sync_battle_potions_to_inventory()
+        self.state = config.STATE_EXPLORATION
+        self.battle = None
+        if getattr(self, "saved_player_pos", None):
+            self.hero.px = float(self.saved_player_pos[0])
+            self.hero.py = float(self.saved_player_pos[1])
+            self.hero.gx = int(self.hero.px // config.TILE_SIZE)
+            self.hero.gy = int(self.hero.py // config.TILE_SIZE)
+            self.saved_player_pos = None
+        self.hero.stop()
+        self._snap_camera()
+        self.recompute_hero_path()
+        self.log("Hero mundur dari pertempuran Boss kembali ke pulau.", config.YELLOW)
 
     def win_battle(self):
         """Boss kalah -> kembali ke STATE_EXPLORATION di posisi sebelum battle."""
@@ -1348,6 +1387,19 @@ class Game:
                 if getattr(self, "planner_mode", "OFF") == "ADVISOR" and hasattr(self, "autopilot_controller"):
                     self.autopilot_controller.update(0.0)
                 return
+            if getattr(self, "prep_ui", None) and getattr(self.prep_ui, "show_f4_modal", False):
+                self.prep_ui.show_f4_modal = False
+                return
+            if self.state == config.STATE_BATTLE:
+                if not self.battle_ui.is_animating():
+                    now_ms = pygame.time.get_ticks()
+                    if now_ms <= getattr(self, "_battle_esc_confirm_until", 0):
+                        self._battle_esc_confirm_until = 0
+                        self.retreat_from_battle()
+                    else:
+                        self._battle_esc_confirm_until = now_ms + 2000
+                        self.log("Tekan [Esc] lagi (2 detik) untuk kabur ke Desa!", config.YELLOW)
+                return
             if self.state == config.STATE_BATTLE_PREP:
                 self.state = config.STATE_EXPLORATION
                 self.log("Persiapan pertempuran dibatalkan.", config.LIGHT_GREY)
@@ -1578,6 +1630,7 @@ class Game:
                     else:
                         self.state = config.STATE_BATTLE_PREP
                         self.prep_ui.set_loadout(self.last_loadout)
+                        self.last_loadout = dict(self.prep_ui.loadout)
                 elif target == "BATTLE":
                     self.start_battle()
                 elif target == "EXPLORE":
@@ -3135,8 +3188,8 @@ class Game:
         if panel is None or panel.get_size() != size:
             panel = pygame.Surface(size, pygame.SRCALPHA)
             self._msg_panel = panel
-        panel.fill((8, 10, 16, 150))
-        pygame.draw.rect(panel, (55, 78, 92, 150), panel.get_rect(), 1)
+        panel.fill((15, 23, 42, 215))
+        pygame.draw.rect(panel, (71, 85, 105, 220), panel.get_rect(), 1, border_radius=6)
         screen.blit(panel, (4, items[0][1] - 4))
         for surf, sy in items:
             screen.blit(surf, (11, sy))
@@ -3164,23 +3217,12 @@ class Game:
 
         # ---- kolom kiri: STATUS HERO (HP, MANA, KOIN, POTION) tanpa overlap -------------
         hp_frac = max(0.0, min(1.0, hero.hp / max(1, hero.max_hp)))
-        screen.blit(self._txt(f"HP {hero.hp}/{hero.max_hp}", TEXT_LIGHT, self.font_xs), (16, y0 + 4))
-        draw_bar(screen, pygame.Rect(14, y0 + 21, 136, 12), hp_frac, fill_name="HP Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
-
-        hp_bar_name = "greenbar" if hp_frac >= 0.25 else "redbar"
-        hp_bar_idx = max(0, min(6, int(round(hp_frac * 6))))
-        hp_sprite = cat.get_ui_icon(f"{hp_bar_name}_0{hp_bar_idx}.png", scale=2)
-        screen.blit(hp_sprite, (156, y0 + 18))
-
-        heart_icon = cat.get_ui_icon("expression_love.png", scale=1)
-        screen.blit(heart_icon, (192, y0 + 16))
+        screen.blit(self._txt(f"HP {hero.hp}/{hero.max_hp}", TEXT_LIGHT, self.font_xs), (16, y0 + 5))
+        draw_bar(screen, pygame.Rect(14, y0 + 22, 196, 12), hp_frac, fill_name="HP Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
 
         mana_frac = max(0.0, min(1.0, hero.mana / max(1, config.HERO_MAX_MANA)))
-        screen.blit(self._txt(f"MANA {hero.mana}/{config.HERO_MAX_MANA}", (186, 230, 253), self.font_xs), (16, y0 + 36))
-        draw_bar(screen, pygame.Rect(14, y0 + 53, 136, 12), mana_frac, fill_name="MGC Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
-        mana_idx = max(0, min(5, int(round(mana_frac * 5))))
-        mana_sprite = cat.get_ui_icon(f"bluebar_0{mana_idx}.png", scale=2)
-        screen.blit(mana_sprite, (156, y0 + 49))
+        screen.blit(self._txt(f"MANA {hero.mana}/{config.HERO_MAX_MANA}", (186, 230, 253), self.font_xs), (16, y0 + 38))
+        draw_bar(screen, pygame.Rect(14, y0 + 54, 196, 12), mana_frac, fill_name="MGC Bar.png", frame_name="Bar Frame.png", scale=2, kit=kit)
 
         # Koin dan Ramuan
         if hasattr(self, "world_state") and self.world_state:
@@ -3201,21 +3243,24 @@ class Game:
             exp_text = f"Expedisi: {self.planner_mode.upper()}"
             screen.blit(self._txt(exp_text, TEXT_MUTED_DARK, self.font_xs), (16, y0 + 99))
 
-        # ---- kolom tengah: PERLENGKAPAN TEMPUR (CSP LOADOUT) --------------
+        # ---- kolom tengah: PERLENGKAPAN TEMPUR (Sinkron Tas & Loadout Nyata) --------------
         cx = 240
-        screen.blit(self._txt("GEAR & LOADOUT (CSP SOLVER)", TEXT_LIGHT, self.font_s),
+        screen.blit(self._txt("PERLENGKAPAN HERO", TEXT_LIGHT, self.font_s),
                     (cx, y0 + 8))
 
-        cur_loadout = getattr(self, "last_loadout", None) or {}
-        if hasattr(self, "world_state") and self.world_state and hasattr(self.world_state.inventory, "equipped"):
-            eq = self.world_state.inventory.equipped
-            if eq:
-                cur_loadout = eq
+        cur_loadout = {}
+        potions_cnt = 0
+        if hasattr(self, "world_state") and self.world_state:
+            potions_cnt = self.world_state.inventory.get_item_count("potion_red")
+            if hasattr(self.world_state.inventory, "equipped") and self.world_state.inventory.equipped:
+                cur_loadout = dict(self.world_state.inventory.equipped)
+        if not cur_loadout and getattr(self, "prep_ui", None) and getattr(self.prep_ui, "owned_items", None) is not None:
+            cur_loadout = dict(self.prep_ui.loadout)
 
         w_name = cur_loadout.get("weapon") or cur_loadout.get("WEAPON") or "Pedang Biasa"
-        a_name = cur_loadout.get("armor") or cur_loadout.get("ARMOR") or "Baju Kain"
-        c_name = cur_loadout.get("charm") or cur_loadout.get("CHARM") or "Tanpa Jimat"
-        p_name = cur_loadout.get("consumable") or cur_loadout.get("CONSUMABLE") or "Potion Standar"
+        a_name = cur_loadout.get("armor") or cur_loadout.get("ARMOR") or "Kain"
+        c_name = cur_loadout.get("charm") or cur_loadout.get("CHARM") or "Kosong"
+        p_name = cur_loadout.get("consumable") or cur_loadout.get("CONSUMABLE") or (f"Potion x{potions_cnt}" if potions_cnt > 0 else "Kosong")
 
         def _draw_gear_slot(sx, sy, label, item_name, _color=None):
             slot_w, slot_h = 144, 24
@@ -3224,12 +3269,12 @@ class Game:
             disp = str(item_name)
             while self.font_xs.size(disp)[0] > slot_w - 40 and len(disp) > 5:
                 disp = disp[:-4] + "..."
-            screen.blit(self._txt(disp, TEXT_PRIMARY, self.font_xs), (sx + 34, sy + 3))
+            screen.blit(self._txt(disp, TEXT_PRIMARY, self.font_xs), (sx + 36, sy + 3))
 
-        _draw_gear_slot(cx, y0 + 34, "[W]", w_name)
-        _draw_gear_slot(cx + 150, y0 + 34, "[A]", a_name)
-        _draw_gear_slot(cx, y0 + 64, "[C]", c_name)
-        _draw_gear_slot(cx + 150, y0 + 64, "[I]", p_name)
+        _draw_gear_slot(cx, y0 + 34, "Snj", w_name)
+        _draw_gear_slot(cx + 150, y0 + 34, "Zrh", a_name)
+        _draw_gear_slot(cx, y0 + 64, "Jmt", c_name)
+        _draw_gear_slot(cx + 150, y0 + 64, "Bkl", p_name)
 
         zone = self.zone_name or "PADANG LIAR ELDORIA"
         screen.blit(self._txt(f"WILAYAH: {zone}", TEXT_MUTED_DARK, self.font_xs),
@@ -3553,6 +3598,8 @@ def main(argv=None):
                         help="picu replan STRIPS deterministik untuk demonstrasi sidang")
     parser.add_argument("--demo-mas", action="store_true",
                         help="buka Tab 4 LLM/MAS dan mulai skenario Festival Panen deterministik")
+    parser.add_argument("--demo-ready", action="store_true",
+                        help="siapkan modal presentasi (150 koin + 2 potion) untuk alur Toko -> CSP -> Boss")
     args = parser.parse_args(argv)
 
     if args.demo_mdp:
@@ -3637,6 +3684,12 @@ def main(argv=None):
                 reason="precondition gagal (jembatan terhalang)"
             )
             game.log("[DEMO REPLAN] Replan STRIPS berhasil dipicu secara deterministik!", config.GOLD)
+
+    if getattr(args, "demo_ready", False) and hasattr(game, "world_state") and game.world_state:
+        game.world_state.coins = max(game.world_state.coins, 150)
+        if game.world_state.inventory.get_item_count("potion_red") < 2:
+            game.world_state.inventory.add_item("potion_red", 2 - game.world_state.inventory.get_item_count("potion_red"))
+        game.log("[DEMO READY] Mode presentasi aktif: 150 Koin & 2 Health Potion siap di tas!", config.GOLD)
 
     if getattr(args, "demo_mas", False):
         if hasattr(game, "unified_panel"):

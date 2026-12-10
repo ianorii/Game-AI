@@ -140,7 +140,7 @@ class MinimaxPanelState:
                     st.pure_nodes = pure_n
                     st.pure_capped = capped
                     st.efficiency_pct = (max(0.0, 1.0 - (ab_n / max(1, pure_n))) * 100.0)
-            battle_lbl = f"Battle H{int(bstate.player_hp)}/{int(bstate.potion_count)}P vs B{int(bstate.boss_hp)}" if bstate else "Boss Battle"
+            battle_lbl = f"Boss · H{int(bstate.player_hp)}/{int(bstate.potion_count)}P vs B{int(bstate.boss_hp)}" if bstate else "Boss"
             return st, tree, children, "LIVE", battle_lbl
 
         if not hasattr(ai, "_state_key") or not hasattr(ai, "weights"):
@@ -262,13 +262,13 @@ def _draw_tree_grid(
 
     root_cx = area.centerx
     root_y = area.y + 6
-    root_w = min(104, area.w - 16)
+    root_w = min(128, area.w - 16)
     root_rect = pygame.Rect(root_cx - root_w // 2, root_y, root_w, 20)
     pygame.draw.rect(surface, CHIP_BLUE_BG, root_rect, border_radius=4)
     pygame.draw.rect(surface, ACCENT_BLUE, root_rect, 1, border_radius=4)
     draw_text(
         surface,
-        f"MAX v={tree.value:+d}",
+        f"Boss MAX v={tree.value:+d}",
         (root_rect.x + 6, root_rect.y + 3),
         ACCENT_BLUE,
         fmap["badge"],
@@ -436,7 +436,7 @@ def draw_card_panel(
                 fmap["badge"],
                 max_w=stack.w,
             )
-            stack.space(14)
+            stack.space(18)
 
             items = [
                 ("Depth", str(st.depth), TEXT_PRIMARY),

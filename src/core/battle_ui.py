@@ -820,14 +820,7 @@ class BattleUI:
             pygame.draw.rect(screen, bar_color, fill_rect, border_radius=4)
         pygame.draw.rect(screen, (85, 85, 105), rect, 1, border_radius=4)
 
-        # Sprite Bar HP Otentik Sunnyside (greenbar untuk Hero, redbar untuk Boss)
-        cat = get_asset_catalog()
-        bar_kind = "greenbar" if "HERO" in name.upper() else "redbar"
-        bar_idx = max(0, min(6, int(round(frac * 6))))
-        bar_sprite = cat.get_ui_icon(f"{bar_kind}_0{bar_idx}.png", scale=2)
-        screen.blit(bar_sprite, (rect.x - 34, rect.y + 4))
-
-        # Label nama & angka HP di dalam bar
+        # Label nama & angka HP di dalam bar (tanpa kapsul mini duplikat di luar bar)
         self._txt_outlined(screen, name, rect.x + 8, rect.y + 3, config.WHITE, font=self.font_head)
         hp_str = f"{max(0, hp)}/{max_hp}"
         w_val = self.font_head.size(hp_str)[0]
@@ -875,7 +868,7 @@ class BattleUI:
         atk_avg = (atk_min + atk_max) // 2
 
         buttons_info = [
-            (pygame.Rect(config.BATTLE_BUTTON_1_RECT), "1", "ATTACK", weapon_name, True,
+            (pygame.Rect(config.BATTLE_BUTTON_1_RECT), "1", "ATTACK", "Pedang", True,
              f"Serang musuh dengan {weapon_name} ({atk_min}-{atk_max} DMG, rata-rata {atk_avg})",
              "Tanpa biaya, menghasilkan damage langsung"),
             (pygame.Rect(config.BATTLE_BUTTON_2_RECT), "2", f"POTION  x{state.potion_count}", "Ramuan", state.potion_count > 0,
@@ -963,7 +956,7 @@ class BattleUI:
 
         # Hint Kontrol (min 14 px, kontras tinggi)
         hint_rect = pygame.Rect(config.BATTLE_HINT_RECT)
-        hint_str = "[1/2/3] Tombol Angka  |  [<- / ->] Pilih Aksi  |  [Enter / Klik] Eksekusi"
+        hint_str = "[1/2/3] Tombol Angka  |  [<- / ->] Pilih  |  [Enter/Klik] Eksekusi  |  [Esc x2] Kabur"
         screen.blit(self._txt(hint_str, config.GREY, self.font_small),
                     (hint_rect.x + 6, hint_rect.y + 4))
 

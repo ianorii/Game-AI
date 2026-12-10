@@ -31,9 +31,14 @@ DEFAULT_SHOP_CATALOG: Dict[str, Dict[str, Any]] = {
     "Tongkat Api": {"price": 40, "stock": 1, "name": "Tongkat Api (+4 DMG)", "type": "weapon"},
     "Kulit": {"price": 20, "stock": 1, "name": "Zirah Kulit (+15 HP)", "type": "armor"},
     "Besi": {"price": 45, "stock": 1, "name": "Zirah Besi (+30 HP)", "type": "armor"},
-    "Jimat Vitalitas": {"price": 30, "stock": 1, "name": "Jimat Vitalitas (+15 HP)", "type": "charm"},
+    "Jimat Vitalitas": {"price": 30, "stock": 1, "name": "Jimat Vitalitas (+25 HP)", "type": "charm"},
     "Jimat Ketahanan": {"price": 30, "stock": 1, "name": "Jimat Ketahanan (Defend)", "type": "charm"},
     "Jimat Keberuntungan": {"price": 35, "stock": 1, "name": "Jimat Keberuntungan", "type": "charm"},
+    "Jimat Kritikal": {"price": 35, "stock": 1, "name": "Jimat Kritikal (+4 DMG)", "type": "charm"},
+    "Jimat Penawar": {"price": 25, "stock": 1, "name": "Jimat Penawar (+10 Heal)", "type": "charm"},
+    "Potion Ekstra": {"price": 22, "stock": 1, "name": "Potion Ekstra (+2 Pcs)", "type": "consumable"},
+    "Perisai Kertas": {"price": 18, "stock": 1, "name": "Perisai Kertas (Awal DEF)", "type": "consumable"},
+    "Bom Asap": {"price": 24, "stock": 1, "name": "Bom Asap (-15 HP Boss)", "type": "consumable"},
 }
 
 DEFAULT_SELL_PRICES: Dict[str, int] = {
@@ -375,7 +380,7 @@ class ShopUI:
         cx = hdr_r.right - 145
         cy = hdr_r.y + 9
         screen.blit(coin_icon, (cx, cy))
-        screen.blit(self.font_body.render(f": {coins} Koin", True, TEXT_GOLD_ON_DARK), (cx + 20, hdr_r.y + 8))
+        screen.blit(self.font_body.render(f"{coins} Koin", True, TEXT_GOLD_ON_DARK), (cx + 20, hdr_r.y + 8))
 
         # Tabs: BELI vs JUAL (Big Wood 2 Btn vs Big Dark Btn)
         draw_panel_9slice(screen, self.tab_buy_rect, "Big Wood 2 Btn.png" if self.active_tab == "BUY" else "Big Dark Btn.png", scale=1, kit=kit)
@@ -385,6 +390,8 @@ class ShopUI:
         s_lbl = self.font_tab.render("JUAL HASIL", True, ink_dark if self.active_tab == "SELL" else TEXT_LIGHT)
         screen.blit(b_lbl, b_lbl.get_rect(center=self.tab_buy_rect.center))
         screen.blit(s_lbl, s_lbl.get_rect(center=self.tab_sell_rect.center))
+        act_tab_rect = self.tab_buy_rect if self.active_tab == "BUY" else self.tab_sell_rect
+        pygame.draw.line(screen, (232, 184, 74), (act_tab_rect.x + 10, act_tab_rect.bottom - 3), (act_tab_rect.right - 10, act_tab_rect.bottom - 3), 2)
 
         # Item List dengan Pagination
         list_y = self.modal_rect.y + 98
@@ -420,7 +427,7 @@ class ShopUI:
             screen.blit(txt, (row_rect.x + 10, row_rect.y + 8))
             screen.blit(info, (row_rect.right - info.get_width() - 10, row_rect.y + 8))
 
-        # Kontrol Halaman (Pagination Bar) — label ditaruh di Tooltips Panel cream-white
+        # Kontrol Halaman (Pagination Bar) — teks halaman bersih tanpa bingkai input
         if total_pages > 1:
             draw_panel_9slice(screen, self.prev_btn_rect, "Big Wood 2 Btn.png" if self.page > 0 else "Big Dark Btn.png", scale=1, kit=kit)
             p_txt = self.font_body.render("<", True, ink_dark if self.page > 0 else TEXT_MUTED_DARK)
@@ -432,8 +439,7 @@ class ShopUI:
                 self.next_btn_rect.x - self.prev_btn_rect.right - 8,
                 self.prev_btn_rect.h,
             )
-            draw_panel_9slice(screen, page_card, "Tooltips Panel.png", scale=1, kit=kit)
-            page_txt = self.font_xs.render(f"Hal {self.page + 1}/{total_pages} (Scroll / Panah)", True, ink_dark)
+            page_txt = self.font_xs.render(f"Hal {self.page + 1} / {total_pages}  ·  Scroll / Panah", True, TEXT_LIGHT)
             screen.blit(page_txt, page_txt.get_rect(center=page_card.center))
 
             draw_panel_9slice(screen, self.next_btn_rect, "Big Wood 2 Btn.png" if self.page < total_pages - 1 else "Big Dark Btn.png", scale=1, kit=kit)
@@ -459,10 +465,26 @@ class ShopUI:
             screen.blit(self.font_xs.render("Pilih item untuk", True, ink_sub), (det_rect.x + 14, det_rect.y + 80))
             screen.blit(self.font_xs.render("melihat detailnya.", True, ink_sub), (det_rect.x + 14, det_rect.y + 100))
 
-        # Tombol Aksi
-        draw_panel_9slice(screen, self.action_btn_rect, "Big Wood 2 Btn.png" if self.selected_item else "Big Dark Btn.png", scale=1, kit=kit)
+        # Tombol Aksi 3 keadaan: aktif (mampu/bisa), nonaktif alasan (koin/stok), atau belum memilih
+        can_act = False
         btn_label = "BELI (1x)" if self.active_tab == "BUY" else "JUAL (1x)"
-        lbl = self.font_btn.render(btn_label, True, ACCENT_GREEN if self.selected_item else TEXT_MUTED_DARK)
+        if self.selected_item:
+            if self.active_tab == "BUY":
+                sel_price = shop.get_buy_price(self.selected_item)
+                sel_stk = shop.stock.get(self.selected_item, 0)
+                if sel_stk <= 0:
+                    btn_label = "Stok Habis"
+                elif coins < sel_price:
+                    btn_label = "Koin Kurang"
+                else:
+                    can_act = True
+            else:
+                can_act = inventory.has_item(self.selected_item)
+        else:
+            btn_label = "Pilih Item"
+        draw_panel_9slice(screen, self.action_btn_rect, "Big Wood 2 Btn.png" if can_act else "Big Dark Btn.png", scale=1, kit=kit)
+        lbl_col = ACCENT_GREEN if can_act else (ACCENT_RED if (self.selected_item and not can_act) else (156, 163, 175))
+        lbl = self.font_btn.render(btn_label, True, lbl_col)
         screen.blit(lbl, lbl.get_rect(center=self.action_btn_rect.center))
 
         # Status Bar Bawah dalam Tooltips Panel cream-white (tanpa teks di Panel.png mid-tone)

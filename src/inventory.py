@@ -47,9 +47,14 @@ ITEM_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     "Kain": {"name": "Jubah Kain", "category": "armor", "max_stack": 1, "icon_type": "ui", "icon_param": "basket.png", "desc": "Pakaian kain tipis starter (+0 HP)."},
     "Kulit": {"name": "Zirah Kulit", "category": "armor", "max_stack": 1, "icon_type": "ui", "icon_param": "basket.png", "desc": "Zirah kulit lentur berpelindung (+15 HP)."},
     "Besi": {"name": "Zirah Besi", "category": "armor", "max_stack": 1, "icon_type": "ui", "icon_param": "basket.png", "desc": "Zirah lempeng besi kokoh (+30 HP)."},
-    "Jimat Vitalitas": {"name": "Jimat Vitalitas", "category": "charm", "max_stack": 1, "icon_type": "ui", "icon_param": "itemdisc_01.png", "desc": "Jimat peningkat vitalitas (+15 HP)."},
+    "Jimat Vitalitas": {"name": "Jimat Vitalitas", "category": "charm", "max_stack": 1, "icon_type": "ui", "icon_param": "itemdisc_01.png", "desc": "Jimat penambah daya tahan (+25 HP)."},
     "Jimat Ketahanan": {"name": "Jimat Ketahanan", "category": "charm", "max_stack": 1, "icon_type": "ui", "icon_param": "itemdisc_01.png", "desc": "Jimat pertahanan baja lawan serang."},
     "Jimat Keberuntungan": {"name": "Jimat Keberuntungan", "category": "charm", "max_stack": 1, "icon_type": "ui", "icon_param": "itemdisc_01.png", "desc": "Jimat pembawa keberuntungan di pertempuran."},
+    "Jimat Kritikal": {"name": "Jimat Kritikal", "category": "charm", "max_stack": 1, "icon_type": "ui", "icon_param": "itemdisc_01.png", "desc": "Jimat tebasan mematikan (+4 avg DMG)."},
+    "Jimat Penawar": {"name": "Jimat Penawar", "category": "charm", "max_stack": 1, "icon_type": "ui", "icon_param": "itemdisc_01.png", "desc": "Ramuan lebih manjur (+10 HP per potion)."},
+    "Potion Ekstra": {"name": "Potion Ekstra", "category": "consumable", "max_stack": 1, "icon_type": "ui", "icon_param": "potion_red.png", "desc": "Bekal tempur (+2 botol potion tambahan)."},
+    "Perisai Kertas": {"name": "Perisai Kertas", "category": "consumable", "max_stack": 1, "icon_type": "ui", "icon_param": "itemdisc_01.png", "desc": "Mulai pertempuran dengan status DEFEND aktif."},
+    "Bom Asap": {"name": "Bom Asap", "category": "consumable", "max_stack": 1, "icon_type": "ui", "icon_param": "itemdisc_02.png", "desc": "Ledakan awal kurangi HP Boss -15 HP."},
 }
 
 
@@ -188,7 +193,7 @@ class InventoryUI:
         self.grid_cols = 4
         self.grid_rows = 3
         self.grid_start_x = self.modal_rect.x + 36
-        self.grid_start_y = self.modal_rect.y + 60
+        self.grid_start_y = self.modal_rect.y + 76
 
     def toggle(self):
         self.is_open = not self.is_open
@@ -268,12 +273,20 @@ class InventoryUI:
         cx = hdr_rect.right - 220
         cy = hdr_rect.y + 9
         screen.blit(coin_icon, (cx, cy))
-        coin_txt = self.font_body.render(f": {coins} Koin", True, TEXT_GOLD_ON_DARK)
+        coin_txt = self.font_body.render(f"{coins} Koin", True, TEXT_GOLD_ON_DARK)
         screen.blit(coin_txt, (cx + 20, hdr_rect.y + 8))
 
         # Close hint
         close_txt = self.font_label.render("[I / ESC] Tutup", True, TEXT_LIGHT)
         screen.blit(close_txt, (hdr_rect.right - close_txt.get_width() - 10, hdr_rect.y + 9))
+
+        # Ringkasan Gear Aktif & Kapasitas Tas di atas grid
+        eq = getattr(inventory, "equipped", {}) or {}
+        eq_w = eq.get("weapon") or "Pedang Biasa"
+        eq_a = eq.get("armor") or "Kain"
+        used_n = sum(1 for sl in inventory.slots if sl is not None)
+        sum_surf = self.font_label.render(f"Gear Aktif: {eq_w} · {eq_a}   |   Terisi: {used_n}/{inventory.max_slots}", True, TEXT_LIGHT)
+        screen.blit(sum_surf, (self.grid_start_x, hdr_rect.bottom + 5))
 
         # Render 12 Slot Grid (4 kolom x 3 baris) dengan aset Slot.png
         for idx in range(inventory.max_slots):
@@ -291,6 +304,10 @@ class InventoryUI:
                     screen.blit(icon, (sx + (self.slot_size - icon.get_width()) // 2, sy + (self.slot_size - icon.get_height()) // 2))
             else:
                 draw_slot(screen, slot_rect, icon=icon, scale=2, kit=kit)
+                if slot is None:
+                    dim = pygame.Surface((slot_rect.w - 6, slot_rect.h - 6), pygame.SRCALPHA)
+                    dim.fill((20, 22, 34, 95))
+                    screen.blit(dim, (slot_rect.x + 3, slot_rect.y + 3))
 
             if slot is not None and slot.count > 1:
                 num_surf = self.font_num.render(str(slot.count), True, TEXT_LIGHT)
