@@ -376,7 +376,8 @@ class GameMap:
 
     def draw_debug(self, surface: pygame.Surface, camera: Tuple[int, int],
                    cursor_screen_pos: Tuple[int, int],
-                   player_hitbox: Optional[pygame.Rect] = None):
+                   player_hitbox: Optional[pygame.Rect] = None,
+                   draw_hud: bool = True):
         """
         Visualisasi Mode Debug F1:
           1. Overlay Walkable Mask semi-transparan (Hijau = Walkable, Merah = Blocked).
@@ -449,7 +450,9 @@ class GameMap:
         # Cek kelas penyebab
         cause_class = self._determine_cause_class(map_x, map_y, walkable_here)
 
-        # 4. Panel HUD Kiri Atas
+        # 4. Panel HUD Kiri Atas (opsional; dimatikan saat DebugOverlay modular aktif)
+        if not draw_hud:
+            return
         hud_w, hud_h = 370, 108
         hud_surf = pygame.Surface((hud_w, hud_h), pygame.SRCALPHA)
         hud_surf.fill((16, 22, 32, 225))

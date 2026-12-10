@@ -15,7 +15,9 @@ Struktur SearchResult dipakai langsung oleh debug_overlay.py (F1).
 import heapq
 import itertools
 import math
+import time
 from dataclasses import dataclass, field
+from typing import Optional
 
 try:                                   # opsional - lihat requirements.txt
     import networkx as nx
@@ -39,6 +41,10 @@ class SearchResult:
     cost: float = 0.0
     algorithm: str = "?"
     best_effort: tuple = None                     # simpul terdekat ke goal
+    elapsed_ms: float = 0.0
+    goal: Optional[tuple] = None
+    heuristic: str = "manhattan"
+    g_scores: dict = field(default_factory=dict)  # (x,y) -> g cost (saat track=True)
 
 
 def manhattan(a, b):
@@ -62,6 +68,7 @@ def astar(width, height, start, goal, is_blocked, track=True):
     A* 4-arah pada grid `width x height`.
     is_blocked(x, y) -> bool. Menyimpan open/closed list untuk overlay F1.
     """
+    t0 = time.perf_counter()
     counter = itertools.count()
     open_heap = [(manhattan(start, goal), next(counter), start)]
     open_set = {start}
@@ -105,13 +112,16 @@ def astar(width, height, start, goal, is_blocked, track=True):
                                (tentative + manhattan(nb, goal), next(counter), nb))
                 open_set.add(nb)
 
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
     if found:
         path = _reconstruct(came, goal)
         return SearchResult(path=path, found=True,
                             open_set=open_set if track else set(),
                             closed_set=closed if track else set(),
                             nodes_expanded=expanded, cost=g.get(goal, 0.0),
-                            algorithm="A*")
+                            algorithm="A*", elapsed_ms=elapsed_ms,
+                            goal=goal, heuristic="manhattan",
+                            g_scores=dict(g) if track else {})
 
     # goal terblokir -> jalur best-effort menuju simpul terdekat
     path = _reconstruct(came, best_node) if best_node in came else []
@@ -119,7 +129,9 @@ def astar(width, height, start, goal, is_blocked, track=True):
                         open_set=open_set if track else set(),
                         closed_set=closed if track else set(),
                         nodes_expanded=expanded, cost=g.get(best_node, 0.0),
-                        algorithm="A* (best-effort)", best_effort=best_node)
+                        algorithm="A* (best-effort)", best_effort=best_node,
+                        elapsed_ms=elapsed_ms, goal=goal, heuristic="manhattan",
+                        g_scores=dict(g) if track else {})
 
 
 # ==============================================================================
@@ -158,6 +170,7 @@ def dijkstra(width, height, start, goal, is_blocked, use_networkx=True):
     Jika networkx tersedia, graph grid dibangun lewat networkx dan
     nx.dijkstra_path dipakai; selain itu pakai implementasi internal.
     """
+    t0 = time.perf_counter()
     # Untuk dunia open-world (grid besar), membangun ulang networkx graph
     # setiap kali monster repath terlalu mahal. Implementasi internal lebih
     # ringan karena berhenti begitu goal ditemukan.
@@ -178,23 +191,32 @@ def dijkstra(width, height, start, goal, is_blocked, use_networkx=True):
                 path = [tuple(p) for p in nx.dijkstra_path(G, start, goal, weight="weight")]
                 return SearchResult(path=path[1:], found=True,
                                     nodes_expanded=len(path), cost=len(path) - 1.0,
-                                    algorithm="Dijkstra (networkx)")
-            return SearchResult(found=False, algorithm="Dijkstra (networkx)")
+                                    algorithm="Dijkstra (networkx)",
+                                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                                    goal=goal, heuristic="none")
+            return SearchResult(found=False, algorithm="Dijkstra (networkx)",
+                                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                                goal=goal, heuristic="none")
         except Exception:
             pass    # jatuh ke implementasi internal bila networkx gagal
 
     dist, came = _dijkstra_internal(width, height, start, goal, is_blocked)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
     if goal in came or goal == start:
         path = _reconstruct(came, goal) if goal != start else []
         return SearchResult(path=path, found=True, nodes_expanded=len(dist),
-                            cost=dist.get(goal, 0.0), algorithm="Dijkstra")
+                            cost=dist.get(goal, 0.0), algorithm="Dijkstra",
+                            elapsed_ms=elapsed_ms, goal=goal, heuristic="none")
     # best-effort: node dengan jarak terkecil
     if dist:
         best = min(dist, key=lambda n: manhattan(n, goal))
         path = _reconstruct(came, best)
         return SearchResult(path=path, found=False, nodes_expanded=len(dist),
-                            cost=dist[best], algorithm="Dijkstra (best-effort)")
-    return SearchResult(found=False, algorithm="Dijkstra")
+                            cost=dist[best], algorithm="Dijkstra (best-effort)",
+                            best_effort=best, elapsed_ms=elapsed_ms,
+                            goal=goal, heuristic="none")
+    return SearchResult(found=False, algorithm="Dijkstra",
+                        elapsed_ms=elapsed_ms, goal=goal, heuristic="none")
 
 
 def dijkstra_dist_map(width, height, start, is_blocked):

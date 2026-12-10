@@ -125,6 +125,65 @@ class PlacementCSP:
         return res.found
 
     # ---------------------------------------------------------------- cek 1 sel
+    def explain(self, placements, kind, cell, check_path=True):
+        """
+        Jelaskan seluruh pelanggaran constraint untuk kandidat penempatan `(kind, cell)`.
+        Mengembalikan list[Violation(cell, kind, rule, message)].
+        """
+        violations = []
+        gx, gy = cell
+
+        # domain: harus lantai, bukan area terlarang, belum terisi
+        if not self.map.in_bounds(gx, gy) or self.map.is_wall(gx, gy):
+            violations.append(Violation(cell, kind, "DOM", "Sel adalah dinding / di luar grid"))
+        if cell in (self.map.spawn, self.map.core):
+            violations.append(Violation(cell, kind, "DOM", "Spawn & Core tidak boleh ditimpa"))
+        occupied = {p.cell for p in placements}
+        if cell in occupied:
+            violations.append(Violation(cell, kind, "DOM", "Sel sudah terisi item lain"))
+        if cell == (self.map.hero_start if hasattr(self.map, "hero_start") else (-1, -1)):
+            violations.append(Violation(cell, kind, "DOM", "Tidak boleh di atas Hero"))
+
+        # R3 - energi
+        cost = config.ITEM_ENERGY.get(kind, 0)
+        used = self.energy_used(placements)
+        if used + cost > config.CORE_ENERGY_CAPACITY:
+            violations.append(Violation(
+                cell, kind, "R3",
+                f"R3 melanggar: energi {used}+{cost} > kapasitas {config.CORE_ENERGY_CAPACITY}",
+            ))
+
+        # R2 - adjansi fire trap <-> ice monster
+        if kind == "fire_trap":
+            monsters = self.monster_cells(placements)
+            for d in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+                nb = (gx + d[0], gy + d[1])
+                if nb in monsters:
+                    violations.append(Violation(
+                        cell, kind, "R2",
+                        f"R2 melanggar: Fire Trap bersebelahan dengan Ice Monster @ {nb}",
+                    ))
+                    break
+        elif kind == "ice_monster":
+            for p in placements:
+                if p.kind == "fire_trap" and manhattan(p.cell, cell) == 1:
+                    violations.append(Violation(
+                        cell, kind, "R2",
+                        f"R2 melanggar: Ice Monster bersebelahan dengan Fire Trap @ {p.cell}",
+                    ))
+                    break
+
+        # R1 - jalur spawn->core tetap ada (hanya monster yang memblokir)
+        if check_path and kind == "ice_monster" and not violations:
+            probe = list(placements) + [Placement(kind, gx, gy)]
+            if not self.path_valid(probe):
+                violations.append(Violation(
+                    cell, kind, "R1",
+                    "R1 melanggar: monster ini memblokir penuh jalur Spawn->Core",
+                ))
+
+        return violations
+
     def can_place(self, placements, kind, cell, check_path=True):
         """
         Validasi 1 penempatan terhadap seluruh constraint.
@@ -134,46 +193,36 @@ class PlacementCSP:
         R1 (A* Spawn->Core) hanya diuji saat pemain benar-benar memasang item,
         sehingga audit ribuan sel di dunia besar tetap ringan.
         """
-        problems = []
-        gx, gy = cell
-
-        # domain: harus lantai, bukan area terlarang, belum terisi
-        if not self.map.in_bounds(gx, gy) or self.map.is_wall(gx, gy):
-            problems.append("Sel adalah dinding / di luar grid")
-        if cell in (self.map.spawn, self.map.core):
-            problems.append("Spawn & Core tidak boleh ditimpa")
-        occupied = {p.cell for p in placements}
-        if cell in occupied:
-            problems.append("Sel sudah terisi item lain")
-        if cell == (self.map.hero_start if hasattr(self.map, "hero_start") else (-1, -1)):
-            problems.append("Tidak boleh di atas Hero")
-
-        # R3 - energi
-        cost = config.ITEM_ENERGY.get(kind, 0)
-        if self.energy_used(placements) + cost > config.CORE_ENERGY_CAPACITY:
-            problems.append(
-                f"R3 melanggar: energi {self.energy_used(placements)}+{cost} > "
-                f"kapasitas {config.CORE_ENERGY_CAPACITY}")
-
-        # R2 - adjansi fire trap <-> ice monster
-        if kind == "fire_trap":
-            for d in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-                if (gx + d[0], gy + d[1]) in self.monster_cells(placements):
-                    problems.append("R2 melanggar: Fire Trap bersebelahan dengan Ice Monster")
-                    break
-        elif kind == "ice_monster":
-            for p in placements:
-                if p.kind == "fire_trap" and manhattan(p.cell, cell) == 1:
-                    problems.append("R2 melanggar: Ice Monster bersebelahan dengan Fire Trap")
-                    break
-
-        # R1 - jalur spawn->core tetap ada (hanya monster yang memblokir)
-        if check_path and kind == "ice_monster" and not problems:
-            probe = list(placements) + [Placement(kind, gx, gy)]
-            if not self.path_valid(probe):
-                problems.append("R1 melanggar: monster ini memblokir penuh jalur Spawn->Core")
-
+        problems = [v.message for v in self.explain(placements, kind, cell, check_path=check_path)]
         return (not problems), problems
+
+    def domain_summary(self, placements, kind):
+        """
+        Ringkasan domain penempatan untuk `kind` terhadap layout terpasang.
+        Mengembalikan dict: valid, invalid, total, by_rule {R1, R2, R3, DOM}.
+        """
+        valid = 0
+        invalid = 0
+        by_rule = {"R1": 0, "R2": 0, "R3": 0, "DOM": 0}
+        occupied = {p.cell for p in placements}
+        for cell in self.map.floor_cells:
+            if cell in (self.map.spawn, self.map.core) or cell in occupied:
+                invalid += 1
+                by_rule["DOM"] += 1
+                continue
+            vios = self.explain(placements, kind, cell, check_path=False)
+            if not vios:
+                valid += 1
+            else:
+                invalid += 1
+                primary = vios[0].rule
+                by_rule[primary] = by_rule.get(primary, 0) + 1
+        return {
+            "valid": valid,
+            "invalid": invalid,
+            "total": valid + invalid,
+            "by_rule": by_rule,
+        }
 
     # ---------------------------------------------------------------- audit
     def audit(self, placements, selected_kind=None):

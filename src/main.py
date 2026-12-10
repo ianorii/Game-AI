@@ -54,6 +54,7 @@ from core.map import TileMap  # noqa: E402
 from core.entity import Hero, Monster, Boss, Trap  # noqa: E402
 from entities import Goblin, VisualEffect, SlashArcEffect  # noqa: E402
 from core.debug_overlay import DebugOverlay  # noqa: E402
+from core.movement import MoveController, draw_move_markers  # noqa: E402
 from core.battle_ui import BattleUI  # noqa: E402
 from battle.csp_loadout import LoadoutCSPSolver, check_constraints, apply_loadout  # noqa: E402
 from battle.local_search import (  # noqa: E402
@@ -349,6 +350,9 @@ class Game:
         self.hover_msgs = []
         self.hover_report_ok = True
         self.selected_kind = "fire_trap"
+        self.build_mode = False
+        self.move_controller = MoveController()
+        self._map_version = 0
         self.flash_invalid = None
         self.auto_buff_timer = 0.0
         self.stats_timer = 0.0
@@ -581,20 +585,63 @@ class Game:
             cells.add(self.boss.cell)
         return cells
 
+    def _hero_move_blocked(self):
+        blockers = self.hero_blocker_cells()
+        hero_cell = self.hero.cell
+
+        def blocked(x, y):
+            return (not self.is_walkable(x, y)) or ((x, y) in blockers and (x, y) != hero_cell)
+
+        return blocked
+
+    def toggle_build_mode(self, value=None):
+        """Aktifkan/nonaktifkan Mode Build CSP (trap & monster placement)."""
+        new_val = (not getattr(self, "build_mode", False)) if value is None else bool(value)
+        self.build_mode = new_val
+        state_lbl = "AKTIF [LMB pasang / RMB cabut]" if new_val else "NONAKTIF [RMB Click-to-Move]"
+        self.log(f"[T] Build Mode CSP: {state_lbl}", config.CYAN if new_val else config.GREY)
+        self.refresh_csp()
+
+    def issue_click_move(self, target_cell):
+        """Perintah Click-to-Move ala Dota menuju `target_cell` via A* (+ best-effort)."""
+        if target_cell is None or not hasattr(self, "move_controller"):
+            return None
+        if self.control_mode == config.CONTROL_AUTOPILOT or getattr(self, "planner_mode", "OFF") == "AUTO":
+            self.log("Mode Auto-Pilot aktif; tekan [TAB]/[F9] ke Manual untuk Click-to-Move.", config.YELLOW)
+            return None
+        blocked = self._hero_move_blocked()
+        order = self.move_controller.issue_order(
+            self.hero.cell,
+            target_cell,
+            self.tile_map.width,
+            self.tile_map.height,
+            blocked,
+            map_version=getattr(self, "_map_version", 0),
+            hero_pos=(self.hero.px, self.hero.py),
+        )
+        if order.result is not None:
+            self.path_result = order.result
+        if order.state == "BLOCKED":
+            self.log(f"Click-to-Move ke {target_cell} terblokir.", config.RED)
+        elif order.best_effort:
+            self.log(f"Mendekati {target_cell} (best-effort -> {order.actual_tile})", config.YELLOW)
+        return order
+
     def recompute_hero_path(self):
         """
         A* dari posisi hero sekarang menuju Core (dinding + monster = blokir).
 
-        Hasil A* selalu dihitung (dipakai overlay [F1] & penilaian
-        difficulty), tetapi jalur itu HANYA diberikan ke Hero pada mode
-        AI AUTO-PILOT. Pada mode MANUAL hero digerakkan keyboard.
+        Jika MoveOrder Click-to-Move aktif di mode MANUAL, pemilik path adalah
+        MoveController sehingga tidak ditimpa oleh jalur Core.
         """
+        if hasattr(self, "move_controller") and self.move_controller.has_active() and self.control_mode == config.CONTROL_MANUAL:
+            if self.move_controller.order and self.move_controller.order.result is not None:
+                self.path_result = self.move_controller.order.result
+            return
+
         hero = self.hero
         origin = hero.target if (hero.moving and hero.target) else hero.cell
-        blockers = self.hero_blocker_cells()
-
-        def blocked(x, y):
-            return (not self.is_walkable(x, y)) or ((x, y) in blockers and (x, y) != hero.cell)
+        blocked = self._hero_move_blocked()
 
         self.path_result = astar(self.tile_map.width, self.tile_map.height,
                                  origin, self.tile_map.core, blocked)
@@ -620,6 +667,7 @@ class Game:
 
         res = dijkstra(self.tile_map.width, self.tile_map.height,
                        origin, target, blocked)
+        m.last_search_result = res
         m.set_path(res.path)
 
     # ================================================================== CSP
@@ -677,6 +725,7 @@ class Game:
         self._after_layout_change("layout dungeon diperbarui")
 
     def _after_layout_change(self, reason):
+        self._map_version = getattr(self, "_map_version", 0) + 1
         self.recompute_hero_path()
         self.refresh_csp()
         # Dynamic re-plan STRIPS: lingkungan berubah -> PLAN FAILURE
@@ -1076,9 +1125,12 @@ class Game:
                     self.hover_report_ok = ok
                     self.hover_msgs = msgs
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
-            if event.button == 1 and hasattr(self, "unified_panel") and self.unified_panel.handle_click(event.pos):
-                self.show_expedition_panel = self.unified_panel.visible and (self.unified_panel.active_tab == 0)
-                self.show_htn_panel = False
+            if hasattr(self, "unified_panel") and self.unified_panel.visible and self.unified_panel.rect.collidepoint(event.pos):
+                if event.button == 1 and self.unified_panel.handle_click(event.pos):
+                    self.show_expedition_panel = self.unified_panel.visible and (self.unified_panel.active_tab == 0)
+                    self.show_htn_panel = False
+                return
+            if hasattr(self, "overlay") and self.overlay.handle_click(event.pos, self):
                 return
             if self.state == config.STATE_BATTLE:
                 if event.button == 1 and not self.battle_ui.is_animating() and self.battle and self.battle.get("phase") == "HERO":
@@ -1086,20 +1138,29 @@ class Game:
                     if act:
                         self.battle_action(act)
                 return
-            # Interaksi Dunia vs Serangan Real-Time Player (Klik Kiri)
-            if event.button == getattr(ccfg, "ATTACK_MOUSE_BUTTON", 1) and self.state == config.STATE_EXPLORATION and not self.paused:
-                if getattr(self, "near_interaction_target", None):
-                    self._handle_world_interaction()
-                elif self.hero.can_attack():
-                    self._trigger_player_attack()
-            if event.button == 1 and getattr(self, "debug_map_collision", False) and hasattr(self, "game_map") and self.game_map:
-                self.game_map.handle_debug_click(event.pos, self.camera)
-            cell = self._cell_at(event.pos)
-            if cell and self.state == config.STATE_EXPLORATION and not self.paused:
-                if event.button == 1:
-                    self.try_place(cell)
-                else:
-                    self.remove_placement(cell)
+            if self.state == config.STATE_EXPLORATION and not self.paused:
+                cell = self._cell_at(event.pos)
+                if getattr(self, "build_mode", False):
+                    if cell:
+                        if event.button == 1:
+                            self.try_place(cell)
+                        else:
+                            has_item = any(p.cell == cell for p in self.placements)
+                            if has_item:
+                                self.remove_placement(cell)
+                            else:
+                                self.toggle_build_mode(False)
+                    return
+                # Normal eksplorasi: LMB = interaksi/serang, RMB = Dota Click-to-Move
+                if event.button == getattr(ccfg, "ATTACK_MOUSE_BUTTON", 1):
+                    if getattr(self, "near_interaction_target", None):
+                        self._handle_world_interaction()
+                    elif self.hero.can_attack():
+                        self._trigger_player_attack()
+                    if getattr(self, "debug_map_collision", False) and hasattr(self, "game_map") and self.game_map:
+                        self.game_map.handle_debug_click(event.pos, self.camera)
+                elif event.button == 3 and cell:
+                    self.issue_click_move(cell)
 
     def _trigger_player_attack(self):
         """Picu serangan player dengan auto-aim ke goblin terdekat jika dalam jangkauan."""
@@ -1244,6 +1305,13 @@ class Game:
                 self.state = config.STATE_EXPLORATION
                 self.log("Persiapan pertempuran dibatalkan.", config.LIGHT_GREY)
                 return
+            if hasattr(self, "move_controller") and self.move_controller.has_active():
+                self.move_controller.cancel("CANCELLED")
+                self.log("Click-to-Move dibatalkan [Esc].", config.GREY)
+                return
+            if getattr(self, "build_mode", False):
+                self.toggle_build_mode(False)
+                return
             if hasattr(self, "collision_editor") and self.collision_editor and self.collision_editor.dirty:
                 self.collision_editor.save_overrides(is_autosave=True)
             self.running = False
@@ -1371,10 +1439,19 @@ class Game:
             if self._handle_world_interaction():
                 return
         if key in TOGGLE_CONTROL_KEYS:
+            if hasattr(self, "move_controller"):
+                self.move_controller.cancel("CANCELLED")
             self.toggle_control_mode()
+        elif key == pygame.K_t:
+            self.toggle_build_mode()
+        elif key == pygame.K_v:
+            if hasattr(self, "overlay"):
+                lvl = self.overlay.cycle_path_level()
+                self.log(f"[V] Detail Pathfinding [F1]: {lvl}", config.CYAN)
         elif key in TOOL_KEYS:
             self.selected_kind = TOOL_KEYS[key]
-            self.log(f"Item terpilih: {config.ITEM_LABEL[self.selected_kind]} "
+            self.build_mode = True
+            self.log(f"Build Mode: {config.ITEM_LABEL[self.selected_kind]} "
                      f"(energi {config.ITEM_ENERGY[self.selected_kind]})",
                      config.CYAN)
             self.refresh_csp()
@@ -1489,7 +1566,7 @@ class Game:
             return
 
         hero = self.hero
-        # ---- mode kontrol: arah manual dari tombol yang sedang ditekan ----
+        # ---- mode kontrol: arah manual dari tombol atau Click-to-Move ----
         if self.control_mode == config.CONTROL_MANUAL and getattr(self, "planner_mode", "OFF") != "AUTO":
             hero.manual_mode = True
             vx, vy = 0.0, 0.0
@@ -1503,13 +1580,35 @@ class Game:
             if pygame.K_d in self.keys_held or pygame.K_RIGHT in self.keys_held:
                 vx += speed * dt
 
-            if vx != 0 and vy != 0:
-                vx *= 0.7071
-                vy *= 0.7071
-
-            if hasattr(self, "game_map") and self.game_map is not None:
-                hero.move_with_map(self.game_map, vx, vy)
-            hero.update(dt)
+            if vx != 0 or vy != 0:
+                if hasattr(self, "move_controller") and self.move_controller.has_active():
+                    self.move_controller.cancel("CANCELLED")
+                if vx != 0 and vy != 0:
+                    vx *= 0.7071
+                    vy *= 0.7071
+                if hasattr(self, "game_map") and self.game_map is not None:
+                    hero.move_with_map(self.game_map, vx, vy)
+                hero.update(dt)
+            elif hasattr(self, "move_controller") and self.move_controller.has_active():
+                prev_cell = hero.cell
+                ev = self.move_controller.step(
+                    hero,
+                    getattr(self, "game_map", None),
+                    dt,
+                    self._hero_move_blocked(),
+                    self.tile_map.width,
+                    self.tile_map.height,
+                    map_version=getattr(self, "_map_version", 0),
+                )
+                if hero.cell != prev_cell or ev == "arrived":
+                    self._on_hero_arrive()
+                    if self.state != config.STATE_EXPLORATION:
+                        return
+                hero.update(dt)
+            else:
+                if hasattr(self, "game_map") and self.game_map is not None:
+                    hero.move_with_map(self.game_map, 0.0, 0.0)
+                hero.update(dt)
         else:
             hero.manual_mode = False
             hero.set_control_dir(None)
@@ -1916,6 +2015,10 @@ class Game:
                     except TypeError:
                         obj.draw(screen, render_cam)
 
+        # Render indikator Click-to-Move ala Dota di atas tile peta
+        if self.state == config.STATE_EXPLORATION and hasattr(self, "move_controller"):
+            draw_move_markers(screen, render_cam, self.move_controller.order, self.hero)
+
         # Render Efek Asap Cerobong di Atap Rumah Desa
         if hasattr(self, "village_deco") and self.village_deco:
             self.village_deco.draw_overhead(screen, render_cam)
@@ -1926,14 +2029,17 @@ class Game:
 
         self._draw_monster_alerts(screen, render_cam)
 
-        # Mode Debug Collision & Combat [F1]
+        # Mode Debug Collision & Combat [F1 Level L4 Raw]
+        f1_lvl = getattr(getattr(self, "overlay", None), "path_level", "L1")
         path_debug_on = (
             getattr(self, "debug_map_collision", False)
             or (hasattr(self, "overlay") and self.overlay.flags.get("path", False))
         )
-        if path_debug_on and getattr(self.collision_editor, "mode", None) == config.EDITOR_MODE_OFF:
+        if path_debug_on and f1_lvl == "L4" and getattr(self.collision_editor, "mode", None) == config.EDITOR_MODE_OFF:
             if hasattr(self, "game_map") and self.game_map is not None:
-                self.game_map.draw_debug(screen, render_cam, pygame.mouse.get_pos(), self.hero.feet_hitbox())
+                self.game_map.draw_debug(
+                    screen, render_cam, pygame.mouse.get_pos(), self.hero.feet_hitbox(), draw_hud=False
+                )
             self._draw_combat_debug(screen, render_cam)
 
         # Mode Debug Enemy Spawns [Shift+F2]
@@ -1950,8 +2056,8 @@ class Game:
         if hasattr(self, "collision_editor") and self.collision_editor.mode != config.EDITOR_MODE_OFF:
             self.collision_editor.draw(screen, render_cam, pygame.mouse.get_pos())
 
-        # Render tanda silang anchor cerobong & kincir saat mode F1 (VIEW atau EDIT) aktif
-        if getattr(self, "debug_map_collision", False) or (hasattr(self, "collision_editor") and self.collision_editor.mode != config.EDITOR_MODE_OFF):
+        # Render tanda silang anchor cerobong & kincir saat mode F1 Level L4 atau Collision Editor aktif
+        if (getattr(self, "debug_map_collision", False) and f1_lvl == "L4") or (hasattr(self, "collision_editor") and self.collision_editor.mode != config.EDITOR_MODE_OFF):
             self._draw_village_deco_debug(screen, render_cam)
 
         if self.state == config.STATE_BATTLE_PREP:
@@ -1960,6 +2066,8 @@ class Game:
         elif self.state == config.STATE_BATTLE:
             # ---- BATTLE MODE: layar pertarungan khusus (menutup peta secara fullscreen) ------
             self.battle_ui.draw(screen, self)
+            if self.overlay.any_active():
+                self.overlay.draw(screen, self)
             if self.prep_ui.show_f4_modal:
                 self.prep_ui._draw_f4_modal(screen)
         else:
@@ -2768,6 +2876,11 @@ class Game:
         camx, camy = self.camera
         rect = pygame.Rect(cell[0] * TILE - camx, cell[1] * TILE - camy,
                            TILE, TILE)
+        if not getattr(self, "build_mode", False):
+            # Mode normal: cukup bingkai halus tile target klik kanan (tanpa bocoran ghost trap / pesan CSP)
+            pygame.draw.rect(screen, (203, 213, 225), rect, 1)
+            return
+
         frames = self._tool_frames(self.selected_kind)
         icon = frames[int(self.time / 0.14) % len(frames)].copy()
         icon.set_alpha(140)
@@ -2808,7 +2921,9 @@ class Game:
         m_surf = self.font_xs.render(mode_str, True, mode_col)
         screen.blit(m_surf, m_surf.get_rect(center=b_rect.center))
 
-        i_surf = self.font_xs.render("Sunnyside Isle", True, TEXT_LIGHT)
+        i_txt = f"BUILD [{config.ITEM_LABEL.get(self.selected_kind, 'Item')[:9]}]" if getattr(self, "build_mode", False) else "Sunnyside Isle"
+        i_col = (253, 224, 71) if getattr(self, "build_mode", False) else TEXT_LIGHT
+        i_surf = self.font_xs.render(i_txt, True, i_col)
         screen.blit(i_surf, (b_rect.right + 10, ry + (rh - i_surf.get_height()) // 2))
 
     def _draw_planner_banner(self, screen):
@@ -3077,10 +3192,10 @@ class Game:
         lx = 550
         screen.blit(self._txt("KONTROL CEPAT", TEXT_LIGHT, self.font_s), (lx, y0 + 8))
         legend = [
+            ("[F1..F4] Debug | [V] Detail | [T] Build", TEXT_MUTED_DARK),
             ("[F7] Planning  | [F8] DUU | [F12] LLM", TEXT_MUTED_DARK),
-            ("[G] Spatial    | [N] Step Aksi", TEXT_MUTED_DARK),
-            ("[TAB] Mode AI  | [E] Interaksi", TEXT_MUTED_DARK),
-            ("[SPACE] Serang | [P] Pause | [R] Reset", TEXT_MUTED_DARK),
+            ("[RMB] Move     | [LMB] Serang | [TAB] AI", TEXT_MUTED_DARK),
+            ("[SPACE] Serang | [E] Interaksi | [R] Reset", TEXT_MUTED_DARK),
         ]
         for i, (line, color) in enumerate(legend):
             screen.blit(self._txt(line, color, self.font_xs), (lx, y0 + 32 + i * 20))

@@ -343,7 +343,7 @@ class TreeNode:
 
 @dataclass
 class SearchStats:
-    """Statistik pencarian minimax lengkap untuk F3 panel."""
+    """Statistik pencarian minimax lengkap untuk panel F4."""
     nodes: int = 0
     pruned: int = 0
     depth: int = 0
@@ -353,6 +353,12 @@ class SearchStats:
     best_action: str = "-"
     elapsed_ms: float = 0.0
     candidates: list = field(default_factory=list)
+    pure_nodes: int = 0
+    pure_capped: bool = False
+    cmp_depth: int = 0
+    ab_cmp_nodes: int = 0
+    efficiency_pct: float = 0.0
+    source: str = "IDLE"
 
 
 class MinimaxBattleAI:
@@ -373,6 +379,11 @@ class MinimaxBattleAI:
         self.last_tree = None
         self.last_root_children = []
         self.considered = []
+        # Preview eksplorasi terpisah dari live battle
+        self.preview_stats = SearchStats(depth=min(depth, 3), source="IDLE")
+        self.preview_tree = None
+        self.preview_root_children = []
+        self.preview_target_label = "-"
 
     def set_weights(self, weights):
         self.weights = list(weights)
@@ -450,10 +461,9 @@ class MinimaxBattleAI:
                 local_beta = min(local_beta, val)
 
             if local_beta <= local_alpha:
-                # Pruning terjadi
+                # Pruning terjadi pada node induk ini (cabang tersisa tidak dievaluasi)
                 remaining = len(actions) - order - 1
                 stats.pruned += remaining
-                sub.pruned += remaining
                 node.pruned += remaining
                 break
 
@@ -532,12 +542,40 @@ class MinimaxBattleAI:
         stats.best_action = best_action or "ATTACK"
         stats.elapsed_ms = (time.perf_counter() - t0) * 1000.0
         stats.candidates = candidates
+        stats.source = "LIVE"
 
         self.last_stats = stats
         self.last_tree = root
         self.last_root_children = [(c["action"], c["score"], c["alpha"], c["beta"]) for c in candidates]
         self.considered = self.last_root_children
         return best_action or "ATTACK", root, stats
+
+    def compute_preview(self, state: BattleState, target_label: str = "Monster", max_nodes: int = 20000):
+        """Jalankan preview Minimax+AB pada klon state hipotetis (eksplorasi), tanpa mengubah last_stats."""
+        preview_depth = max(1, min(self.depth, 3))
+        clone_state = state.clone()
+        helper = MinimaxBattleAI(
+            depth=preview_depth,
+            weights=list(self.weights),
+            use_tt=self.use_tt,
+            use_ordering=self.use_ordering,
+        )
+        act, tree, pstats = helper.choose_move(clone_state)
+        pure_act, _, pure_n, capped = pure_minimax_budgeted(
+            clone_state, preview_depth, max_nodes=max_nodes,
+            weights=list(self.weights), use_ordering=self.use_ordering,
+        )
+        pstats.source = "PREVIEW"
+        pstats.cmp_depth = preview_depth
+        pstats.ab_cmp_nodes = pstats.nodes
+        pstats.pure_nodes = pure_n
+        pstats.pure_capped = capped
+        pstats.efficiency_pct = (max(0.0, 1.0 - (pstats.nodes / max(1, pure_n))) * 100.0) if pure_n > 0 else 0.0
+        self.preview_stats = pstats
+        self.preview_tree = tree
+        self.preview_root_children = list(helper.last_root_children)
+        self.preview_target_label = target_label
+        return act, tree, pstats
 
 
 BattleAI = MinimaxBattleAI
@@ -593,6 +631,108 @@ def pure_minimax_root(state: BattleState, depth: int, weights=None, use_ordering
             best_action = act
 
     return best_action, int(best_val), total_nodes
+
+
+def pure_minimax_budgeted(state: BattleState, depth: int, max_nodes: int = 20000,
+                          weights=None, use_ordering: bool = True) -> tuple[str, int, int, bool]:
+    """
+    Pure Minimax tanpa pruning dengan batas jumlah simpul (node budget)
+    agar perbandingan efisiensi Alpha-Beta aman terhadap biaya CPU.
+    Mengembalikan (best_action, best_value, total_nodes, capped).
+    """
+    budget = max(1, int(max_nodes))
+    used = [0]
+    capped = [False]
+
+    def search(st: BattleState, d: int, is_max: bool) -> int:
+        used[0] += 1
+        if d == 0 or is_terminal(st) or used[0] >= budget:
+            if used[0] >= budget and d > 0 and not is_terminal(st):
+                capped[0] = True
+            return evaluate(st, weights, depth=d)
+        actor = "boss" if is_max else "player"
+        acts = list(boss_actions(st)) if is_max else list(hero_actions(st))
+        best = -100000 if is_max else 100000
+        for act in acts:
+            if used[0] >= budget:
+                capped[0] = True
+                break
+            child, _ = apply_action(st, actor, act, rng=None)
+            val = search(child, d - 1, not is_max)
+            best = max(best, val) if is_max else min(best, val)
+        return int(best)
+
+    legal_acts = list(boss_actions(state))
+    if use_ordering:
+        if state.player_defending:
+            legal_acts.sort(key=lambda a: 0 if (a == "HEAL" and state.boss_heal_count > 0 and state.boss_hp < state.boss_max_hp) else (1 if a == "DEFEND" else (2 if a == "ATTACK" else 3)))
+        else:
+            legal_acts.sort(key=lambda a: 0 if a == "HEAVY_ATTACK" else (1 if a == "ATTACK" else (2 if a == "HEAL" else 3)))
+
+    best_action = legal_acts[0] if legal_acts else "ATTACK"
+    best_val = -100000
+    used[0] = 1
+    for act in legal_acts:
+        if used[0] >= budget:
+            capped[0] = True
+            break
+        child, _ = apply_action(state, "boss", act, rng=None)
+        val = search(child, max(0, depth - 1), False)
+        if val > best_val:
+            best_val = val
+            best_action = act
+    return best_action, int(best_val), used[0], capped[0]
+
+
+def make_pure_minimax_stepper(state: BattleState, depth: int, max_nodes: int = 20000,
+                              weights=None, use_ordering: bool = True):
+    """
+    Generator time-sliced untuk menghitung perbandingan Pure Minimax secara bertahap
+    tanpa memblokir frame game (>1.5ms/frame). Yield None saat belum selesai;
+    selesai saat StopIteration membawa (ab_nodes, pure_nodes, capped, cmp_depth).
+    """
+    cmp_depth = max(1, min(int(depth), 3))
+    clone_state = state.clone()
+    ab_helper = MinimaxBattleAI(depth=cmp_depth, weights=weights, use_ordering=use_ordering)
+    _, _, ab_stats = ab_helper.choose_move(clone_state)
+    ab_cmp_nodes = ab_stats.nodes
+
+    # Lakukan search pure dengan budget slice per frame (300 simpul per cek waktu)
+    legal_acts = list(boss_actions(clone_state))
+    if use_ordering:
+        if clone_state.player_defending:
+            legal_acts.sort(key=lambda a: 0 if (a == "HEAL" and clone_state.boss_heal_count > 0 and clone_state.boss_hp < clone_state.boss_max_hp) else (1 if a == "DEFEND" else (2 if a == "ATTACK" else 3)))
+        else:
+            legal_acts.sort(key=lambda a: 0 if a == "HEAVY_ATTACK" else (1 if a == "ATTACK" else (2 if a == "HEAL" else 3)))
+
+    stack = []
+    for act in reversed(legal_acts):
+        child, _ = apply_action(clone_state, "boss", act, rng=None)
+        stack.append((child, cmp_depth - 1, False))
+
+    used = 1
+    capped = False
+    while stack:
+        if used >= max_nodes:
+            capped = True
+            break
+        t_slice = time.perf_counter()
+        while stack and used < max_nodes:
+            st, d, is_max = stack.pop()
+            used += 1
+            if d > 0 and not is_terminal(st):
+                actor = "boss" if is_max else "player"
+                acts = boss_actions(st) if is_max else hero_actions(st)
+                for a in acts:
+                    child, _ = apply_action(st, actor, a, rng=None)
+                    stack.append((child, d - 1, not is_max))
+            if used % 128 == 0 and (time.perf_counter() - t_slice) * 1000.0 >= 1.3:
+                yield None
+                break
+        if stack and used < max_nodes and (time.perf_counter() - t_slice) * 1000.0 >= 1.3:
+            yield None
+
+    return (ab_cmp_nodes, used, capped, cmp_depth)
 
 
 def minimax(state, depth, alpha, beta, is_maximizing, stats=None, ai=None):
