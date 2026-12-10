@@ -371,12 +371,7 @@ class Game:
         zone = self.tile_map.zone_at(*self.hero.cell)
         self.current_zone = zone.name if zone else ""
         self.zone_name = self.current_zone
-        self.log("ELDORIA: dunia terbuka - jelajahi desa, hutan, dan sungai!",
-                 config.GREEN)
-        self.log("[Klik] Jalan  |  [SPACE] Serang  |  [TAB] Mode AI  |  [WASD] Gerak",
-                 config.CYAN)
-        self.log("Cari Core di RERUNTUHAN OBSIDIAN KEEP (timur laut).",
-                 config.YELLOW)
+        self.log("Misi: Ambil Core di Obsidian Keep (timur laut)", config.GOLD)
 
     # ------------------------------------------------------------- kamera
     @property
@@ -3153,11 +3148,15 @@ class Game:
         if getattr(self, "time", 0.0) >= 5.0:
             return
 
-        # log pesan diletakkan DI BAWAH panel CONTROL MODE (maksimal 3 baris terakhir dengan fading alpha)
-        y = config.OVERLAY_CONTROL_RECT[1] + config.OVERLAY_CONTROL_RECT[3] + 8
-        items = []
-        max_w = 0
-        recent_messages = list(self.messages)[-3:]
+        from ui.kit import draw_panel_9slice, get_ui_kit
+        from ui.theme import ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, TEXT_PRIMARY
+
+        # Notifikasi ringkas bergaya perkamen Sunnyside di bawah bar mode atas
+        y = config.OVERLAY_CONTROL_RECT[1] + config.OVERLAY_CONTROL_RECT[3] + 6
+        rx = config.OVERLAY_CONTROL_RECT[0]
+        kit = get_ui_kit()
+        recent_messages = list(self.messages)[-2:]
+
         for item in recent_messages:
             if isinstance(item, (list, tuple)) and len(item) >= 3:
                 text, color, age = item[0], item[1], item[2]
@@ -3165,34 +3164,37 @@ class Game:
                 text, color, age = str(item), config.WHITE, 0.0
             if age >= 5.0:
                 continue
-            alpha = max(0, min(255, int(255 - max(0.0, age - 3.5) * 170)))
+            alpha = max(0, min(255, int(255 - max(0.0, age - 4.0) * 255)))
             if alpha <= 0:
                 continue
-            # Cache hasil alpha per bucket agar tidak menyalin surface tiap frame.
-            bucket = 255 if alpha >= 255 else (alpha // 8) * 8
-            key = (text, color, bucket)
-            surf = self._msg_surf_cache.get(key)
-            if surf is None:
-                surf = self._txt(text, color, self.font).copy()
-                surf.set_alpha(bucket)
-                if len(self._msg_surf_cache) > 400:
+
+            if color in (config.RED, config.PINK):
+                pip_col = ACCENT_RED
+            elif color == config.GREEN:
+                pip_col = ACCENT_GREEN
+            elif color in (config.GOLD, config.YELLOW):
+                pip_col = (180, 120, 24)
+            else:
+                pip_col = ACCENT_BLUE
+
+            bucket = 255 if alpha >= 255 else (alpha // 16) * 16
+            cache_key = ("toast_v2", text, pip_col, bucket)
+            card = self._msg_surf_cache.get(cache_key)
+            if card is None:
+                txt_surf = self.font_xs.render(text, True, TEXT_PRIMARY)
+                card_w = min(460, txt_surf.get_width() + 28)
+                card_h = 24
+                card = pygame.Surface((card_w, card_h), pygame.SRCALPHA)
+                draw_panel_9slice(card, pygame.Rect(0, 0, card_w, card_h), "Tooltips Panel.png", scale=1, kit=kit)
+                pygame.draw.rect(card, pip_col, (9, (card_h - 6) // 2, 6, 6), border_radius=1)
+                card.blit(txt_surf, (20, (card_h - txt_surf.get_height()) // 2))
+                if bucket < 255:
+                    card.set_alpha(bucket)
+                if len(self._msg_surf_cache) > 200:
                     self._msg_surf_cache.clear()
-                self._msg_surf_cache[key] = surf
-            items.append((surf, y))
-            max_w = max(max_w, surf.get_width())
-            y += 19
-        if not items:
-            return
-        size = (max_w + 14, len(items) * 19 + 6)
-        panel = self._msg_panel
-        if panel is None or panel.get_size() != size:
-            panel = pygame.Surface(size, pygame.SRCALPHA)
-            self._msg_panel = panel
-        panel.fill((15, 23, 42, 215))
-        pygame.draw.rect(panel, (71, 85, 105, 220), panel.get_rect(), 1, border_radius=6)
-        screen.blit(panel, (4, items[0][1] - 4))
-        for surf, sy in items:
-            screen.blit(surf, (11, sy))
+                self._msg_surf_cache[cache_key] = card
+            screen.blit(card, (rx, y))
+            y += card.get_height() + 4
 
     # ------------------------------------------------------------------- HUD
     def _draw_hud(self, screen):
