@@ -666,6 +666,34 @@ class TestDebugOverlayV2(unittest.TestCase):
         g.state = config.STATE_BATTLE
         g.render()
 
+        # 8. Validasi seluruh Spot Pancingan: tidak bocor di alun-alun toko, semua reachable & dekat air
+        g.state = config.STATE_EXPLORATION
+        g.hero.px, g.hero.py = 1488.0, 944.0
+        g._check_world_interactions()
+        if g.near_interaction_target is not None:
+            self.assertNotEqual(g.near_interaction_target[0], "FISHING", "Di dekat Toko tidak boleh memicu interaksi memancing!")
+
+        from ai.pathfinding import astar
+        real_game = Game(screen, assets, seed=config.LEVEL_SEED_DEFAULT)
+        blk = real_game._click_move_blocked()
+        surf = real_game.game_map.map_surface
+        sw, sh = surf.get_size()
+        for sp in config.BANDIT_FISHING_SPOTS:
+            px, py = sp["pos"]
+            tx, ty = sp["tile"]
+            self.assertTrue(real_game.game_map.is_walkable_at(px, py), f"{sp['name']} tidak walkable")
+            res = astar(len(real_game.tile_map.grid[0]), len(real_game.tile_map.grid), real_game.hero.cell, (tx, ty), blk)
+            self.assertTrue(res.found, f"{sp['name']} tidak terjangkau A* dari spawn")
+            water_px = 0
+            for ox in (-32, 0, 32):
+                for oy in (-32, 0, 32):
+                    sx, sy = px + ox, py + oy
+                    if 0 <= sx < sw and 0 <= sy < sh:
+                        r, gr, b, *_ = surf.get_at((sx, sy))
+                        if b > r + 40 and gr > 90:
+                            water_px += 1
+            self.assertGreaterEqual(water_px, 1, f"{sp['name']} tidak berada di dekat perairan nyata")
+
 
 if __name__ == "__main__":
     unittest.main()

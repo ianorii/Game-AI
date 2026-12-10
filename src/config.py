@@ -614,8 +614,8 @@ INTERACT_FISHING_POS = (1424, 688)        # Dermaga kayu pancingan sungai (Ikan)
 BANDIT_FISHING_SPOTS = [
     {"id": 0, "name": "Spot A (Dermaga Sungai Desa)", "pos": (1424, 688), "tile": (44, 21)},
     {"id": 1, "name": "Spot B (Danau Peternakan Barat)", "pos": (784, 720), "tile": (24, 22)},
-    {"id": 2, "name": "Spot C (Hilir Muara Selatan)", "pos": (1488, 944), "tile": (46, 29)},
-    {"id": 3, "name": "Spot D (Pesisir Pantai Tenggara)", "pos": (2000, 1168), "tile": (62, 36)},
+    {"id": 2, "name": "Spot C (Hilir Muara Selatan)", "pos": (1264, 1232), "tile": (39, 38)},
+    {"id": 3, "name": "Spot D (Pesisir Pantai Tenggara)", "pos": (2128, 1232), "tile": (66, 38)},
     {"id": 4, "name": "Spot E (Tanjung Selat Timur)", "pos": (2256, 720), "tile": (70, 22)},
 ]
 INTERACT_TREE_POS = (1488, 592)           # Pohon tebang desa (Kayu)
