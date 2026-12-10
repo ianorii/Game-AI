@@ -424,10 +424,22 @@ class TestDebugOverlayV2(unittest.TestCase):
         self.assertFalse(game.move_controller.has_active(), "Klik RMB di panel UI tidak boleh memicu gerak peta!")
         game.unified_panel.visible = False
 
-        # 2. Normal mode: LMB tidak boleh memanggil try_place
+        # 2. Normal mode: LMB di tanah TIDAK boleh memanggil try_place, dan MEMICU Click-to-Move
         start_placements = len(game.placements)
         game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (400, 320), "button": 1}))
         self.assertEqual(len(game.placements), start_placements, "LMB mode normal tidak boleh pasang trap CSP!")
+        self.assertTrue(game.move_controller.has_active(), "LMB di tanah kosong harus memicu Click-to-Move!")
+
+        # LMB dekat goblin hidup -> menyerang, tidak menimpa MoveOrder
+        if game.goblins:
+            gob = game.goblins[0]
+            camx, camy = game.camera
+            gx = int(gob.x + config.TILE_SIZE / 2 - camx)
+            gy = int(gob.y + config.TILE_SIZE / 2 - camy)
+            if 0 <= gx < config.MAP_PIXEL_W and 0 <= gy < config.MAP_PIXEL_H:
+                game.move_controller.cancel("CANCELLED")
+                game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (gx, gy), "button": 1}))
+                self.assertFalse(game.move_controller.has_active(), "Klik LMB tepat di goblin harus menyerang, bukan jalan!")
 
         # 3. Normal mode: RMB pada layar peta memicu Dota Click-to-Move
         game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"pos": (420, 320), "button": 3}))

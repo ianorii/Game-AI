@@ -594,6 +594,36 @@ class Game:
 
         return blocked
 
+    def _click_move_blocked(self):
+        """Blocker akurat untuk Click-to-Move: menggabungkan tile grid + pixel mask / building footprint."""
+        base_blocked = self._hero_move_blocked()
+        gmap = getattr(self, "game_map", None)
+        if gmap is None or not hasattr(gmap, "is_solid"):
+            return base_blocked
+        ced = getattr(self, "collision_editor", None)
+        hb_sample = self.hero.feet_hitbox()
+        w, h = hb_sample.w, hb_sample.h
+        dx_off = (config.TILE_SIZE - w) // 2
+        dy_off = config.TILE_SIZE - h - 1
+        hero_cell = self.hero.cell
+        cache = {}
+
+        def blocked(x, y):
+            if (x, y) == hero_cell:
+                return False
+            res = cache.get((x, y))
+            if res is not None:
+                return res
+            if base_blocked(x, y):
+                cache[(x, y)] = True
+                return True
+            rect = pygame.Rect(x * config.TILE_SIZE + dx_off, y * config.TILE_SIZE + dy_off, w, h)
+            val = gmap.is_solid(rect, collision_editor=ced)
+            cache[(x, y)] = val
+            return val
+
+        return blocked
+
     def toggle_build_mode(self, value=None):
         """Aktifkan/nonaktifkan Mode Build CSP (trap & monster placement)."""
         new_val = (not getattr(self, "build_mode", False)) if value is None else bool(value)
@@ -609,7 +639,7 @@ class Game:
         if self.control_mode == config.CONTROL_AUTOPILOT or getattr(self, "planner_mode", "OFF") == "AUTO":
             self.log("Mode Auto-Pilot aktif; tekan [TAB]/[F9] ke Manual untuk Click-to-Move.", config.YELLOW)
             return None
-        blocked = self._hero_move_blocked()
+        blocked = self._click_move_blocked()
         order = self.move_controller.issue_order(
             self.hero.cell,
             target_cell,
@@ -641,7 +671,7 @@ class Game:
 
         hero = self.hero
         origin = hero.target if (hero.moving and hero.target) else hero.cell
-        blocked = self._hero_move_blocked()
+        blocked = self._click_move_blocked()
 
         self.path_result = astar(self.tile_map.width, self.tile_map.height,
                                  origin, self.tile_map.core, blocked)
@@ -1151,14 +1181,26 @@ class Game:
                             else:
                                 self.toggle_build_mode(False)
                     return
-                # Normal eksplorasi: LMB = interaksi/serang, RMB = Dota Click-to-Move
-                if event.button == getattr(ccfg, "ATTACK_MOUSE_BUTTON", 1):
-                    if getattr(self, "near_interaction_target", None):
-                        self._handle_world_interaction()
-                    elif self.hero.can_attack():
-                        self._trigger_player_attack()
+                # Normal eksplorasi: LMB di musuh = serang, LMB di tanah = Click-to-Move, RMB = Click-to-Move
+                if event.button == 1:
                     if getattr(self, "debug_map_collision", False) and hasattr(self, "game_map") and self.game_map:
                         self.game_map.handle_debug_click(event.pos, self.camera)
+                    elif cell:
+                        camx, camy = self.camera
+                        wx, wy = event.pos[0] + camx, event.pos[1] + camy
+                        clicked_goblin = any(
+                            gob.alive and gob.state != gob.STATE_DEAD
+                            and math.hypot((gob.x + TILE / 2) - wx, (gob.y + TILE / 2) - wy) <= TILE * 1.5
+                            for gob in getattr(self, "goblins", ())
+                        )
+                        near_hero = math.hypot((self.hero.px + TILE / 2) - wx, (self.hero.py + TILE / 2) - wy) <= TILE * 2.2
+                        if clicked_goblin:
+                            if self.hero.can_attack():
+                                self._trigger_player_attack()
+                        elif getattr(self, "near_interaction_target", None) and near_hero:
+                            self._handle_world_interaction()
+                        else:
+                            self.issue_click_move(cell)
                 elif event.button == 3 and cell:
                     self.issue_click_move(cell)
 
@@ -1595,7 +1637,7 @@ class Game:
                     hero,
                     getattr(self, "game_map", None),
                     dt,
-                    self._hero_move_blocked(),
+                    self._click_move_blocked(),
                     self.tile_map.width,
                     self.tile_map.height,
                     map_version=getattr(self, "_map_version", 0),
@@ -3194,8 +3236,8 @@ class Game:
         legend = [
             ("[F1..F4] Debug | [V] Detail | [T] Build", TEXT_MUTED_DARK),
             ("[F7] Planning  | [F8] DUU | [F12] LLM", TEXT_MUTED_DARK),
-            ("[RMB] Move     | [LMB] Serang | [TAB] AI", TEXT_MUTED_DARK),
-            ("[SPACE] Serang | [E] Interaksi | [R] Reset", TEXT_MUTED_DARK),
+            ("[Klik/RMB] Jalan | [SPACE] Serang | [TAB] AI", TEXT_MUTED_DARK),
+            ("[LMB Musuh] Serang | [E] Interaksi | [R] Reset", TEXT_MUTED_DARK),
         ]
         for i, (line, color) in enumerate(legend):
             screen.blit(self._txt(line, color, self.font_xs), (lx, y0 + 32 + i * 20))

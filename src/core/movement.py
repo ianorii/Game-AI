@@ -282,6 +282,7 @@ class MoveController:
         height: int,
         is_blocked: Callable[[int, int], bool],
         map_version: int,
+        smooth: bool = True,
     ) -> bool:
         """Coba ulangi pencarian jalur A* dari posisi hero saat ini."""
         res = astar(width, height, hero_cell, order.target_tile, is_blocked, track=True)
@@ -292,7 +293,7 @@ class MoveController:
                 if res2.path:
                     res = res2
                     res.goal = order.target_tile
-        waypoints = smooth_grid_path(hero_cell, res.path, is_blocked)
+        waypoints = smooth_grid_path(hero_cell, res.path, is_blocked) if smooth else list(res.path)
         order.result = res
         order.map_version = map_version
         order.best_effort = not res.found
@@ -348,16 +349,20 @@ class MoveController:
         dy = target_py - hero.py
         dist = math.hypot(dx, dy)
         step_dist = max(1e-6, hero.speed_px * max(0.0, dt))
-        arrive_eps = max(4.0, step_dist)
+        arrive_eps = max(2.0, step_dist)
 
         if dist <= arrive_eps:
+            if game_map is not None and hasattr(hero, "move_with_map"):
+                if abs(dx) >= 0.5 or abs(dy) >= 0.5:
+                    hero.move_with_map(game_map, dx, dy)
+            else:
+                hero.px, hero.py = target_px, target_py
+                hero.gx, hero.gy = wx, wy
+
             order.wp_index += 1
             order.stuck_timer = 0.0
             order.anchor_pos = (hero.px, hero.py)
             if order.wp_index >= len(order.waypoints):
-                if game_map is None:
-                    hero.px, hero.py = target_px, target_py
-                    hero.gx, hero.gy = wx, wy
                 order.state = "ARRIVED"
                 hero.moving = False
                 return "arrived"
@@ -373,6 +378,12 @@ class MoveController:
             move_len = min(step_dist, dist)
             vx = (dx / dist) * move_len
             vy = (dy / dist) * move_len
+            # Pastika koreksi sumbu minor >= 1 px bila lệch >= 1 px agar int pygame.Rect move_and_slide ikut meluruskan koridor
+            if game_map is not None:
+                if abs(dx) >= 1.0 and abs(vx) < 1.0:
+                    vx = math.copysign(1.0, dx)
+                if abs(dy) >= 1.0 and abs(vy) < 1.0:
+                    vy = math.copysign(1.0, dy)
         else:
             vx, vy = 0.0, 0.0
 
@@ -403,7 +414,7 @@ class MoveController:
             if expected > 4.0 and disp < 0.25 * expected:
                 if order.repaths < 2:
                     order.repaths += 1
-                    if not self._repath(order, hero.cell, width, height, is_blocked, map_version):
+                    if not self._repath(order, hero.cell, width, height, is_blocked, map_version, smooth=False):
                         order.state = "BLOCKED"
                         hero.moving = False
                         return "blocked"
