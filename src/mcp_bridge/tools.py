@@ -194,3 +194,4 @@ def call_tool(role: str, tool_name: str, args: Optional[Dict[str, Any]] = None, 
         br.contract.record_log(role, tool_name, "", False, "unknown_tool")
         return _error(f"Tool '{tool_name}' tidak dikenal.", "unknown_tool")
     return fn(role, args, bridge=br)
+

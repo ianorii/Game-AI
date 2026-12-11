@@ -51,3 +51,4 @@ def format_permissions_table() -> str:
         skills_str = ", ".join(ROLE_SKILLS[role]) or "-"
         lines.append(f"{role:<10} | {tools_str:<60} | {skills_str}")
     return "\n".join(lines)
+
