@@ -154,6 +154,11 @@ class Game:
         self.enable_mcp_bridge = bool(enable_mcp_bridge)
         self.contract = None
         self.mcp_bridge = None
+        self.text_input_active = False
+        self._tab4_chat_text = ""
+        self._tab4_chat_feedback = ""
+        self._tab4_chat_feedback_ok = True
+        self._tab4_chat_feedback_until = 0.0
         from ui.theme import get_theme_fonts
 
         theme_fonts = get_theme_fonts()
@@ -288,7 +293,10 @@ class Game:
             autopilot_controller=self.autopilot_controller,
             on_log=self.log,
         )
-        self.unified_panel.warm_up(mas_manager=self.mas_manager)
+        self._set_text_input_active(False)
+        self._tab4_chat_text = ""
+        self._tab4_chat_feedback = ""
+        self._tab4_chat_feedback_until = 0.0
         if getattr(self, "enable_mcp_bridge", False):
             from mcp_bridge import ContractManager, MCPBridge, set_active_bridge
 
@@ -305,6 +313,7 @@ class Game:
         else:
             self.contract = None
             self.mcp_bridge = None
+        self.unified_panel.warm_up(mas_manager=self.mas_manager, mcp_bridge=self.mcp_bridge)
 
         # ---- Sistem Ketidakpastian & Bayesian Weather (Putaran 3) ----
         from decision.weather_manager import WeatherManager
@@ -1125,22 +1134,100 @@ class Game:
             facts.add("core_stolen")
         return facts
 
+    def _can_enter_tab4_chat(self) -> bool:
+        return (
+            self.state == config.STATE_EXPLORATION
+            and not getattr(self, "paused", False)
+            and not (getattr(self, "inventory_ui", None) and self.inventory_ui.is_open)
+            and not (getattr(self, "shop_ui", None) and self.shop_ui.is_open)
+            and not (getattr(self, "workshop_ui", None) and self.workshop_ui.is_open)
+            and not (getattr(self, "prep_ui", None) and getattr(self.prep_ui, "show_f4_modal", False))
+            and (getattr(self, "collision_editor", None) is None or self.collision_editor.mode != config.EDITOR_MODE_EDIT)
+            and bool(getattr(self, "unified_panel", None) and self.unified_panel.visible and self.unified_panel.active_tab == 4)
+        )
+
+    def _set_text_input_active(self, active: bool):
+        new_state = bool(active)
+        if hasattr(self, "keys_held") and new_state:
+            self.keys_held.clear()
+        if hasattr(self, "hero") and self.hero and new_state:
+            self.hero.stop()
+        if new_state == getattr(self, "text_input_active", False):
+            return
+        self.text_input_active = new_state
+        try:
+            if new_state:
+                pygame.key.start_text_input()
+            else:
+                pygame.key.stop_text_input()
+        except pygame.error:
+            pass
+
+    def _submit_tab4_chat(self):
+        import time as _t
+        raw = getattr(self, "_tab4_chat_text", "")
+        if getattr(self, "contract", None) is None:
+            self._tab4_chat_feedback = "Jalankan game dengan --mcp-server"
+            self._tab4_chat_feedback_ok = False
+            self._tab4_chat_feedback_until = _t.monotonic() + 3.0
+            return
+        res = self.contract.player_say(raw)
+        if res.get("ok"):
+            self._tab4_chat_text = ""
+            self._tab4_chat_feedback = f"Terkirim -> {res.get('target')}"
+            self._tab4_chat_feedback_ok = True
+            self.log(f"[PEMAIN -> {res.get('target')}] {raw.strip()}", config.CYAN)
+        else:
+            err = res.get("error_type") or "error"
+            self._tab4_chat_feedback = f"Ditolak ({err})"
+            self._tab4_chat_feedback_ok = False
+            self.log(f"[CHAT DITOLAK] {err}", config.RED)
+        self._tab4_chat_feedback_until = _t.monotonic() + 3.0
+
     # ================================================================= INPUT
     def handle_event(self, event):
         if event.type == pygame.QUIT:
+            self._set_text_input_active(False)
             if hasattr(self, "collision_editor") and self.collision_editor and self.collision_editor.dirty:
                 self.collision_editor.save_overrides(is_autosave=True)
             self.running = False
             return
 
-        # Fullscreen selalu aktif termasuk saat Editor EDIT / modal terbuka
+        # Pastikan mode ketik Tab 4 tidak pernah bertahan di luar EXPLORATION
+        if getattr(self, "text_input_active", False) and not self._can_enter_tab4_chat():
+            self._set_text_input_active(False)
+
+        # Fullscreen selalu aktif termasuk saat Editor EDIT / modal / mode ketik terbuka
         if event.type == pygame.KEYDOWN:
-            self.keys_held.add(event.key)
             if event.key == pygame.K_F11 or (event.key == pygame.K_RETURN and (event.mod & pygame.KMOD_ALT)):
                 self.toggle_fullscreen()
                 return
+            if getattr(self, "text_input_active", False):
+                if event.key == pygame.K_F12 and not (event.mod & pygame.KMOD_SHIFT):
+                    self._set_text_input_active(False)
+                    if hasattr(self, "unified_panel"):
+                        self.unified_panel.toggle(tab=4)
+                    return
+                if event.key == pygame.K_ESCAPE:
+                    self._set_text_input_active(False)
+                    return
+                if event.key == pygame.K_BACKSPACE:
+                    self._tab4_chat_text = self._tab4_chat_text[:-1]
+                    return
+                if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    self._submit_tab4_chat()
+                    self._set_text_input_active(False)
+                    return
+                return
+            self.keys_held.add(event.key)
         elif event.type == pygame.KEYUP:
             self.keys_held.discard(event.key)
+        elif event.type == pygame.TEXTINPUT and getattr(self, "text_input_active", False):
+            if not (pygame.key.get_mods() & pygame.KMOD_CTRL):
+                txt = getattr(event, "text", "") or ""
+                if txt:
+                    self._tab4_chat_text = (self._tab4_chat_text + txt)[:140]
+            return
 
         # Collision Editor: Ambil alih event saat mode EDIT aktif (mencegah bentrok aksi game)
         if hasattr(self, "collision_editor") and self.collision_editor.mode == config.EDITOR_MODE_EDIT:
@@ -1210,9 +1297,19 @@ class Game:
                     self.hover_msgs = msgs
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
             if hasattr(self, "unified_panel") and self.unified_panel.visible and self.unified_panel.rect.collidepoint(event.pos):
-                if event.button == 1 and self.unified_panel.handle_click(event.pos):
-                    self.show_expedition_panel = self.unified_panel.visible and (self.unified_panel.active_tab == 0)
-                    self.show_htn_panel = False
+                if event.button == 1:
+                    if (
+                        self._can_enter_tab4_chat()
+                        and hasattr(self.unified_panel, "chat_box_rect")
+                        and self.unified_panel.chat_box_rect.collidepoint(event.pos)
+                    ):
+                        self._set_text_input_active(True)
+                        return
+                    if self.unified_panel.handle_click(event.pos):
+                        if self.unified_panel.active_tab != 4 or not self.unified_panel.visible:
+                            self._set_text_input_active(False)
+                        self.show_expedition_panel = self.unified_panel.visible and (self.unified_panel.active_tab == 0)
+                        self.show_htn_panel = False
                 return
             if hasattr(self, "overlay") and self.overlay.handle_click(event.pos, self, button=event.button):
                 return
@@ -1288,31 +1385,33 @@ class Game:
     def _on_key(self, key, mod=0):
         shift = bool(mod & pygame.KMOD_SHIFT)
 
-        # 1. Kontrol demo khusus Tab 4 (prioritas di atas F-key/reset R agar R & 0-4 tidak bocor)
-        if getattr(self, "unified_panel", None) and self.unified_panel.visible and self.unified_panel.active_tab == 4 and hasattr(self, "mas_manager"):
+        # 1. Kontrol Tab 4 M5 (hanya saat Tab 4 terbuka, state EXPLORATION, tidak mengetik)
+        if (
+            self.state == config.STATE_EXPLORATION
+            and not getattr(self, "text_input_active", False)
+            and getattr(self, "unified_panel", None)
+            and self.unified_panel.visible
+            and self.unified_panel.active_tab == 4
+        ):
             if key == pygame.K_1:
-                self.mas_manager.start_festival_scenario()
-                return
-            if key == pygame.K_2:
-                self.mas_manager.start_price_war_scenario(rounds=5)
-                return
-            if key == pygame.K_3:
-                self.mas_manager.trigger_injection_demo()
-                return
-            if key == pygame.K_4:
-                self.mas_manager.toggle_provider_mode()
-                return
-            if key == pygame.K_5:
-                self.mas_manager.trigger_worker_fault_demo()
-                return
-            if key == pygame.K_r:
-                self.mas_manager.start_replay()
-                return
-            if key == pygame.K_c:
-                self.mas_manager.cycle_selected_agent()
+                if getattr(self, "contract", None) is not None:
+                    if self.contract.state in ("IDLE", "COMPLETE"):
+                        self.contract.start()
+                    else:
+                        import time as _t
+                        self._tab4_chat_feedback = "tekan 0 untuk reset"
+                        self._tab4_chat_feedback_ok = False
+                        self._tab4_chat_feedback_until = _t.monotonic() + 3.0
+                        self.log("Kontrak sedang berjalan: tekan 0 untuk reset.", config.YELLOW)
                 return
             if key == pygame.K_0:
-                self.mas_manager.reset_all()
+                if getattr(self, "contract", None) is not None:
+                    self.contract.reset_all()
+                return
+            if key in (pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_r, pygame.K_c):
+                return
+            if key in (pygame.K_RETURN, pygame.K_KP_ENTER) and self._can_enter_tab4_chat():
+                self._set_text_input_active(True)
                 return
 
         # 2. F-key global (hanya F-key polos, Shift+F* dialihkan ke sub-handler berikutnya)
@@ -1614,10 +1713,13 @@ class Game:
                 if hasattr(self, "autopilot_controller") and self.autopilot_controller:
                     self.autopilot_controller.on_belief_updated(self.weather_manager)
         if hasattr(self, "autopilot_controller") and self.planner_mode != "OFF":
-            keys = pygame.key.get_pressed()
-            move_keys = [pygame.K_w, pygame.K_a, pygame.K_s, pygame.K_d, pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT]
-            is_moving = any(keys[k] for k in move_keys)
-            self.autopilot_controller.handle_player_input({k: keys[k] for k in move_keys})
+            if not getattr(self, "text_input_active", False):
+                keys = pygame.key.get_pressed()
+                move_keys = [pygame.K_w, pygame.K_a, pygame.K_s, pygame.K_d, pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT]
+                is_moving = any(keys[k] for k in move_keys)
+                self.autopilot_controller.handle_player_input({k: keys[k] for k in move_keys})
+            else:
+                is_moving = False
             if not is_moving and self.planner_mode == "AUTO":
                 self.autopilot_controller.update(dt)
             elif self.planner_mode == "ADVISOR":
@@ -1688,14 +1790,17 @@ class Game:
             hero.manual_mode = True
             vx, vy = 0.0, 0.0
             speed = config.HERO_SPEED_TPS * config.TILE_SIZE
-            if pygame.K_w in self.keys_held or pygame.K_UP in self.keys_held:
-                vy -= speed * dt
-            if pygame.K_s in self.keys_held or pygame.K_DOWN in self.keys_held:
-                vy += speed * dt
-            if pygame.K_a in self.keys_held or pygame.K_LEFT in self.keys_held:
-                vx -= speed * dt
-            if pygame.K_d in self.keys_held or pygame.K_RIGHT in self.keys_held:
-                vx += speed * dt
+            if getattr(self, "text_input_active", False):
+                self.keys_held.clear()
+            else:
+                if pygame.K_w in self.keys_held or pygame.K_UP in self.keys_held:
+                    vy -= speed * dt
+                if pygame.K_s in self.keys_held or pygame.K_DOWN in self.keys_held:
+                    vy += speed * dt
+                if pygame.K_a in self.keys_held or pygame.K_LEFT in self.keys_held:
+                    vx -= speed * dt
+                if pygame.K_d in self.keys_held or pygame.K_RIGHT in self.keys_held:
+                    vx += speed * dt
 
             if vx != 0 or vy != 0:
                 if hasattr(self, "move_controller") and self.move_controller.has_active():
@@ -2213,6 +2318,8 @@ class Game:
             if getattr(self, "planner_mode", "OFF") in ("ADVISOR", "AUTO"):
                 self._draw_planner_banner(screen)
             if hasattr(self, "unified_panel") and self.unified_panel.visible:
+                import time as _t
+                fb_active = self._tab4_chat_feedback if _t.monotonic() < getattr(self, "_tab4_chat_feedback_until", 0.0) else ""
                 self.unified_panel.draw(
                     screen, self.autopilot_controller, self.farmer_npc, self.miller_npc,
                     self.world_clock, weather_mgr=getattr(self, "weather_manager", None),
@@ -2221,6 +2328,11 @@ class Game:
                     goblins=getattr(self, "goblins", None),
                     world_state=getattr(self, "world_state", None),
                     mas_manager=getattr(self, "mas_manager", None),
+                    mcp_bridge=getattr(self, "mcp_bridge", None),
+                    text_input_active=getattr(self, "text_input_active", False),
+                    chat_text=getattr(self, "_tab4_chat_text", ""),
+                    chat_feedback=fb_active,
+                    chat_feedback_ok=getattr(self, "_tab4_chat_feedback_ok", True),
                 )
             else:
                 if getattr(self, "show_expedition_panel", False) and hasattr(self, "expedition_panel") and hasattr(self, "autopilot_controller"):
