@@ -933,13 +933,17 @@ class HTNNPCAgent:
 
                     def is_blocked(cx: int, cy: int) -> bool:
                         if game_map is not None:
-                            foot = pygame.Rect(cx * config.TILE_SIZE + 9, cy * config.TILE_SIZE + 23, 14, 8)
-                            return not game_map.can_stand(foot)
+                            if (cx, cy) == start_cell or (cx, cy) == goal_cell:
+                                return False
+                            ts = config.TILE_SIZE
+                            for off in (8, 15, 23):
+                                if not game_map.can_stand(pygame.Rect(cx * ts + 9, cy * ts + off, 14, 8)):
+                                    return True
                         return False
 
                     res = astar(w_tiles, h_tiles, start_cell, goal_cell, is_blocked)
                     if res.found and res.path:
-                        self.current_path = [(float(c[0] * config.TILE_SIZE), float(c[1] * config.TILE_SIZE)) for c in res.path[1:]]
+                        self.current_path = [(float(c[0] * config.TILE_SIZE), float(c[1] * config.TILE_SIZE)) for c in res.path]
                         if not self.current_path or self.current_path[-1] != (tx_pixel, ty_pixel):
                             self.current_path.append((tx_pixel, ty_pixel))
                     else:
