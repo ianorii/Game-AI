@@ -83,7 +83,11 @@ def tool_get_state(role: str, args: Optional[Dict[str, Any]] = None, *, bridge: 
     err = _validate_role_and_tool(role, "get_state", br)
     if err is not None:
         return err
-    return {"ok": True, "result": br.snapshot_publisher.get_snapshot(role)}
+    snap = br.snapshot_publisher.get_snapshot(role)
+    order_ids = [int(o["id"]) for o in snap.get("player_orders", []) if isinstance(o, dict) and "id" in o]
+    if order_ids:
+        br.contract.mark_player_orders_read(role, order_ids)
+    return {"ok": True, "result": snap}
 
 
 def tool_run_skill(role: str, args: Optional[Dict[str, Any]] = None, *, bridge: Optional[MCPBridge] = None) -> Dict[str, Any]:
@@ -142,10 +146,18 @@ def tool_post_message(role: str, args: Optional[Dict[str, Any]] = None, *, bridg
             return _error(f"Intent '{intent}' harus JAGA atau BANTING.", "invalid_intent")
         intent = intent.strip().upper()
 
+    reply_to = payload.get("reply_to")
+    if reply_to is not None:
+        try:
+            reply_to = int(reply_to)
+        except (TypeError, ValueError):
+            br.contract.record_log(role, "post_message", reason, False, "invalid_reply_to")
+            return _error("Argumen 'reply_to' harus berupa bilangan bulat id perintah.", "invalid_reply_to")
+
     return _enqueue_and_wait(
         role,
         "post_message",
-        {"to": to, "content": clean_content, "intent": intent},
+        {"to": to, "content": clean_content, "intent": intent, "reply_to": reply_to},
         reason,
         br,
     )

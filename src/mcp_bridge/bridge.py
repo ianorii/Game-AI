@@ -9,6 +9,7 @@ from concurrent.futures import Future
 import copy
 from dataclasses import dataclass, field
 import threading
+import time
 from typing import Any, Deque, Dict, Optional
 
 from mcp_bridge.config import BRIDGE_CONFIG, ROLE_TOOLS
@@ -119,12 +120,14 @@ class Executor:
             intent = cmd.args.get("intent")
             if intent is not None:
                 intent = str(intent).strip().upper()
+            reply_to = cmd.args.get("reply_to")
             ok, payload, err = self.contract.trigger_post_message(
                 role=cmd.role,
                 to=to,
                 content=content,
                 intent=intent,
                 reason=cmd.reason,
+                reply_to=reply_to,
             )
             self.contract.record_log(cmd.role, cmd.tool, cmd.reason, ok, err, source=cmd.source)
             if ok:
@@ -176,7 +179,24 @@ class MCPBridge:
         self.snapshot_publisher = SnapshotPublisher(contract)
         self.executor = Executor(contract, self.queue, self.snapshot_publisher)
         self.contract._bridge_sync = self._on_contract_sync
+        self._conn_lock = threading.Lock()
+        self._last_seen_wall: Dict[str, float] = {}
         self.snapshot_publisher.publish_now()
+
+    def touch_role(self, role: str):
+        """Catat timestamp wall terakhir peran menghubungi server MCP."""
+        if role in ("farmer", "miller"):
+            with self._conn_lock:
+                self._last_seen_wall[role] = time.monotonic()
+
+    def connection_status(self, timeout_sec: float = 20.0) -> Dict[str, bool]:
+        """Kembalikan status koneksi {farmer: bool, miller: bool} dalam `timeout_sec` detik terakhir."""
+        now = time.monotonic()
+        with self._conn_lock:
+            return {
+                r: (r in self._last_seen_wall and (now - self._last_seen_wall[r]) <= timeout_sec)
+                for r in ("farmer", "miller")
+            }
 
     def _on_contract_sync(self, clear_queue: bool):
         if clear_queue:

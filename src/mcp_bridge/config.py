@@ -18,6 +18,8 @@ BRIDGE_CONFIG: Dict[str, Any] = {
     "MAX_CMDS_PER_FRAME": 8,      # maksimal perintah dipompa dari queue per frame
     "SNAPSHOT_INTERVAL": 0.25,    # sim-s: interval publikasi snapshot immutable
     "LOG_RING": 50,               # kapasitas ring buffer log tool-call
+    "PLAYER_CHAT_COOLDOWN": 2.0,  # wall-s: jeda minimal antar pesan PEMAIN
+    "PLAYER_CHAT_MAX_UNREAD": 3,  # maks pesan belum dibaca per agen target
 }
 
 ROLE_DISPLAY_NAMES: Dict[str, str] = {
@@ -39,7 +41,7 @@ ROLE_SKILLS: Dict[str, Tuple[str, ...]] = {
 }
 
 VALID_STANCES: FrozenSet[str] = frozenset({"JAGA", "BANTING"})
-ALLOWED_RECIPIENTS: FrozenSet[str] = frozenset({"Pak Tani", "Kang Penggiling", "Penjaga Toko", "ALL"})
+ALLOWED_RECIPIENTS: FrozenSet[str] = frozenset({"Pak Tani", "Kang Penggiling", "Penjaga Toko", "ALL", "PEMAIN"})
 
 
 def format_permissions_table() -> str:

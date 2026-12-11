@@ -365,6 +365,129 @@ class TestMCPBridgeM1(unittest.TestCase):
         self.assertIsNone(game_off.mcp_bridge)
         self.assertIsNotNone(game_off.mas_manager)
 
+    def test_m1b_player_chat_routing_limits_seq_and_reply(self):
+        import threading
+        import time
+
+        ws, clock, farmer, miller, shopkeeper, contract, bridge = _build_headless_env()
+        bridge.start_contract()
+        seq_after_open = contract.seq
+        self.assertGreater(seq_after_open, 0)
+
+        # Kosong & >140 chars ditolak
+        r_empty = contract.player_say("@tani   ")
+        self.assertFalse(r_empty["ok"])
+        self.assertEqual(r_empty["error_type"], "empty_message")
+
+        r_long = contract.player_say("a" * 141)
+        self.assertFalse(r_long["ok"])
+        self.assertEqual(r_long["error_type"], "message_too_long")
+
+        # Uji dengan monotonic clock palsu agar deterministik & cepat
+        fake_now = [100.0]
+        with mock.patch("mcp_bridge.contract.time.monotonic", side_effect=lambda: fake_now[0]):
+            # 1. Parsing awalan & umpan balik instan expression_chat
+            res1 = contract.player_say("@tani Tolong panen lobak")
+            self.assertTrue(res1["ok"])
+            self.assertEqual(res1["target"], "Pak Tani")
+            self.assertEqual(res1["targets"], ["farmer"])
+            self.assertEqual(farmer.expression, "chat")
+            self.assertGreater(contract.seq, seq_after_open)
+
+            # 2. Cooldown 2 detik
+            fake_now[0] += 0.5
+            res_cd = contract.player_say("@kang cepat giling")
+            self.assertFalse(res_cd["ok"])
+            self.assertEqual(res_cd["error_type"], "cooldown")
+
+            # 3. @kang tidak bocor ke farmer, tanpa awalan = ALL
+            fake_now[0] += 2.1
+            res2 = contract.player_say("@kang Jaga harga gandum")
+            self.assertTrue(res2["ok"])
+            self.assertEqual(res2["target"], "Kang Penggiling")
+
+            fake_now[0] += 2.1
+            res3 = contract.player_say("Ayo kerja kompak semua")
+            self.assertTrue(res3["ok"])
+            self.assertEqual(res3["target"], "ALL")
+
+            bridge.snapshot_publisher.publish_now()
+            # Cek sebelum farmer/miller baca: snapshot mentah belum bocor
+            raw_snap_f = bridge.snapshot_publisher.get_snapshot("farmer")
+            raw_snap_m = bridge.snapshot_publisher.get_snapshot("miller")
+            f_texts = [o["text"] for o in raw_snap_f["player_orders"]]
+            m_texts = [o["text"] for o in raw_snap_m["player_orders"]]
+            self.assertEqual(f_texts, ["Tolong panen lobak", "Ayo kerja kompak semua"])
+            self.assertEqual(m_texts, ["Jaga harga gandum", "Ayo kerja kompak semua"])
+            self.assertNotIn("Jaga harga gandum", str(raw_snap_f["messages"]))
+            self.assertNotIn("Tolong panen lobak", str(raw_snap_m["messages"]))
+
+            # 4. Antrean maks 3 unread per agen (farmer saat ini punya 2 unread: res1 & res3)
+            fake_now[0] += 2.1
+            res4 = contract.player_say("@semua Info keempat")
+            self.assertTrue(res4["ok"])
+            fake_now[0] += 2.1
+            res_full = contract.player_say("@tani Pesan ke-4 ditolak")
+            self.assertFalse(res_full["ok"])
+            self.assertEqual(res_full["error_type"], "queue_full")
+
+            # Baca via tool_get_state("farmer") -> tandai read -> antrean farmer longgar lagi
+            snap_got = tool_get_state("farmer", bridge=bridge)
+            self.assertTrue(snap_got["ok"])
+            self.assertEqual(len(snap_got["result"]["player_orders"]), 3)
+            fake_now[0] += 2.1
+            res_ok_after_read = contract.player_say("@tani Sekarang muat lagi")
+            self.assertTrue(res_ok_after_read["ok"])
+
+        # 5. Balasan post_message ke PEMAIN tidak habiskan MAX_MSG_PER_BATCH, tapi maks 1 per order_id
+        seq_before_reply = contract.seq
+        box = {}
+
+        def _reply_worker():
+            box["r1"] = tool_post_message(
+                "farmer",
+                {
+                    "reason": "Balas perintah pemain",
+                    "to": "PEMAIN",
+                    "content": "Siap, saya urus lobaknya!",
+                    "reply_to": res_ok_after_read["order_id"],
+                },
+                bridge=bridge,
+            )
+            box["r2_dup"] = tool_post_message(
+                "farmer",
+                {
+                    "reason": "Balas ganda perintah yang sama",
+                    "to": "PEMAIN",
+                    "content": "Pesan ganda",
+                    "reply_to": res_ok_after_read["order_id"],
+                },
+                bridge=bridge,
+            )
+            # Kuota MAX_MSG_PER_BATCH (2) ke agen lain masih utuh!
+            box["b1"] = tool_post_message("farmer", {"reason": "p1", "to": "ALL", "content": "Msg batch 1"}, bridge=bridge)
+            box["b2"] = tool_post_message("farmer", {"reason": "p2", "to": "ALL", "content": "Msg batch 2"}, bridge=bridge)
+            box["b3"] = tool_post_message("farmer", {"reason": "p3", "to": "ALL", "content": "Msg batch 3"}, bridge=bridge)
+
+        th = threading.Thread(target=_reply_worker, daemon=True)
+        th.start()
+        for _ in range(100):
+            bridge.executor.pump()
+            if not th.is_alive():
+                break
+            time.sleep(0.002)
+        th.join(timeout=1.0)
+
+        self.assertTrue(box["r1"]["ok"], box["r1"])
+        self.assertFalse(box["r2_dup"]["ok"])
+        self.assertEqual(box["r2_dup"]["error_type"], "rate_limited")
+        self.assertTrue(box["b1"]["ok"])
+        self.assertTrue(box["b2"]["ok"])
+        self.assertFalse(box["b3"]["ok"])
+        self.assertEqual(box["b3"]["error_type"], "rate_limited")
+        self.assertIn("Siap, saya urus lobaknya!", farmer.speech_text or "")
+        self.assertGreater(contract.seq, seq_before_reply)
+
 
 if __name__ == "__main__":
     unittest.main()

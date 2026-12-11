@@ -8,7 +8,9 @@ terisolasi dari VillageMASManager, serta menyambungkan NPC melalui hook on_task_
 from __future__ import annotations
 
 from collections import deque
+import re
 import threading
+import time
 from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from mcp_bridge.config import BRIDGE_CONFIG, ROLE_DISPLAY_NAMES, VALID_STANCES
@@ -62,6 +64,17 @@ class ContractManager:
         self.log_ring: Deque[Dict[str, Any]] = deque(maxlen=int(BRIDGE_CONFIG["LOG_RING"]))
         self._saved_npc_hooks: Dict[int, Dict[str, Any]] = {}
         self._bridge_sync: Optional[Callable[[bool], None]] = None
+
+        self.seq: int = 0
+        self._orders_lock = threading.Lock()
+        self._player_orders: List[Dict[str, Any]] = []
+        self._next_order_id: int = 1
+        self._player_msg_ids: Set[int] = set()
+        self._last_player_say_wall: float = -999.0
+
+    def _bump_seq(self) -> int:
+        self.seq += 1
+        return self.seq
 
     def sim_time(self) -> float:
         return float(self.clock.elapsed) if self.clock is not None else 0.0
@@ -197,6 +210,12 @@ class ContractManager:
         self.ledger.clear()
         with self._log_lock:
             self.log_ring.clear()
+        with self._orders_lock:
+            self._player_orders.clear()
+            self._next_order_id = 1
+        self._player_msg_ids.clear()
+        self._last_player_say_wall = -999.0
+        self.seq = 0
         self._detach_npc_hooks()
         if self._bridge_sync is not None:
             self._bridge_sync(False)
@@ -236,6 +255,7 @@ class ContractManager:
         )
         if self.shopkeeper_npc is not None:
             self.shopkeeper_npc.say(f"Batch {batch_num}/{total_batches} dibuka!", duration=4.0)
+        self._bump_seq()
         if self.on_log:
             self.on_log(f"[KONTRAK] Batch {batch_num}/{total_batches} dibuka (A1, A2, A3).", (56, 189, 248))
 
@@ -248,8 +268,10 @@ class ContractManager:
                 npc_obj.current_skill = None
         completed = self.ledger.complete_by_skill(npc_name, skill_name, sim_time=sim_t)
         self.ledger.release_lock("loket_toko", npc_name)
-        if completed is not None and self.on_log:
-            self.on_log(f"[KONTRAK] {completed.task_id} selesai oleh {npc_name} ({skill_name}).", (16, 185, 129))
+        if completed is not None:
+            self._bump_seq()
+            if self.on_log:
+                self.on_log(f"[KONTRAK] {completed.task_id} selesai oleh {npc_name} ({skill_name}).", (16, 185, 129))
 
     def trigger_run_skill(self, role: str, skill_name: str, reason: str, source: str = "agent") -> Tuple[bool, str, Optional[str]]:
         """Jalankan skill HTN pada main thread; mengembalikan (ok, msg, error_type)."""
@@ -277,7 +299,106 @@ class ContractManager:
 
         if task is not None and task.skill == skill_name and task.status == "OPEN":
             self.ledger.mark_in_progress(task.task_id, npc_obj.name)
+            self._bump_seq()
         return True, "accepted", None
+
+    def mark_player_orders_read(self, role: str, order_ids: List[int]):
+        """Tandai perintah pemain sebagai sudah terbaca oleh `role` saat get_state() dipanggil."""
+        if not order_ids:
+            return
+        id_set = set(order_ids)
+        with self._orders_lock:
+            for order in self._player_orders:
+                if order["id"] in id_set:
+                    order["unread_by"].discard(role)
+
+    def player_say(self, text: str) -> Dict[str, Any]:
+        """Kirim perintah/chat dari PEMAIN ke NPC (@tani / @kang / @semua / tanpa awalan)."""
+        if self.state != "RUNNING":
+            self.record_log("player", "player_say", str(text)[:60], False, "contract_not_active", source="player")
+            return {"ok": False, "target": None, "error_type": "contract_not_active", "error": "Kontrak belum berjalan."}
+
+        raw = "" if text is None else str(text).strip()
+        max_chars = int(BRIDGE_CONFIG["MSG_MAX_CHARS"])
+        if len(raw) > max_chars:
+            self.record_log("player", "player_say", raw[:60], False, "message_too_long", source="player")
+            return {"ok": False, "target": None, "error_type": "message_too_long", "error": f"Maksimal {max_chars} karakter."}
+
+        match = re.match(r"^@(tani|kang|semua)(?:\s+(.*)|$)", raw, flags=re.IGNORECASE | re.DOTALL)
+        if match:
+            tag = match.group(1).lower()
+            body = (match.group(2) or "").strip()
+            if tag == "tani":
+                targets = ("farmer",)
+                target_label = ROLE_DISPLAY_NAMES["farmer"]
+            elif tag == "kang":
+                targets = ("miller",)
+                target_label = ROLE_DISPLAY_NAMES["miller"]
+            else:
+                targets = ("farmer", "miller")
+                target_label = "ALL"
+        else:
+            targets = ("farmer", "miller")
+            target_label = "ALL"
+            body = raw
+
+        if not body:
+            self.record_log("player", "player_say", "", False, "empty_message", source="player")
+            return {"ok": False, "target": target_label, "error_type": "empty_message", "error": "Pesan kosong ditolak."}
+
+        now_wall = time.monotonic()
+        cooldown = float(BRIDGE_CONFIG["PLAYER_CHAT_COOLDOWN"])
+        if (now_wall - self._last_player_say_wall) < cooldown:
+            self.record_log("player", "player_say", body[:60], False, "cooldown", source="player")
+            return {"ok": False, "target": target_label, "error_type": "cooldown", "error": f"Tunggu cooldown {cooldown:.0f} detik."}
+
+        max_unread = int(BRIDGE_CONFIG["PLAYER_CHAT_MAX_UNREAD"])
+        with self._orders_lock:
+            for r in targets:
+                unread_count = sum(1 for o in self._player_orders if r in o["unread_by"])
+                if unread_count >= max_unread:
+                    self.record_log("player", "player_say", body[:60], False, "queue_full", source="player")
+                    return {
+                        "ok": False,
+                        "target": target_label,
+                        "error_type": "queue_full",
+                        "error": f"Antrean pesan belum dibaca untuk {r} penuh (maks {max_unread}).",
+                    }
+
+            order_id = self._next_order_id
+            self._next_order_id += 1
+            self._player_orders.append({
+                "id": order_id,
+                "text": body,
+                "targets": set(targets),
+                "unread_by": set(targets),
+                "replied_by": set(),
+            })
+
+        sim_t = self.sim_time()
+        posted = self.board.post(
+            sender="PEMAIN",
+            recipient=target_label,
+            msg_type="PLAYER_ORDER",
+            content=body,
+            sim_time=sim_t,
+            trusted=True,
+        )
+        self._player_msg_ids.add(posted.msg_id)
+        self._last_player_say_wall = now_wall
+        self._bump_seq()
+
+        # Umpan balik instan pada NPC target (aturan, tanpa LLM)
+        for r in targets:
+            npc_obj = self.get_npc_for_role(r)
+            if npc_obj is not None:
+                npc_obj.expression = "chat"
+                npc_obj.expression_timer = 3.0
+
+        self.record_log("player", "player_say", body, True, None, source="player")
+        if self._bridge_sync is not None:
+            self._bridge_sync(False)
+        return {"ok": True, "target": target_label, "targets": list(targets), "order_id": order_id, "error_type": None}
 
     def trigger_post_message(
         self,
@@ -286,12 +407,30 @@ class ContractManager:
         content: str,
         intent: Optional[str],
         reason: str,
+        reply_to: Optional[int] = None,
     ) -> Tuple[bool, Dict[str, Any] | str, Optional[str]]:
         if self.state != "RUNNING" or self._phase != "BATCH_ACTIVE":
             return False, "Kontrak tidak sedang dalam batch aktif.", "contract_not_active"
 
-        if self._msg_counts.get(role, 0) >= int(BRIDGE_CONFIG["MAX_MSG_PER_BATCH"]):
-            return False, f"Batas pesan per batch ({BRIDGE_CONFIG['MAX_MSG_PER_BATCH']}) tercapai.", "rate_limited"
+        is_player_reply = (to == "PEMAIN")
+        target_order_id: Optional[int] = None
+        if is_player_reply:
+            with self._orders_lock:
+                candidates = [o for o in self._player_orders if role in o["targets"]]
+                if reply_to is not None:
+                    matched = next((o for o in candidates if o["id"] == int(reply_to)), None)
+                else:
+                    unreplied = [o for o in candidates if role not in o["replied_by"]]
+                    matched = unreplied[-1] if unreplied else (candidates[-1] if candidates else None)
+                if matched is None:
+                    return False, "Tidak ada perintah PEMAIN untuk dibalas.", "rate_limited"
+                if role in matched["replied_by"]:
+                    return False, f"Perintah PEMAIN #{matched['id']} sudah dibalas.", "rate_limited"
+                matched["replied_by"].add(role)
+                target_order_id = matched["id"]
+        else:
+            if self._msg_counts.get(role, 0) >= int(BRIDGE_CONFIG["MAX_MSG_PER_BATCH"]):
+                return False, f"Batas pesan per batch ({BRIDGE_CONFIG['MAX_MSG_PER_BATCH']}) tercapai.", "rate_limited"
 
         sender_name = ROLE_DISPLAY_NAMES[role]
         sim_t = self.sim_time()
@@ -304,7 +443,8 @@ class ContractManager:
             sim_time=sim_t,
             trusted=True,
         )
-        self._msg_counts[role] = self._msg_counts.get(role, 0) + 1
+        if not is_player_reply:
+            self._msg_counts[role] = self._msg_counts.get(role, 0) + 1
         if intent is not None:
             self._msg_intents[posted.msg_id] = intent
             self._batch_intents[role] = intent
@@ -316,7 +456,11 @@ class ContractManager:
         if npc_obj is not None and hasattr(npc_obj, "say"):
             npc_obj.say(content[:60], duration=4.0)
 
-        return True, {"msg_id": posted.msg_id, "to": to, "intent": intent}, None
+        self._bump_seq()
+        res_payload: Dict[str, Any] = {"msg_id": posted.msg_id, "to": to, "intent": intent}
+        if target_order_id is not None:
+            res_payload["reply_to"] = target_order_id
+        return True, res_payload, None
 
     def trigger_submit_stance(self, role: str, stance: str, reason: str, source: str = "agent") -> Tuple[bool, Any, Optional[str]]:
         if self.state != "RUNNING" or self._phase != "BATCH_ACTIVE":
@@ -331,6 +475,7 @@ class ContractManager:
         ok, msg = self.price_war.submit_stance(role, st)
         if not ok:
             return False, msg, "already_committed"
+        self._bump_seq()
         return True, {"status": "committed", "round": self.current_batch}, None
 
     def _force_finish_stuck_npc(self, role: str):
@@ -433,6 +578,7 @@ class ContractManager:
                 self.shopkeeper_npc.say("Kontrak 3 batch selesai!", duration=4.0)
             if self.on_log:
                 self.on_log(f"[KONTRAK] {end_msg}", (16, 185, 129))
+        self._bump_seq()
 
     def update(self, dt: float):
         """Majukan state machine kontrak 3 batch setiap frame simulasi."""
@@ -575,6 +721,17 @@ class ContractManager:
         else:
             shop_prices = {"seeds_radish": 5, "seeds_wheat": 4}
 
+        own_name = ROLE_DISPLAY_NAMES.get(role)
+        filtered_msgs = [
+            m
+            for m in self.board.messages
+            if m.msg_id not in self._player_msg_ids
+            and m.sender != "PEMAIN"
+            and (
+                m.recipient == "ALL"
+                or (own_name is not None and (m.recipient == own_name or m.sender == own_name))
+            )
+        ]
         recent_msgs = [
             {
                 "id": m.msg_id,
@@ -584,10 +741,18 @@ class ContractManager:
                 "intent": self._msg_intents.get(m.msg_id),
                 "untrusted": True,
             }
-            for m in self.board.recent_messages(limit=5)
+            for m in filtered_msgs[-5:]
         ]
 
+        with self._orders_lock:
+            role_orders = [
+                {"id": o["id"], "text": o["text"], "from_player": True}
+                for o in self._player_orders
+                if role in o["targets"]
+            ][-3:]
+
         return {
+            "seq": self.seq,
             "sim_time": sim_t,
             "self": self_info,
             "allowed_skills": list(ROLE_SKILLS.get(role, ())),
@@ -607,5 +772,6 @@ class ContractManager:
                 "cumulative_scores": dict(self.price_war.cumulative_payoffs),
             },
             "shop_prices": shop_prices,
+            "player_orders": role_orders,
             "messages": recent_msgs,
         }
