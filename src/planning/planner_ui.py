@@ -1696,7 +1696,14 @@ class UnifiedPlannerPanel:
                 for entry in recent_entries:
                     d_txt = entry.get("display_text")
                     if d_txt or entry.get("source") == "player":
-                        row1 = self._fit_text(self.font_tab4_label, str(d_txt or entry.get("reason", "")), lr.w - 26)
+                        if d_txt:
+                            raw_p = str(d_txt)
+                        elif not entry.get("ok"):
+                            err_p = entry.get("error_type") or "err"
+                            raw_p = f"PEMAIN player_say ERR:{err_p}"
+                        else:
+                            raw_p = str(entry.get("reason", ""))
+                        row1 = self._fit_text(self.font_tab4_label, raw_p, lr.w - 26)
                         col1 = ink_red if not entry.get("ok") else ink_navy
                         rendered_blocks.append((row1, col1, []))
                         continue
