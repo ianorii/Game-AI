@@ -129,7 +129,11 @@ class Executor:
                 reason=cmd.reason,
                 reply_to=reply_to,
             )
-            self.contract.record_log(cmd.role, cmd.tool, cmd.reason, ok, err, source=cmd.source)
+            display_txt = None
+            if ok and to == "PEMAIN":
+                short_sender = "Tani" if cmd.role == "farmer" else ("Kang" if cmd.role == "miller" else cmd.role)
+                display_txt = f"{short_sender} -> PEMAIN: {content}"
+            self.contract.record_log(cmd.role, cmd.tool, cmd.reason, ok, err, source=cmd.source, display_text=display_txt)
             if ok:
                 return {"ok": True, "result": payload}
             return {"ok": False, "error": payload, "error_type": err}
@@ -181,6 +185,7 @@ class MCPBridge:
         self.contract._bridge_sync = self._on_contract_sync
         self._conn_lock = threading.Lock()
         self._last_seen_wall: Dict[str, float] = {}
+        self._agent_labels: Dict[str, Optional[str]] = {"farmer": None, "miller": None}
         self.snapshot_publisher.publish_now()
 
     def touch_role(self, role: str):
@@ -188,6 +193,18 @@ class MCPBridge:
         if role in ("farmer", "miller"):
             with self._conn_lock:
                 self._last_seen_wall[role] = time.monotonic()
+
+    def set_agent_label(self, role: str, label: Optional[str]):
+        """Simpan label sumber agen dari header X-Agent-Label (None bila header absen)."""
+        if role in ("farmer", "miller"):
+            clean = label.strip()[:24] if isinstance(label, str) and label.strip() else None
+            with self._conn_lock:
+                self._agent_labels[role] = clean
+
+    def agent_labels(self) -> Dict[str, Optional[str]]:
+        """Kembalikan snapshot label sumber agen per peran."""
+        with self._conn_lock:
+            return dict(self._agent_labels)
 
     def connection_status(self, timeout_sec: float = 20.0) -> Dict[str, bool]:
         """Kembalikan status koneksi {farmer: bool, miller: bool} dalam `timeout_sec` detik terakhir."""

@@ -283,6 +283,26 @@ def _create_role_lowlevel_server(role: str, bridge: MCPBridge, limiter: _WriteRa
     )
 
 
+class _RoleHeaderASGIWrapper:
+    """Middleware ASGI ringan untuk mencatat `X-Agent-Label` dan aktivitas per peran."""
+
+    def __init__(self, asgi_app: Any, role: str, bridge: MCPBridge):
+        self.asgi_app = asgi_app
+        self.role = role
+        self.bridge = bridge
+
+    async def __call__(self, scope: Dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            label: Optional[str] = None
+            for k, v in scope.get("headers") or ():
+                if k.lower() == b"x-agent-label":
+                    label = v.decode("utf-8", errors="replace").strip()
+                    break
+            self.bridge.touch_role(self.role)
+            self.bridge.set_agent_label(self.role, label)
+        await self.asgi_app(scope, receive, send)
+
+
 class MCPGameServer:
     """Daemon StreamableHTTP ASGI host untuk /farmer dan /miller (127.0.0.1 saja)."""
 
@@ -333,8 +353,8 @@ class MCPGameServer:
 
         return Starlette(
             routes=[
-                Route("/farmer", endpoint=StreamableHTTPASGIApp(self._sm_farmer)),
-                Route("/miller", endpoint=StreamableHTTPASGIApp(self._sm_miller)),
+                Route("/farmer", endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(self._sm_farmer), "farmer", self.bridge)),
+                Route("/miller", endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(self._sm_miller), "miller", self.bridge)),
             ],
             lifespan=lifespan,
         )

@@ -52,6 +52,7 @@ class ContractManager:
 
         self._fallback_triggered_roles: Set[str] = set()
         self._auto_stance_roles: Dict[int, Set[str]] = {}
+        self.task_sources: Dict[str, str] = {}
         self._msg_counts: Dict[str, int] = {"farmer": 0, "miller": 0}
         self._batch_intents: Dict[str, Optional[str]] = {"farmer": None, "miller": None}
         self._msg_intents: Dict[int, Optional[str]] = {}
@@ -105,6 +106,7 @@ class ContractManager:
         ok: bool,
         error_type: Optional[str] = None,
         source: str = "agent",
+        display_text: Optional[str] = None,
     ):
         entry = {
             "t_sim": round(self.sim_time(), 2),
@@ -114,6 +116,7 @@ class ContractManager:
             "ok": bool(ok),
             "error_type": error_type,
             "source": source,
+            "display_text": display_text,
         }
         with self._log_lock:
             self.log_ring.append(entry)
@@ -195,6 +198,7 @@ class ContractManager:
         self._gap_until_sim = 0.0
         self._fallback_triggered_roles.clear()
         self._auto_stance_roles.clear()
+        self.task_sources.clear()
         self._msg_counts = {"farmer": 0, "miller": 0}
         self._batch_intents = {"farmer": None, "miller": None}
         self._msg_intents.clear()
@@ -227,6 +231,7 @@ class ContractManager:
         self._batch_started_sim = sim_t
         self._fallback_triggered_roles.clear()
         self._auto_stance_roles[batch_num] = set()
+        self.task_sources.clear()
         self._msg_counts = {"farmer": 0, "miller": 0}
         self._batch_intents = {"farmer": None, "miller": None}
 
@@ -299,6 +304,7 @@ class ContractManager:
 
         if task is not None and task.skill == skill_name and task.status == "OPEN":
             self.ledger.mark_in_progress(task.task_id, npc_obj.name)
+            self.task_sources[task.task_id] = source
             self._bump_seq()
         return True, "accepted", None
 
@@ -395,7 +401,16 @@ class ContractManager:
                 npc_obj.expression = "chat"
                 npc_obj.expression_timer = 3.0
 
-        self.record_log("player", "player_say", body, True, None, source="player")
+        short_tgt = "Tani" if target_label == "Pak Tani" else ("Kang" if target_label == "Kang Penggiling" else "SEMUA")
+        self.record_log(
+            "player",
+            "player_say",
+            body,
+            True,
+            None,
+            source="player",
+            display_text=f"PEMAIN -> {short_tgt}: {body}",
+        )
         if self._bridge_sync is not None:
             self._bridge_sync(False)
         return {"ok": True, "target": target_label, "targets": list(targets), "order_id": order_id, "error_type": None}

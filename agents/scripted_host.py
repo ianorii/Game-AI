@@ -15,7 +15,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 
 DEFAULT_SCRIPT_PLANS: Dict[str, Dict[int, Dict[str, Any]]] = {
@@ -85,77 +85,78 @@ async def run_scripted_mcp_session(
         rtts_ms.append((time.perf_counter() - t0) * 1000.0)
         return _parse_tool_json(raw_res)
 
-    async with streamable_http_client(url) as (read_stream, write_stream):
-        async with ClientSession(read_stream, write_stream) as session:
-            await session.initialize()
-            while (time.monotonic() - t_start) < max_wall_sec:
-                if stop_event is not None and stop_event.is_set():
-                    break
-                st_res = await _timed_call(session, "get_state", {})
-                if not st_res.get("ok"):
+    async with create_mcp_http_client(headers={"X-Agent-Label": "SKRIP"}) as http_client:
+        async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                while (time.monotonic() - t_start) < max_wall_sec:
+                    if stop_event is not None and stop_event.is_set():
+                        break
+                    st_res = await _timed_call(session, "get_state", {})
+                    if not st_res.get("ok"):
+                        await asyncio.sleep(poll_interval)
+                        continue
+                    snap = st_res["result"]
+                    kontrak = snap.get("kontrak", {})
+                    final_state = kontrak.get("state")
+                    if final_state == "COMPLETE":
+                        break
+                    if final_state != "RUNNING" or kontrak.get("phase") != "BATCH_ACTIVE":
+                        await asyncio.sleep(poll_interval)
+                        continue
+
+                    b = int(kontrak.get("batch", 0))
+                    plan = role_plan.get(b)
+                    if not plan:
+                        await asyncio.sleep(poll_interval)
+                        continue
+
+                    flags = done_batches.setdefault(b, {"msg": False, "skill": False, "stance": False})
+
+                    msg_spec = plan.get("message")
+                    if msg_spec and not flags["msg"]:
+                        to, content, intent = msg_spec
+                        args: Dict[str, Any] = {
+                            "reason": f"Komunikasi kontrak batch {b}",
+                            "to": to,
+                            "content": content,
+                        }
+                        if intent is not None:
+                            args["intent"] = intent
+                        m_res = await _timed_call(session, "post_message", args)
+                        tool_events.append({"batch": b, "tool": "post_message", "res": m_res})
+                        if m_res.get("ok") or m_res.get("error_type") == "rate_limited":
+                            flags["msg"] = True
+
+                    my_task = kontrak.get("my_task") or {}
+                    self_info = snap.get("self", {})
+                    if (
+                        not flags["skill"]
+                        and my_task.get("status") == "OPEN"
+                        and self_info.get("status") == "IDLE"
+                        and plan.get("skill")
+                    ):
+                        s_res = await _timed_call(
+                            session,
+                            "run_skill",
+                            {"reason": f"Eksekusi {plan['skill']} batch {b}", "name": plan["skill"]},
+                        )
+                        tool_events.append({"batch": b, "tool": "run_skill", "res": s_res})
+                        if s_res.get("ok") or s_res.get("error_type") == "task_already_done":
+                            flags["skill"] = True
+
+                    pg = snap.get("price_game", {})
+                    if not flags["stance"] and not pg.get("my_committed") and plan.get("stance"):
+                        p_res = await _timed_call(
+                            session,
+                            "submit_price_stance",
+                            {"reason": f"Strategi harga batch {b}", "stance": plan["stance"]},
+                        )
+                        tool_events.append({"batch": b, "tool": "submit_price_stance", "res": p_res})
+                        if p_res.get("ok") or p_res.get("error_type") == "already_committed":
+                            flags["stance"] = True
+
                     await asyncio.sleep(poll_interval)
-                    continue
-                snap = st_res["result"]
-                kontrak = snap.get("kontrak", {})
-                final_state = kontrak.get("state")
-                if final_state == "COMPLETE":
-                    break
-                if final_state != "RUNNING" or kontrak.get("phase") != "BATCH_ACTIVE":
-                    await asyncio.sleep(poll_interval)
-                    continue
-
-                b = int(kontrak.get("batch", 0))
-                plan = role_plan.get(b)
-                if not plan:
-                    await asyncio.sleep(poll_interval)
-                    continue
-
-                flags = done_batches.setdefault(b, {"msg": False, "skill": False, "stance": False})
-
-                msg_spec = plan.get("message")
-                if msg_spec and not flags["msg"]:
-                    to, content, intent = msg_spec
-                    args: Dict[str, Any] = {
-                        "reason": f"Komunikasi kontrak batch {b}",
-                        "to": to,
-                        "content": content,
-                    }
-                    if intent is not None:
-                        args["intent"] = intent
-                    m_res = await _timed_call(session, "post_message", args)
-                    tool_events.append({"batch": b, "tool": "post_message", "res": m_res})
-                    if m_res.get("ok") or m_res.get("error_type") == "rate_limited":
-                        flags["msg"] = True
-
-                my_task = kontrak.get("my_task") or {}
-                self_info = snap.get("self", {})
-                if (
-                    not flags["skill"]
-                    and my_task.get("status") == "OPEN"
-                    and self_info.get("status") == "IDLE"
-                    and plan.get("skill")
-                ):
-                    s_res = await _timed_call(
-                        session,
-                        "run_skill",
-                        {"reason": f"Eksekusi {plan['skill']} batch {b}", "name": plan["skill"]},
-                    )
-                    tool_events.append({"batch": b, "tool": "run_skill", "res": s_res})
-                    if s_res.get("ok") or s_res.get("error_type") == "task_already_done":
-                        flags["skill"] = True
-
-                pg = snap.get("price_game", {})
-                if not flags["stance"] and not pg.get("my_committed") and plan.get("stance"):
-                    p_res = await _timed_call(
-                        session,
-                        "submit_price_stance",
-                        {"reason": f"Strategi harga batch {b}", "stance": plan["stance"]},
-                    )
-                    tool_events.append({"batch": b, "tool": "submit_price_stance", "res": p_res})
-                    if p_res.get("ok") or p_res.get("error_type") == "already_committed":
-                        flags["stance"] = True
-
-                await asyncio.sleep(poll_interval)
 
     sorted_rtts = sorted(rtts_ms)
     p50 = sorted_rtts[len(sorted_rtts) // 2] if sorted_rtts else 0.0
