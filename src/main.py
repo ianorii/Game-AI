@@ -3626,6 +3626,8 @@ def main(argv=None):
                         help="siapkan modal presentasi (150 koin + 2 potion) untuk alur Toko -> CSP -> Boss")
     parser.add_argument("--mcp-bridge", action="store_true",
                         help="aktifkan ContractManager & jembatan thread-safe MCP (M1)")
+    parser.add_argument("--mcp-server", action="store_true",
+                        help="aktifkan server MCP StreamableHTTP (/farmer & /miller; otomatis menyalakan --mcp-bridge)")
     args = parser.parse_args(argv)
 
     if args.demo_mdp:
@@ -3680,11 +3682,12 @@ def main(argv=None):
     screen = create_display()
     pygame.display.set_caption(config.TITLE)
     assets = AssetManager()            # memuat aset + fallback otomatis
+    enable_bridge = bool(getattr(args, "mcp_bridge", False) or getattr(args, "mcp_server", False))
     game = Game(
         screen,
         assets,
         seed=args.seed,
-        enable_mcp_bridge=bool(getattr(args, "mcp_bridge", False)),
+        enable_mcp_bridge=enable_bridge,
     )
     if args.demo_weather == "berita":
         game.weather_manager.forced_evidence = "air mulai naik"
@@ -3729,19 +3732,31 @@ def main(argv=None):
         if hasattr(game, "mas_manager") and game.mas_manager:
             game.mas_manager.start_festival_scenario()
             game.log("[DEMO MAS] Tab 4 LLM/MAS & Skenario Festival Panen dimulai!", config.GOLD)
+    mcp_srv = None
+    if getattr(args, "mcp_server", False) and getattr(game, "mcp_bridge", None) is not None:
+        from mcp_server import MCPGameServer
+        mcp_port = int(os.environ.get("MCP_PORT", "8765"))
+        mcp_srv = MCPGameServer(game.mcp_bridge, host="127.0.0.1", port=mcp_port).start()
+        game.mcp_server = mcp_srv
+        game.log(f"[MCP SERVER] Aktif di http://127.0.0.1:{mcp_srv.port} (/farmer, /miller)", config.CYAN)
+
     clock = pygame.time.Clock()
 
     frames = 0
-    while game.running:
-        dt = min(clock.tick(config.FPS) / 1000.0, 0.05)
-        for event in pygame.event.get():
-            game.handle_event(event)
-        game.update(dt)
-        game.render()
-        pygame.display.flip()
-        frames += 1
-        if args.selftest and frames >= args.selftest:
-            game.running = False
+    try:
+        while game.running:
+            dt = min(clock.tick(config.FPS) / 1000.0, 0.05)
+            for event in pygame.event.get():
+                game.handle_event(event)
+            game.update(dt)
+            game.render()
+            pygame.display.flip()
+            frames += 1
+            if args.selftest and frames >= args.selftest:
+                game.running = False
+    finally:
+        if mcp_srv is not None:
+            mcp_srv.stop()
 
     # Autosave collision overrides jika game ditutup dan ada perubahan belum tersimpan
     if hasattr(game, "collision_editor") and game.collision_editor and game.collision_editor.dirty:

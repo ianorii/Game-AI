@@ -1,0 +1,211 @@
+{
+  "farmer": [
+    {
+      "name": "get_state",
+      "description": "Baca snapshot state terkini (seq, self, kontrak, tugas, price_game tanpa bocoran stance lawan, harga toko, player_orders, dan 5 messages terakhir). Panggil sebelum bertindak; tidak dibatasi antrean.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_skill",
+      "description": "Mulai mengeksekusi skill HTN fisik milik peran ini. HANYA memulai skill (mengembalikan accepted segera); pantau selesainya lewat get_state. Galat: busy, skill_not_allowed, task_already_done, contract_not_active.",
+      "inputSchema": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan singkat keputusan (wajib, maks 25 kata)."
+          },
+          "name": {
+            "type": "string",
+            "enum": [
+              "manage_farm",
+              "care_animals"
+            ],
+            "description": "Skill HTN sah untuk peran farmer."
+          }
+        },
+        "required": [
+          "reason",
+          "name"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "post_message",
+      "description": "Kirim pesan ke MessageBoard dan tampilkan balon ucapan NPC. Pakai intent opsional saat berjanji/mengumumkan strategi harga. Balasan ke PEMAIN tidak memakan jatah MAX_MSG_PER_BATCH (maks 1 per perintah). Galat: rate_limited, message_too_long.",
+      "inputSchema": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan singkat mengirim pesan (wajib, maks 25 kata)."
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "Kang Penggiling",
+              "Penjaga Toko",
+              "ALL",
+              "PEMAIN"
+            ],
+            "description": "Tujuan pesan: nama NPC lain, ALL, atau PEMAIN."
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 140,
+            "description": "Isi pesan singkat (maks 140 karakter)."
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "JAGA",
+              "BANTING"
+            ],
+            "description": "Opsional: klaim strategi harga untuk batch berjalan."
+          }
+        },
+        "required": [
+          "reason",
+          "to",
+          "content"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "submit_price_stance",
+      "description": "Komit stance harga tersembunyi (commit-reveal) untuk batch berjalan. Hanya sekali per batch dan tidak dapat dibatalkan. Galat: already_committed, contract_not_active.",
+      "inputSchema": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan singkat pilihan strategi harga (wajib, maks 25 kata)."
+          },
+          "stance": {
+            "type": "string",
+            "enum": [
+              "JAGA",
+              "BANTING"
+            ],
+            "description": "Pilihan strategi Prisoner's Dilemma: JAGA atau BANTING."
+          }
+        },
+        "required": [
+          "reason",
+          "stance"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  ],
+  "miller": [
+    {
+      "name": "get_state",
+      "description": "Baca snapshot state terkini (seq, self, kontrak, tugas, price_game tanpa bocoran stance lawan, harga toko, player_orders, dan 5 messages terakhir). Panggil sebelum bertindak; tidak dibatasi antrean.",
+      "inputSchema": {
+        "properties": {},
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_skill",
+      "description": "Mulai mengeksekusi skill HTN fisik milik peran ini. HANYA memulai skill (mengembalikan accepted segera); pantau selesainya lewat get_state. Galat: busy, skill_not_allowed, task_already_done, contract_not_active.",
+      "inputSchema": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan singkat keputusan (wajib, maks 25 kata)."
+          },
+          "name": {
+            "type": "string",
+            "enum": [
+              "mill_cycle"
+            ],
+            "description": "Skill HTN sah untuk peran miller."
+          }
+        },
+        "required": [
+          "reason",
+          "name"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "post_message",
+      "description": "Kirim pesan ke MessageBoard dan tampilkan balon ucapan NPC. Pakai intent opsional saat berjanji/mengumumkan strategi harga. Balasan ke PEMAIN tidak memakan jatah MAX_MSG_PER_BATCH (maks 1 per perintah). Galat: rate_limited, message_too_long.",
+      "inputSchema": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan singkat mengirim pesan (wajib, maks 25 kata)."
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "Pak Tani",
+              "Penjaga Toko",
+              "ALL",
+              "PEMAIN"
+            ],
+            "description": "Tujuan pesan: nama NPC lain, ALL, atau PEMAIN."
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 140,
+            "description": "Isi pesan singkat (maks 140 karakter)."
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "JAGA",
+              "BANTING"
+            ],
+            "description": "Opsional: klaim strategi harga untuk batch berjalan."
+          }
+        },
+        "required": [
+          "reason",
+          "to",
+          "content"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "submit_price_stance",
+      "description": "Komit stance harga tersembunyi (commit-reveal) untuk batch berjalan. Hanya sekali per batch dan tidak dapat dibatalkan. Galat: already_committed, contract_not_active.",
+      "inputSchema": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan singkat pilihan strategi harga (wajib, maks 25 kata)."
+          },
+          "stance": {
+            "type": "string",
+            "enum": [
+              "JAGA",
+              "BANTING"
+            ],
+            "description": "Pilihan strategi Prisoner's Dilemma: JAGA atau BANTING."
+          }
+        },
+        "required": [
+          "reason",
+          "stance"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  ]
+}
