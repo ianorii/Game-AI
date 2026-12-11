@@ -242,7 +242,7 @@ class InventoryUI:
     def draw(self, screen: pygame.Surface, inventory: Inventory, coins: int = 0):
         if not self.is_open:
             return
-        from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
+        from ui.kit import draw_cream_card, draw_panel_9slice, draw_slot, get_ui_kit
         from ui.theme import (
             ACCENT_BLUE,
             TEXT_GOLD_ON_DARK,
@@ -317,9 +317,9 @@ class InventoryUI:
                 pygame.draw.rect(screen, (30, 32, 42), pill, border_radius=3)
                 screen.blit(num_surf, (nx, ny))
 
-        # Footer Description Box (Tooltips Panel.png)
+        # Footer Description Box (kartu krem simetris)
         desc_rect = pygame.Rect(self.modal_rect.x + 24, self.modal_rect.bottom - 80, self.modal_rect.w - 48, 66)
-        draw_panel_9slice(screen, desc_rect, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, desc_rect)
 
         if self.hover_slot is not None and self.hover_slot < len(inventory.slots):
             slot = inventory.slots[self.hover_slot]

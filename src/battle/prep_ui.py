@@ -531,7 +531,7 @@ class PrepUI:
             screen.blit(cur_f, (fx, fy))
 
         # Label Nama Karakter
-        hero_lbl = self.font_body.render("Ksatria Labyrinth (Hero)", True, self.COLOR_WHITE)
+        hero_lbl = self.font_body.render("Ksatria Sunnyside (Hero)", True, self.COLOR_WHITE)
         screen.blit(hero_lbl, (hero_box.centerx - hero_lbl.get_width() // 2, hero_box.bottom - 22))
 
         # Daftar Item Terpasang
@@ -539,10 +539,10 @@ class PrepUI:
         draw_text_outlined(screen, self.font_head, "PERLENGKAPAN AKTIF:", (rect.x + 12, list_y), self.COLOR_GOLD)
         list_y += 24
 
-        slot_labels = [("WEAPON", "Senjata", "[WPN]"), ("ARMOR", "Zirah", "[ARM]"),
-                       ("CHARM", "Jimat", "[CHM]"), ("CONSUMABLE", "Bekal", "[ITM]")]
+        slot_labels = [("WEAPON", "Senjata", ""), ("ARMOR", "Zirah", ""),
+                       ("CHARM", "Jimat", ""), ("CONSUMABLE", "Bekal", "")]
 
-        for slot_key, slot_name, glyph in slot_labels:
+        for slot_key, slot_name, _glyph in slot_labels:
             item_name = self.loadout.get(slot_key, "Kosong")
             it = get_item_dict(slot_key, item_name)
 
@@ -550,8 +550,8 @@ class PrepUI:
             pygame.draw.rect(screen, (32, 32, 54), card_box, border_radius=4)
             pygame.draw.rect(screen, (55, 55, 88), card_box, 1, border_radius=4)
 
-            # Baris 1: Slot Glyph & Nama Slot
-            draw_text_outlined(screen, self.font_small, f"{glyph} {slot_name.upper()}",
+            # Baris 1: Nama Slot
+            draw_text_outlined(screen, self.font_small, slot_name.upper(),
                                (card_box.x + 8, card_box.y + 6), self.COLOR_CYAN)
 
             # Cost & Weight kecil di kanan

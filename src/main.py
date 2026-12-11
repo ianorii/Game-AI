@@ -3104,7 +3104,7 @@ class Game:
         """
         Indikator Mode Kontrol & Lokasi di pojok kiri atas layar memakai LiteUI 9-slice.
         """
-        from ui.kit import draw_panel_9slice, get_ui_kit
+        from ui.kit import draw_cream_card, draw_panel_9slice, get_ui_kit
         from ui.theme import ACCENT_GREEN, TEXT_LIGHT, TEXT_PRIMARY
 
         kit = get_ui_kit()
@@ -3118,7 +3118,10 @@ class Game:
 
         badge_w = 104
         b_rect = pygame.Rect(rx + 5, ry + 4, badge_w, rh - 8)
-        draw_panel_9slice(screen, b_rect, "Big Wood 2 Btn.png" if is_auto else "Tooltips Panel.png", scale=1, kit=kit)
+        if is_auto:
+            draw_panel_9slice(screen, b_rect, "Big Wood 2 Btn.png", scale=1, kit=kit)
+        else:
+            draw_cream_card(screen, b_rect)
         m_surf = self.font_xs.render(mode_str, True, mode_col)
         screen.blit(m_surf, m_surf.get_rect(center=b_rect.center))
 
@@ -3198,7 +3201,7 @@ class Game:
 
         # Ukuran banner dinamis agar pesan panjang tidak terpotong (unclipped),
         # tetap bebas tumpang tindih dengan CONTROL MODE (8..276) dan Panel F7 (660..1020).
-        from ui.kit import draw_panel_9slice, get_ui_kit
+        from ui.kit import draw_cream_card, draw_panel_9slice, get_ui_kit
         from ui.theme import TEXT_LIGHT
 
         sub_w = self.font_xs.size(sub_txt)[0]
@@ -3225,7 +3228,7 @@ class Game:
         if getattr(self, "time", 0.0) >= 5.0:
             return
 
-        from ui.kit import draw_panel_9slice, get_ui_kit
+        from ui.kit import draw_cream_card, draw_panel_9slice, get_ui_kit
         from ui.theme import ACCENT_BLUE, ACCENT_GREEN, ACCENT_RED, TEXT_PRIMARY
 
         # Notifikasi ringkas bergaya perkamen Sunnyside di bawah bar mode atas
@@ -3262,7 +3265,7 @@ class Game:
                 card_w = min(460, txt_surf.get_width() + 28)
                 card_h = 24
                 card = pygame.Surface((card_w, card_h), pygame.SRCALPHA)
-                draw_panel_9slice(card, pygame.Rect(0, 0, card_w, card_h), "Tooltips Panel.png", scale=1, kit=kit)
+                draw_cream_card(card, pygame.Rect(0, 0, card_w, card_h))
                 pygame.draw.rect(card, pip_col, (9, (card_h - 6) // 2, 6, 6), border_radius=1)
                 card.blit(txt_surf, (20, (card_h - txt_surf.get_height()) // 2))
                 if bucket < 255:
@@ -3275,7 +3278,7 @@ class Game:
 
     # ------------------------------------------------------------------- HUD
     def _draw_hud(self, screen):
-        from ui.kit import draw_bar, draw_panel_9slice, get_ui_kit
+        from ui.kit import draw_bar, draw_cream_card, draw_panel_9slice, get_ui_kit
         from ui.theme import (
             ACCENT_BLUE,
             ACCENT_GREEN,
@@ -3322,7 +3325,7 @@ class Game:
             screen.blit(self._txt(exp_text, TEXT_MUTED_DARK, self.font_xs), (16, y0 + 99))
 
         # ---- kolom tengah: PERLENGKAPAN TEMPUR (Sinkron Tas & Loadout Nyata) --------------
-        cx = 240
+        cx = 228
         screen.blit(self._txt("PERLENGKAPAN HERO", TEXT_LIGHT, self.font_s),
                     (cx, y0 + 8))
 
@@ -3341,18 +3344,24 @@ class Game:
         p_name = cur_loadout.get("consumable") or cur_loadout.get("CONSUMABLE") or (f"Potion x{potions_cnt}" if potions_cnt > 0 else "Kosong")
 
         def _draw_gear_slot(sx, sy, label, item_name, _color=None):
-            slot_w, slot_h = 144, 24
-            draw_panel_9slice(screen, pygame.Rect(sx, sy, slot_w, slot_h), "Tooltips Panel.png", scale=1, kit=kit)
-            screen.blit(self._txt(label, (62, 76, 97), self.font_xs), (sx + 6, sy + 3))
+            slot_w, slot_h = 153, 24
+            draw_cream_card(screen, pygame.Rect(sx, sy, slot_w, slot_h))
+            lbl_surf = self._txt(label, (82, 92, 110), self.font_xs)
+            screen.blit(lbl_surf, (sx + 7, sy + (slot_h - lbl_surf.get_height()) // 2))
+            div_x = sx + 55
+            pygame.draw.line(screen, (214, 200, 186), (div_x, sy + 5), (div_x, sy + slot_h - 5), 1)
+            item_x = div_x + 6
             disp = str(item_name)
-            while self.font_xs.size(disp)[0] > slot_w - 40 and len(disp) > 5:
+            max_item_w = sx + slot_w - item_x - 6
+            while self.font_xs.size(disp)[0] > max_item_w and len(disp) > 5:
                 disp = disp[:-4] + "..."
-            screen.blit(self._txt(disp, TEXT_PRIMARY, self.font_xs), (sx + 36, sy + 3))
+            val_surf = self._txt(disp, TEXT_PRIMARY, self.font_xs)
+            screen.blit(val_surf, (item_x, sy + (slot_h - val_surf.get_height()) // 2))
 
-        _draw_gear_slot(cx, y0 + 34, "Snj", w_name)
-        _draw_gear_slot(cx + 150, y0 + 34, "Zrh", a_name)
-        _draw_gear_slot(cx, y0 + 64, "Jmt", c_name)
-        _draw_gear_slot(cx + 150, y0 + 64, "Bkl", p_name)
+        _draw_gear_slot(cx, y0 + 34, "Senjata", w_name)
+        _draw_gear_slot(cx + 159, y0 + 34, "Zirah", a_name)
+        _draw_gear_slot(cx, y0 + 64, "Jimat", c_name)
+        _draw_gear_slot(cx + 159, y0 + 64, "Bekal", p_name)
 
         zone = self.zone_name or "PADANG LIAR ELDORIA"
         screen.blit(self._txt(f"WILAYAH: {zone}", TEXT_MUTED_DARK, self.font_xs),

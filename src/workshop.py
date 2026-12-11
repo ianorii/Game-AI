@@ -171,7 +171,7 @@ class WorkshopUI:
         """Merender jendela modal bengkel tempa dan crafting dengan LiteUI 9-slice."""
         if not self.is_open:
             return
-        from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
+        from ui.kit import draw_cream_card, draw_panel_9slice, draw_slot, get_ui_kit
         from ui.theme import (
             ACCENT_BLUE,
             ACCENT_GREEN,
@@ -227,7 +227,7 @@ class WorkshopUI:
         # ======================================================================
         # CARD 1: PERLENGKAPAN TEMPUR
         # ======================================================================
-        draw_panel_9slice(screen, self.card_gear_rect, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, self.card_gear_rect)
         sw_icon = get_asset_catalog().get_generated_icon("sword", scale=1)
         draw_slot(screen, pygame.Rect(self.card_gear_rect.x + 10, self.card_gear_rect.y + 14, 28, 28), icon=sw_icon, scale=1, kit=kit)
         screen.blit(self.font_card_title.render("[1] Perlengkapan Tempur", True, ink_dark), (self.card_gear_rect.x + 44, self.card_gear_rect.y + 12))
@@ -255,7 +255,7 @@ class WorkshopUI:
         gate_open = getattr(getattr(world_state, "gate", None), "is_open", False)
         can_craft_key = (wood_c >= 1 and rock_c >= 1 and not has_key and not gate_open)
 
-        draw_panel_9slice(screen, self.card_key_rect, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, self.card_key_rect)
         hm_icon = get_asset_catalog().get_generated_icon("hammer", scale=1)
         draw_slot(screen, pygame.Rect(self.card_key_rect.x + 10, self.card_key_rect.y + 14, 28, 28), icon=hm_icon, scale=1, kit=kit)
         screen.blit(self.font_card_title.render("[2] Kunci Gerbang Bos", True, ink_dark), (self.card_key_rect.x + 44, self.card_key_rect.y + 12))
@@ -282,7 +282,7 @@ class WorkshopUI:
         potion_c = inv.get_item_count("potion_red") if inv else 0
         can_craft_potion = (radish_c >= 1 and bottle_c >= 1)
 
-        draw_panel_9slice(screen, self.card_potion_rect, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, self.card_potion_rect)
         pt_icon = get_asset_catalog().get_generated_icon("sandtimer", scale=1)
         draw_slot(screen, pygame.Rect(self.card_potion_rect.x + 10, self.card_potion_rect.y + 14, 28, 28), icon=pt_icon, scale=1, kit=kit)
         screen.blit(self.font_card_title.render("[3] Ramuan Merah", True, ink_dark), (self.card_potion_rect.x + 44, self.card_potion_rect.y + 12))
@@ -298,10 +298,10 @@ class WorkshopUI:
         screen.blit(bp_t, bp_t.get_rect(center=self.btn_potion_rect.center))
 
         # ======================================================================
-        # FOOTER: STATUS PESAN & PETUNJUK (Tooltips Panel cream-white, zero mid-tone)
+        # FOOTER: STATUS PESAN & PETUNJUK (kartu krem simetris)
         # ======================================================================
         footer_rect = pygame.Rect(self.modal_rect.x + 20, self.modal_rect.bottom - 58, self.modal_rect.width - 40, 46)
-        draw_panel_9slice(screen, footer_rect, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, footer_rect)
         if self.status_color == config.RED:
             msg_col = ink_red
         elif self.status_color == config.GREEN:

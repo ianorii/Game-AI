@@ -239,6 +239,25 @@ def draw_panel_9slice(
     return r
 
 
+def draw_cream_card(
+    surface: pygame.Surface,
+    rect: pygame.Rect,
+    fill: Tuple[int, int, int] = (251, 242, 235),
+    border: Tuple[int, int, int] = (78, 66, 58),
+    bevel: Tuple[int, int, int] = (224, 210, 194),
+    radius: int = 4,
+) -> pygame.Rect:
+    """Gambar kartu krem simetris (#FBF2EB) tanpa ekor callout sudut Tooltips Panel."""
+    r = pygame.Rect(rect)
+    if r.w <= 0 or r.h <= 0:
+        return r
+    pygame.draw.rect(surface, fill, r, border_radius=radius)
+    if r.w > 4 and r.h > 4:
+        pygame.draw.rect(surface, bevel, r.inflate(-2, -2), 1, border_radius=max(1, radius - 1))
+    pygame.draw.rect(surface, border, r, 1, border_radius=radius)
+    return r
+
+
 def draw_bar(
     surface: pygame.Surface,
     rect: pygame.Rect,

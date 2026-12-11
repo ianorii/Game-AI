@@ -735,6 +735,6 @@ class TileMap:
         panel.blit(scaled, (tx, ty))
         pygame.draw.rect(panel, (36, 48, 58),
                          (tx - 1, ty - 1, mw + 2, mh + 2), 1)
-        panel.blit(self._mini_font.render("PETA DUNIA  (utara ^)", True,
+        panel.blit(self._mini_font.render("PETA DUNIA  [Utara]", True,
                                           (150, 220, 230)), (4, 2))
         return (panel, (tx, ty, mw, mh))

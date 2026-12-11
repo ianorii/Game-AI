@@ -161,7 +161,7 @@ def draw_card_panel(
         stack,
         "Suhu T | exp(dE/T)",
         snap.temp / t0,
-        value_text=f"{metrics['temp_pct']:.1f}% ({snap.temp:.1f}/{t0:.0f})",
+        value_text=f"{metrics['temp_pct']:.0f}% ({snap.temp:.0f}/{t0:.0f})",
         fill_color=ACCENT_BLUE,
         fonts=fmap,
     )

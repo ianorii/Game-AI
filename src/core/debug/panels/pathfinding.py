@@ -183,7 +183,7 @@ def draw_world(
 def _format_heuristic(raw: str) -> str:
     h = str(raw or "manhattan").strip().lower()
     if h == "manhattan":
-        return "Manhattan (|dx|+|dy|)"
+        return "Manhattan |dx|+|dy|"
     if h == "euclidean":
         return "Euclidean"
     if h in ("none", "zero", "0"):
@@ -233,7 +233,7 @@ def draw_card_panel(
             surface,
             stack,
             f"[{src}] {goal_txt}",
-            f"exp={result.nodes_expanded} | h={str(heur_raw).capitalize()} | {res_elapsed:.2f}ms",
+            f"exp={result.nodes_expanded} | h={str(heur_raw).capitalize()}",
             TEXT_PRIMARY,
             TEXT_SECONDARY,
             fonts=fmap,

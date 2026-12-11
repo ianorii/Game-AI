@@ -345,7 +345,7 @@ class ShopUI:
     def draw(self, screen: pygame.Surface, shop: Shop, inventory: Inventory, coins: int):
         if not self.is_open:
             return
-        from ui.kit import draw_panel_9slice, get_ui_kit
+        from ui.kit import draw_cream_card, draw_panel_9slice, get_ui_kit
         from ui.theme import (
             ACCENT_BLUE,
             ACCENT_GREEN,
@@ -401,7 +401,7 @@ class ShopUI:
 
         if not items and self.active_tab == "SELL":
             empty_card = pygame.Rect(self.modal_rect.x + 24, list_y, 330, 56)
-            draw_panel_9slice(screen, empty_card, "Tooltips Panel.png", scale=1, kit=kit)
+            draw_cream_card(screen, empty_card)
             screen.blit(self.font_body.render("Tidak ada barang di tas yang dapat dijual.", True, ink_sub), (empty_card.x + 12, empty_card.y + 18))
 
         start_idx = self.page * self.items_per_page
@@ -410,7 +410,10 @@ class ShopUI:
         for i, it in enumerate(page_items):
             row_rect = pygame.Rect(self.modal_rect.x + 24, list_y + i * 40, 330, 34)
             is_sel = (it == self.selected_item)
-            draw_panel_9slice(screen, row_rect, "Gold Desc Frame.png" if is_sel else "Tooltips Panel.png", scale=1, kit=kit)
+            if is_sel:
+                draw_panel_9slice(screen, row_rect, "Gold Desc Frame.png", scale=1, kit=kit)
+            else:
+                draw_cream_card(screen, row_rect)
 
             name = ITEM_DEFINITIONS.get(it, {}).get("name", it)
             if self.active_tab == "BUY":
@@ -446,9 +449,9 @@ class ShopUI:
             n_txt = self.font_body.render(">", True, ink_dark if self.page < total_pages - 1 else TEXT_MUTED_DARK)
             screen.blit(n_txt, n_txt.get_rect(center=self.next_btn_rect.center))
 
-        # Detail Panel Kanan (Tooltips Panel.png)
+        # Detail Panel Kanan (kartu krem simetris)
         det_rect = pygame.Rect(self.modal_rect.x + 368, list_y, 168, 224)
-        draw_panel_9slice(screen, det_rect, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, det_rect)
 
         if self.selected_item:
             defn = ITEM_DEFINITIONS.get(self.selected_item, {})
@@ -487,14 +490,14 @@ class ShopUI:
         lbl = self.font_btn.render(btn_label, True, lbl_col)
         screen.blit(lbl, lbl.get_rect(center=self.action_btn_rect.center))
 
-        # Status Bar Bawah dalam Tooltips Panel cream-white (tanpa teks di Panel.png mid-tone)
+        # Status Bar Bawah dalam kartu krem simetris
         status_card = pygame.Rect(
             self.modal_rect.x + 24,
             self.modal_rect.bottom - 50,
             self.action_btn_rect.x - self.modal_rect.x - 32,
             36,
         )
-        draw_panel_9slice(screen, status_card, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, status_card)
         if self.status_color == config.RED:
             msg_col = ACCENT_RED
         elif self.status_color == config.GREEN:

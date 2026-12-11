@@ -100,7 +100,7 @@ class MinimaxPanelState:
         boss_max = int(getattr(boss, "max_hp", config.BOSS_MAX_HP) or config.BOSS_MAX_HP)
         if boss_hp <= 0:
             boss_hp = config.BOSS_MAX_HP
-        target_label = f"What-if Boss H{hero_hp}/{potions}P vs B{boss_hp}"
+        target_label = f"Boss {boss_hp}HP | Hero {hero_hp}HP"
 
         st = BattleState(
             player_hp=max(1, hero_hp),

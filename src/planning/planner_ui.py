@@ -221,14 +221,14 @@ class ExpeditionPlanPanel:
 
     def draw(self, screen: pygame.Surface, autopilot: AutopilotController):
         """Menggambar panel Expedition STRIPS ke layar dengan LiteUI 9-slice."""
-        from ui.kit import draw_bar, draw_panel_9slice, draw_slot, get_ui_kit
+        from ui.kit import draw_bar, draw_cream_card, draw_panel_9slice, draw_slot, get_ui_kit
 
         kit = get_ui_kit()
         rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
 
-        # 1. Cangkang putih krem Tooltips Panel + canvas terang #F9FAFC + Title Panel 2
+        # 1. Cangkang putih krem kartu simetris + canvas terang #F9FAFC + Title Panel 2
         from ui import theme
-        draw_panel_9slice(screen, self.rect, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, self.rect)
         pygame.draw.rect(screen, theme.CANVAS_BG, pygame.Rect(rx + 4, ry + 4, rw - 8, rh - 8), border_radius=6)
         draw_panel_9slice(screen, pygame.Rect(rx + 8, ry + 6, rw - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
 
@@ -353,14 +353,14 @@ class HTNPlanPanel:
 
     def draw(self, screen: pygame.Surface, farmer: HTNNPCAgent, miller: HTNNPCAgent, clock: WorldClock):
         """Menggambar panel pohon dekomposisi HTN ke layar dengan LiteUI 9-slice."""
-        from ui.kit import draw_panel_9slice, draw_slot, get_ui_kit
+        from ui.kit import draw_cream_card, draw_panel_9slice, draw_slot, get_ui_kit
 
         kit = get_ui_kit()
         rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
 
-        # 1. Cangkang Tooltips Panel + latar #F9FAFC + header Title Panel 2
+        # 1. Cangkang kartu krem simetris + latar #F9FAFC + header Title Panel 2
         from ui import theme
-        draw_panel_9slice(screen, self.rect, "Tooltips Panel.png", scale=1, kit=kit)
+        draw_cream_card(screen, self.rect)
         pygame.draw.rect(screen, theme.CANVAS_BG, pygame.Rect(rx + 4, ry + 4, rw - 8, rh - 8), border_radius=6)
         draw_panel_9slice(screen, pygame.Rect(rx + 8, ry + 6, rw - 16, 22), "Title Panel 2.png", scale=1, kit=kit)
 
@@ -815,7 +815,7 @@ class UnifiedPlannerPanel:
             sub_txt = "Kooperatif & Kompetitif"
         else:
             b_rect = pygame.Rect(rx + 10, cur_y, 174, 20)
-            self._draw_badge(screen, b_rect, "[UCC] Minion Combat DUU", theme.TEXT_PRIMARY, theme.CARD_HEADER_BG, theme.BORDER_SLATE)
+            self._draw_badge(screen, b_rect, "[DUU] Minion Combat", theme.TEXT_PRIMARY, theme.CARD_HEADER_BG, theme.BORDER_SLATE)
             div_x, sub_x = rx + 188, rx + 196
             sub_txt = "Live Minion Risk Policy" if self.active_tab == 0 else "STRIPS WA* Planner"
 
@@ -1007,7 +1007,7 @@ class UnifiedPlannerPanel:
         screen.blit(t_surf, (rx + 10, cur_y))
 
         badge_rect = pygame.Rect(rx + 10 + t_surf.get_width() + 8, cur_y + 2, 92, 19)
-        self._draw_badge(screen, badge_rect, "UCC ENGINE", theme.ACCENT_BLUE, (238, 242, 255), (199, 210, 254), center=True)
+        self._draw_badge(screen, badge_rect, "DUU ENGINE", theme.ACCENT_BLUE, (238, 242, 255), (199, 210, 254), center=True)
 
         cur_y += 20
         dom_surf = self._render_cached(self.font_mono, "[DIR] decision/combat_policy.py & probability.py", theme.TEXT_SECONDARY)
@@ -1300,7 +1300,7 @@ class UnifiedPlannerPanel:
         pygame.draw.rect(screen, theme.BORDER_SLATE, inner_syl, 1, border_radius=5)
 
         syllabus = [
-            "Formal STRIPS / PDDL Action Models (4 Soal)",
+            "Formal STRIPS / PDDL Action Models",
             "Heuristik Admissible (h_max, h_sum, h_level)",
             "STRIPS Planning Graph & Mutex Validations",
             "Enforced Hill-Climbing & WA* Search Engine",

@@ -267,6 +267,6 @@ def draw_card_panel(
             draw_text(surface, f"! [{v.rule}] {v.cell}: {v.message}", (stack.x, stack.y), ACCENT_AMBER, fmap["badge"], max_w=stack.w)
             stack.space(16)
     elif stack.remaining_h() >= 16:
-        draw_text(surface, "Cek: A* (R1) + 4-Tetangga (R2) + Cap (R3)", (stack.x, stack.y), TEXT_SECONDARY, fmap["badge"], max_w=stack.w)
+        draw_text(surface, "Cek: A* (R1) + 4-Tetangga (R2) + Kap (R3)", (stack.x, stack.y), TEXT_SECONDARY, fmap["badge"], max_w=stack.w)
         stack.space(16)
 

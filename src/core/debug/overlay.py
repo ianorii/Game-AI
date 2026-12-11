@@ -207,15 +207,15 @@ class DebugOverlay:
             return
 
         # ---- 1. World Layers (gambar di bawah kartu) ----
-        tooltips = []
+        world_tooltips = []
         if self.flags.get("path"):
             tip = pf_panel.draw_world(surface, game, self._path_state, path_level=self.path_level, mouse_pos=mouse_pos)
             if tip is not None:
-                tooltips.append(tip)
+                world_tooltips.append(tip)
         if self.flags.get("csp"):
             tip = csp_panel.draw_world(surface, game, mouse_pos=mouse_pos)
             if tip is not None:
-                tooltips.append(tip)
+                world_tooltips.append(tip)
         if self.flags.get("minimax"):
             mm_panel.draw_world(surface, game, self._mm_state)
 
@@ -246,6 +246,7 @@ class DebugOverlay:
         self._active_rects = [r for r, _ in alloc.slots.values()]
 
         # ---- 3. Render Kartu Ter-alokasi ----
+        card_tooltips = []
         if "path" in alloc.slots:
             r, mode = alloc.slots["path"]
             pf_panel.draw_card_panel(surface, r, mode, game, self._path_state, path_level=self.path_level, fonts=fmap)
@@ -266,7 +267,7 @@ class DebugOverlay:
             r, mode = alloc.slots["minimax"]
             tip = mm_panel.draw_card_panel(surface, r, mode, game, self._mm_state, mouse_pos=mouse_pos, fonts=fmap)
             if tip is not None:
-                tooltips.append(tip)
+                card_tooltips.append(tip)
 
         if "plan" in alloc.slots:
             r, mode = alloc.slots["plan"]
@@ -287,9 +288,12 @@ class DebugOverlay:
                 height=20,
             )
 
-        # ---- 5. Tooltip Layer Terakhir (di atas seluruh kartu, bebas tabrakan) ----
-        if tooltips:
-            t_pos, t_title, t_lines = tooltips[-1]
+        # ---- 5. Tooltip Layer Terakhir (hindari tabrakan & supres world-tip di atas kartu/HUD) ----
+        active_tips = list(card_tooltips)
+        if not any(r is not None and r.collidepoint(mouse_pos) for r in card_rects + forbidden):
+            active_tips = world_tooltips + active_tips
+        if active_tips:
+            t_pos, t_title, t_lines = active_tips[-1]
             draw_tooltip(surface, t_pos, t_lines, title=t_title, avoid_rects=card_rects + forbidden, fonts=fmap)
 
     def _draw_battle_stack(

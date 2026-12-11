@@ -301,7 +301,8 @@ class TestDebugOverlayV2(unittest.TestCase):
         self.assertGreater(st_out.best_value, -900, f"Preview tidak boleh degenerate: {st_out.best_value}")
         self.assertGreater(st_out.nodes, 10)
         self.assertEqual(st_out.nodes, st_out.ab_cmp_nodes)
-        self.assertIn("H92/", t_lbl)
+        self.assertIn("Hero 92HP", t_lbl)
+        self.assertIn("Boss 120HP", t_lbl)
         self.assertGreater(len({c[1] for c in children_out}), 1, "Skor cabang tidak boleh identik semua")
 
     def test_08_battle_live_no_overlap_and_tooltip_wrap(self):
