@@ -420,6 +420,29 @@ class TestInputDispatch(unittest.TestCase):
         pemain_msgs = [m for m in g.contract.board.messages if m.sender == "PEMAIN"]
         self.assertTrue(any(m.content == "panen lobak" and m.recipient == "Pak Tani" for m in pemain_msgs))
 
+    def test_18_m6_pixel_scale_defaults_linear_and_respects_override(self):
+        from main import create_display
+        old = os.environ.get("SDL_RENDER_SCALE_QUALITY")
+        try:
+            os.environ.pop("SDL_RENDER_SCALE_QUALITY", None)
+            with patch("pygame.display.set_mode", return_value=self.screen):
+                create_display()
+                self.assertEqual(os.environ.get("SDL_RENDER_SCALE_QUALITY"), "linear")
+
+                # Explicit CLI override --pixel-scale nearest mengalahkan default/env
+                create_display(pixel_scale="nearest")
+                self.assertEqual(os.environ.get("SDL_RENDER_SCALE_QUALITY"), "nearest")
+
+                # Env override dipertahankan jika --pixel-scale tidak diberikan
+                os.environ["SDL_RENDER_SCALE_QUALITY"] = "best"
+                create_display(pixel_scale=None)
+                self.assertEqual(os.environ.get("SDL_RENDER_SCALE_QUALITY"), "best")
+        finally:
+            if old is None:
+                os.environ.pop("SDL_RENDER_SCALE_QUALITY", None)
+            else:
+                os.environ["SDL_RENDER_SCALE_QUALITY"] = old
+
 
 if __name__ == "__main__":
     unittest.main()

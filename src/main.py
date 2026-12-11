@@ -110,7 +110,7 @@ KEY_DIRECTION = {
 TOGGLE_CONTROL_KEYS = (pygame.K_TAB,)
 
 
-def create_display(fullscreen=False):
+def create_display(fullscreen=False, pixel_scale=None):
     """
     Buat display 1024x768.
 
@@ -119,6 +119,10 @@ def create_display(fullscreen=False):
     Wayland memberi surface RGBA dan sprite ber-alpha bisa meninggalkan lubang
     transparan (terlihat hitam di compositor pengguna).
     """
+    if pixel_scale in ("linear", "nearest"):
+        os.environ["SDL_RENDER_SCALE_QUALITY"] = pixel_scale
+    else:
+        os.environ.setdefault("SDL_RENDER_SCALE_QUALITY", "linear")
     flags = 0
     if hasattr(pygame, "SCALED") and os.environ.get("SDL_VIDEODRIVER") != "dummy":
         flags |= pygame.SCALED
@@ -3755,6 +3759,8 @@ def main(argv=None):
                         help="aktifkan ContractManager & jembatan thread-safe MCP (M1)")
     parser.add_argument("--mcp-server", action="store_true",
                         help="aktifkan server MCP StreamableHTTP (/farmer & /miller; otomatis menyalakan --mcp-bridge)")
+    parser.add_argument("--pixel-scale", choices=("linear", "nearest"), default=None,
+                        help="filter penskalaan jendela SDL (default linear; atau ikuti SDL_RENDER_SCALE_QUALITY)")
     args = parser.parse_args(argv)
 
     if args.demo_mdp:
@@ -3806,7 +3812,7 @@ def main(argv=None):
         os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
     pygame.init()
-    screen = create_display()
+    screen = create_display(pixel_scale=getattr(args, "pixel_scale", None))
     pygame.display.set_caption(config.TITLE)
     assets = AssetManager()            # memuat aset + fallback otomatis
     enable_bridge = bool(getattr(args, "mcp_bridge", False) or getattr(args, "mcp_server", False))
