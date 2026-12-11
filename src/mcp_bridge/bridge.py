@@ -103,11 +103,13 @@ class Executor:
     def _execute_command(self, cmd: Command) -> Dict[str, Any]:
         if cmd.tool == "run_skill":
             skill_name = str(cmd.args.get("name", ""))
+            extra_params = {k: v for k, v in cmd.args.items() if k != "name"}
             ok, msg, err = self.contract.trigger_run_skill(
                 role=cmd.role,
                 skill_name=skill_name,
                 reason=cmd.reason,
                 source=cmd.source,
+                params=extra_params or None,
             )
             self.contract.record_log(cmd.role, cmd.tool, cmd.reason, ok, err, source=cmd.source)
             if ok:
@@ -131,7 +133,11 @@ class Executor:
             )
             display_txt = None
             if ok and to == "PEMAIN":
-                short_sender = "Tani" if cmd.role == "farmer" else ("Kang" if cmd.role == "miller" else cmd.role)
+                short_sender = {
+                    "farmer": "Tani",
+                    "miller": "Kang",
+                    "assistant": "Asisten",
+                }.get(cmd.role, cmd.role)
                 display_txt = f"{short_sender} -> PEMAIN: {content}"
             self.contract.record_log(cmd.role, cmd.tool, cmd.reason, ok, err, source=cmd.source, display_text=display_txt)
             if ok:
@@ -185,18 +191,18 @@ class MCPBridge:
         self.contract._bridge_sync = self._on_contract_sync
         self._conn_lock = threading.Lock()
         self._last_seen_wall: Dict[str, float] = {}
-        self._agent_labels: Dict[str, Optional[str]] = {"farmer": None, "miller": None}
+        self._agent_labels: Dict[str, Optional[str]] = {"farmer": None, "miller": None, "assistant": None}
         self.snapshot_publisher.publish_now()
 
     def touch_role(self, role: str):
         """Catat timestamp wall terakhir peran menghubungi server MCP."""
-        if role in ("farmer", "miller"):
+        if role in ("farmer", "miller", "assistant"):
             with self._conn_lock:
                 self._last_seen_wall[role] = time.monotonic()
 
     def set_agent_label(self, role: str, label: Optional[str]):
         """Simpan label sumber agen dari header X-Agent-Label (None bila header absen)."""
-        if role in ("farmer", "miller"):
+        if role in ("farmer", "miller", "assistant"):
             clean = label.strip()[:24] if isinstance(label, str) and label.strip() else None
             with self._conn_lock:
                 self._agent_labels[role] = clean
@@ -207,12 +213,12 @@ class MCPBridge:
             return dict(self._agent_labels)
 
     def connection_status(self, timeout_sec: float = 20.0) -> Dict[str, bool]:
-        """Kembalikan status koneksi {farmer: bool, miller: bool} dalam `timeout_sec` detik terakhir."""
+        """Kembalikan status koneksi {farmer: bool, miller: bool, assistant: bool} dalam `timeout_sec` detik terakhir."""
         now = time.monotonic()
         with self._conn_lock:
             return {
                 r: (r in self._last_seen_wall and (now - self._last_seen_wall[r]) <= timeout_sec)
-                for r in ("farmer", "miller")
+                for r in ("farmer", "miller", "assistant")
             }
 
     def _on_contract_sync(self, clear_queue: bool):
@@ -237,10 +243,12 @@ class MCPBridge:
         prev_batch = self.contract.current_batch
         prev_state = self.contract.state
         prev_phase = self.contract._phase
+        prev_seq = self.contract.seq
         self.contract.update(dt)
         changed = (
             self.contract.current_batch != prev_batch
             or self.contract.state != prev_state
             or self.contract._phase != prev_phase
+            or self.contract.seq != prev_seq
         )
         self.snapshot_publisher.maybe_publish(force=changed)

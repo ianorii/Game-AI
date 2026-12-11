@@ -31,10 +31,12 @@ class ContractManager:
         world_state: Any,
         clock: Any,
         on_log: Optional[Callable[[str, tuple], None]] = None,
+        assistant_npc: Any = None,
     ):
         self.farmer_npc = farmer_npc
         self.miller_npc = miller_npc
         self.shopkeeper_npc = shopkeeper_npc
+        self.assistant_npc = assistant_npc
         self.world_state = world_state
         self.clock = clock
         self.on_log = on_log
@@ -53,9 +55,10 @@ class ContractManager:
         self._fallback_triggered_roles: Set[str] = set()
         self._auto_stance_roles: Dict[int, Set[str]] = {}
         self.task_sources: Dict[str, str] = {}
-        self._msg_counts: Dict[str, int] = {"farmer": 0, "miller": 0}
+        self._msg_counts: Dict[str, int] = {"farmer": 0, "miller": 0, "assistant": 0}
         self._batch_intents: Dict[str, Optional[str]] = {"farmer": None, "miller": None}
         self._msg_intents: Dict[int, Optional[str]] = {}
+        self._assistant_was_executing: bool = False
 
         self.betrayals_by_role: Dict[str, int] = {"farmer": 0, "miller": 0}
         self.escalated_tasks: List[Tuple[int, str]] = []
@@ -87,6 +90,8 @@ class ContractManager:
             return self.miller_npc
         if role == "shopkeeper":
             return self.shopkeeper_npc
+        if role == "assistant":
+            return self.assistant_npc
         return None
 
     def get_batch_task_id(self, role: str) -> Optional[str]:
@@ -199,7 +204,7 @@ class ContractManager:
         self._fallback_triggered_roles.clear()
         self._auto_stance_roles.clear()
         self.task_sources.clear()
-        self._msg_counts = {"farmer": 0, "miller": 0}
+        self._msg_counts = {"farmer": 0, "miller": 0, "assistant": 0}
         self._batch_intents = {"farmer": None, "miller": None}
         self._msg_intents.clear()
         self.betrayals_by_role = {"farmer": 0, "miller": 0}
@@ -232,7 +237,7 @@ class ContractManager:
         self._fallback_triggered_roles.clear()
         self._auto_stance_roles[batch_num] = set()
         self.task_sources.clear()
-        self._msg_counts = {"farmer": 0, "miller": 0}
+        self._msg_counts = {"farmer": 0, "miller": 0, "assistant": 0}
         self._batch_intents = {"farmer": None, "miller": None}
 
         self.ledger.tasks.clear()
@@ -278,9 +283,16 @@ class ContractManager:
             if self.on_log:
                 self.on_log(f"[KONTRAK] {completed.task_id} selesai oleh {npc_name} ({skill_name}).", (16, 185, 129))
 
-    def trigger_run_skill(self, role: str, skill_name: str, reason: str, source: str = "agent") -> Tuple[bool, str, Optional[str]]:
-        """Jalankan skill HTN pada main thread; mengembalikan (ok, msg, error_type)."""
-        if self.state != "RUNNING" or self._phase != "BATCH_ACTIVE":
+    def trigger_run_skill(
+        self,
+        role: str,
+        skill_name: str,
+        reason: str,
+        source: str = "agent",
+        params: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, str, Optional[str]]:
+        """Jalankan skill HTN / asisten pada main thread; mengembalikan (ok, msg, error_type)."""
+        if role != "assistant" and (self.state != "RUNNING" or self._phase != "BATCH_ACTIVE"):
             return False, "Kontrak tidak sedang dalam batch aktif.", "contract_not_active"
 
         task_id = self.get_batch_task_id(role)
@@ -296,12 +308,18 @@ class ContractManager:
         if npc_obj.status != "IDLE" or npc_obj.active_operator_queue:
             return False, f"NPC '{npc_obj.name}' sedang sibuk ({npc_obj.status}).", "busy"
 
-        ok, msg = npc_obj.set_goal(skill_name, self.clock)
+        if role == "assistant":
+            ok, msg = npc_obj.set_goal(skill_name, self.clock, params=params)
+        else:
+            ok, msg = npc_obj.set_goal(skill_name, self.clock)
         if not ok:
             # Kembalikan ke IDLE bila set_goal gagal pre-check agar tidak macet non-IDLE
             npc_obj.status = "IDLE"
             return False, msg, "skill_failed"
 
+        if role == "assistant":
+            self._assistant_was_executing = True
+            self._bump_seq()
         if task is not None and task.skill == skill_name and task.status == "OPEN":
             self.ledger.mark_in_progress(task.task_id, npc_obj.name)
             self.task_sources[task.task_id] = source
@@ -319,27 +337,26 @@ class ContractManager:
                     order["unread_by"].discard(role)
 
     def player_say(self, text: str) -> Dict[str, Any]:
-        """Kirim perintah/chat dari PEMAIN ke NPC (@tani / @kang / @semua / tanpa awalan)."""
-        if self.state != "RUNNING":
-            self.record_log("player", "player_say", str(text)[:60], False, "contract_not_active", source="player")
-            return {"ok": False, "target": None, "error_type": "contract_not_active", "error": "Kontrak belum berjalan."}
-
+        """Kirim perintah/chat dari PEMAIN ke NPC (@tani / @kang / @asisten / @semua / tanpa awalan)."""
         raw = "" if text is None else str(text).strip()
         max_chars = int(BRIDGE_CONFIG["MSG_MAX_CHARS"])
         if len(raw) > max_chars:
             self.record_log("player", "player_say", raw[:60], False, "message_too_long", source="player")
             return {"ok": False, "target": None, "error_type": "message_too_long", "error": f"Maksimal {max_chars} karakter."}
 
-        match = re.match(r"^@(tani|kang|semua)(?:\s+(.*)|$)", raw, flags=re.IGNORECASE | re.DOTALL)
+        match = re.match(r"^@(tani|kang|asisten|rekan|semua)(?:\s+(.*)|$)", raw, flags=re.IGNORECASE | re.DOTALL)
         if match:
             tag = match.group(1).lower()
             body = (match.group(2) or "").strip()
             if tag == "tani":
-                targets = ("farmer",)
+                targets: Tuple[str, ...] = ("farmer",)
                 target_label = ROLE_DISPLAY_NAMES["farmer"]
             elif tag == "kang":
                 targets = ("miller",)
                 target_label = ROLE_DISPLAY_NAMES["miller"]
+            elif tag in ("asisten", "rekan"):
+                targets = ("assistant",)
+                target_label = ROLE_DISPLAY_NAMES["assistant"]
             else:
                 targets = ("farmer", "miller")
                 target_label = "ALL"
@@ -347,6 +364,16 @@ class ContractManager:
             targets = ("farmer", "miller")
             target_label = "ALL"
             body = raw
+
+        assistant_only = (targets == ("assistant",) and self.assistant_npc is not None)
+        if self.state != "RUNNING" and not assistant_only:
+            self.record_log("player", "player_say", str(text)[:60], False, "contract_not_active", source="player")
+            return {
+                "ok": False,
+                "target": None,
+                "error_type": "contract_not_active",
+                "error": "Kontrak belum berjalan. Tekan [1] Mulai atau pakai @asisten ...",
+            }
 
         if not body:
             self.record_log("player", "player_say", "", False, "empty_message", source="player")
@@ -401,7 +428,11 @@ class ContractManager:
                 npc_obj.expression = "chat"
                 npc_obj.expression_timer = 3.0
 
-        short_tgt = "Tani" if target_label == "Pak Tani" else ("Kang" if target_label == "Kang Penggiling" else "SEMUA")
+        short_tgt = {
+            "Pak Tani": "Tani",
+            "Kang Penggiling": "Kang",
+            "Asisten": "Asisten",
+        }.get(target_label, "SEMUA")
         self.record_log(
             "player",
             "player_say",
@@ -424,7 +455,7 @@ class ContractManager:
         reason: str,
         reply_to: Optional[int] = None,
     ) -> Tuple[bool, Dict[str, Any] | str, Optional[str]]:
-        if self.state != "RUNNING" or self._phase != "BATCH_ACTIVE":
+        if role != "assistant" and (self.state != "RUNNING" or self._phase != "BATCH_ACTIVE"):
             return False, "Kontrak tidak sedang dalam batch aktif.", "contract_not_active"
 
         is_player_reply = (to == "PEMAIN")
@@ -596,7 +627,15 @@ class ContractManager:
         self._bump_seq()
 
     def update(self, dt: float):
-        """Majukan state machine kontrak 3 batch setiap frame simulasi."""
+        """Majukan state machine kontrak 3 batch setiap frame simulasi dan pantau selesai asisten."""
+        if self.assistant_npc is not None:
+            is_exec = (getattr(self.assistant_npc, "status", "IDLE") == "EXECUTING")
+            if self._assistant_was_executing and not is_exec:
+                self._assistant_was_executing = False
+                self._bump_seq()
+            elif is_exec:
+                self._assistant_was_executing = True
+
         if self.state != "RUNNING":
             return
         sim_t = self.sim_time()
@@ -685,6 +724,11 @@ class ContractManager:
                 "current_skill": getattr(npc_obj, "current_skill", None),
                 "location": loc,
             }
+            if role == "assistant":
+                self_info["tasks_completed"] = int(getattr(npc_obj, "tasks_completed", 0))
+                self_info["items_bought"] = int(getattr(npc_obj, "items_bought", 0))
+                self_info["goblins_defeated"] = int(getattr(npc_obj, "goblins_defeated", 0))
+                self_info["last_task_result"] = getattr(npc_obj, "last_task_result", None)
         else:
             self_info = {"role": role, "status": "IDLE", "current_skill": None, "location": "unknown"}
 
@@ -766,7 +810,7 @@ class ContractManager:
                 if role in o["targets"]
             ][-3:]
 
-        return {
+        snap_out = {
             "seq": self.seq,
             "sim_time": sim_t,
             "self": self_info,
@@ -790,3 +834,27 @@ class ContractManager:
             "player_orders": role_orders,
             "messages": recent_msgs,
         }
+        if role == "assistant":
+            ws = self.world_state
+            inv_items = dict(getattr(getattr(ws, "inventory", None), "items", {})) if ws else {}
+            shop_catalog = {}
+            if shop is not None and hasattr(shop, "catalog"):
+                for k, v in shop.catalog.items():
+                    shop_catalog[k] = {
+                        "price": int(shop.get_buy_price(k)),
+                        "stock": int(shop.stock.get(k, 0)),
+                        "type": v.get("type", "item"),
+                    }
+            gobs = getattr(npc_obj, "_last_goblins", None) or ()
+            alive_gobs = [g for g in gobs if getattr(g, "alive", False) and getattr(g, "state", "") != getattr(g, "STATE_DEAD", "DEAD")]
+            farm_plots = getattr(getattr(ws, "farm", None), "plots", []) if ws else []
+            snap_out["world"] = {
+                "coins": int(getattr(ws, "coins", 0)) if ws else 0,
+                "inventory": inv_items,
+                "shop_catalog": shop_catalog,
+                "alive_goblins": len(alive_gobs),
+                "has_elite_goblin": any(getattr(g, "is_elite", False) for g in alive_gobs),
+                "farm_mature_plots": sum(1 for p in farm_plots if getattr(p, "is_mature", False)),
+                "farm_dry_plots": sum(1 for p in farm_plots if getattr(p, "crop_type", None) and not getattr(p, "is_watered", False) and not getattr(p, "is_mature", False)),
+            }
+        return snap_out

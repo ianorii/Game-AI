@@ -108,7 +108,19 @@ def tool_run_skill(role: str, args: Optional[Dict[str, Any]] = None, *, bridge: 
         br.contract.record_log(role, "run_skill", reason, False, "skill_not_allowed")
         return _error(f"Skill '{skill_name}' tidak diizinkan untuk peran '{role}'.", "skill_not_allowed")
 
-    return _enqueue_and_wait(role, "run_skill", {"name": skill_name}, reason, br)
+    cmd_args: Dict[str, Any] = {"name": skill_name}
+    if role == "assistant":
+        for opt_k in ("item_id", "target"):
+            if payload.get(opt_k) is not None:
+                cmd_args[opt_k] = str(payload.get(opt_k))
+        if payload.get("count") is not None:
+            try:
+                cmd_args["count"] = int(payload.get("count"))
+            except (TypeError, ValueError):
+                br.contract.record_log(role, "run_skill", reason, False, "invalid_args")
+                return _error("Parameter 'count' harus bilangan bulat.", "invalid_args")
+
+    return _enqueue_and_wait(role, "run_skill", cmd_args, reason, br)
 
 
 def tool_post_message(role: str, args: Optional[Dict[str, Any]] = None, *, bridge: Optional[MCPBridge] = None) -> Dict[str, Any]:

@@ -26,29 +26,32 @@ ROLE_DISPLAY_NAMES: Dict[str, str] = {
     "farmer": "Pak Tani",
     "miller": "Kang Penggiling",
     "shopkeeper": "Penjaga Toko",
+    "assistant": "Asisten",
 }
 
 ROLE_TOOLS: Dict[str, Tuple[str, ...]] = {
     "farmer": ("get_state", "run_skill", "post_message", "submit_price_stance"),
     "miller": ("get_state", "run_skill", "post_message", "submit_price_stance"),
     "shopkeeper": ("get_state",),
+    "assistant": ("get_state", "run_skill", "post_message"),
 }
 
 ROLE_SKILLS: Dict[str, Tuple[str, ...]] = {
     "farmer": ("manage_farm", "care_animals"),
     "miller": ("mill_cycle",),
     "shopkeeper": (),
+    "assistant": ("follow_player", "buy_item", "hunt_goblin", "harvest_farm"),
 }
 
 VALID_STANCES: FrozenSet[str] = frozenset({"JAGA", "BANTING"})
-ALLOWED_RECIPIENTS: FrozenSet[str] = frozenset({"Pak Tani", "Kang Penggiling", "Penjaga Toko", "ALL", "PEMAIN"})
+ALLOWED_RECIPIENTS: FrozenSet[str] = frozenset({"Pak Tani", "Kang Penggiling", "Penjaga Toko", "Asisten", "ALL", "PEMAIN"})
 
 
 def format_permissions_table() -> str:
     """Cetak tabel izin tool dan skill per peran langsung dari konfigurasi kode."""
     lines = ["role       | tools                                                        | skills"]
     lines.append("-" * 92)
-    for role in ("farmer", "miller", "shopkeeper"):
+    for role in ("farmer", "miller", "shopkeeper", "assistant"):
         tools_str = ", ".join(ROLE_TOOLS[role])
         skills_str = ", ".join(ROLE_SKILLS[role]) or "-"
         lines.append(f"{role:<10} | {tools_str:<60} | {skills_str}")

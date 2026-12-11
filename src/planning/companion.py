@@ -1,0 +1,627 @@
+"""
+companion.py - Karakter Asisten Pemain (CompanionNPC) Berbasis Aset Sunnyside & A*.
+
+Menyediakan rekan petualang eksternal yang dapat diperintah pemain via MCP/chat:
+  - `follow_player`: berjalan menemani dan mengawal posisi Hero via A*.
+  - `buy_item`: berjalan ke Toko Desa dan membeli item nyata ke inventori pemain.
+  - `hunt_goblin`: mengejar goblin aktif terdekat dan bertarung dengan animasi pedang.
+  - `harvest_farm`: memanen (atau menyiram) petak ladang yang siap di kebun desa.
+
+Menggunakan komposisi sprite modular Sunnyside World (`HeroSpriteManager`: shorthair +
+animasi `idle`, `walk`, `attack` beserta `tools_attack_strip10.png`) dan balon ucapan
+anti-tumpang-tindih bersama NPC HTN lain.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import pygame
+
+import combat_config as ccfg
+import config
+from ai.pathfinding import astar
+from entities import SlashArcEffect
+from planning.htn import (
+    ExpressionIcon,
+    _get_npc_name_surf,
+    _get_npc_shadow_surf,
+    _npc_advance_speech,
+    _npc_clear_speech,
+    _npc_say,
+    draw_speech_bubble,
+)
+import world_actions
+
+
+COMPANION_HAIR_COLOR: Tuple[int, int, int] = (56, 189, 248)  # Biru cyan khas asisten
+COMPANION_NAME_COLOR: Tuple[int, int, int] = (125, 211, 252)
+
+_ITEM_ALIASES: Dict[str, str] = {
+    "radish": "seeds_radish",
+    "benih radish": "seeds_radish",
+    "benih lobak": "seeds_radish",
+    "lobak": "seeds_radish",
+    "wheat": "seeds_wheat",
+    "benih wheat": "seeds_wheat",
+    "benih gandum": "seeds_wheat",
+    "gandum": "seeds_wheat",
+    "botol": "bottle_empty",
+    "botol kosong": "bottle_empty",
+    "kapak": "Kapak Berat",
+    "kapak berat": "Kapak Berat",
+    "belati": "Belati Cepat",
+    "belati cepat": "Belati Cepat",
+    "pedang": "Belati Cepat",
+    "tongkat": "Tongkat Api",
+    "tongkat api": "Tongkat Api",
+    "kulit": "Kulit",
+    "zirah kulit": "Kulit",
+    "armor kulit": "Kulit",
+    "besi": "Besi",
+    "zirah besi": "Besi",
+    "armor besi": "Besi",
+    "potion": "Potion Ekstra",
+    "obat": "Potion Ekstra",
+    "potion ekstra": "Potion Ekstra",
+    "perisai": "Perisai Kertas",
+    "perisai kertas": "Perisai Kertas",
+    "bom": "Bom Asap",
+    "bom asap": "Bom Asap",
+    "jimat vitalitas": "Jimat Vitalitas",
+    "jimat ketahanan": "Jimat Ketahanan",
+    "jimat keberuntungan": "Jimat Keberuntungan",
+    "jimat kritikal": "Jimat Kritikal",
+    "jimat penawar": "Jimat Penawar",
+}
+
+
+def resolve_shop_item_id(raw_item: Optional[str], catalog: Dict[str, Any]) -> Optional[str]:
+    """Cocokkan nama atau alias item dengan ID kanonik katalog toko."""
+    if not raw_item:
+        return None
+    text = str(raw_item).strip()
+    if text in catalog:
+        return text
+    lower_map = {k.lower(): k for k in catalog.keys()}
+    if text.lower() in lower_map:
+        return lower_map[text.lower()]
+    alias = _ITEM_ALIASES.get(text.lower())
+    if alias and alias in catalog:
+        return alias
+    return None
+
+
+class CompanionNPC:
+    """NPC Asisten Pemain dengan navigasi A* dan aksi dunia nyata."""
+
+    def __init__(
+        self,
+        name: str = "Asisten",
+        hero: Any = None,
+        world_state: Any = None,
+        hair_style: str = "shorthair",
+        pos: Optional[Tuple[float, float]] = None,
+        on_log: Optional[Callable[[str, tuple], None]] = None,
+        goblins: Optional[List[Any]] = None,
+    ):
+        self.name = name
+        self.role = "assistant"
+        self.hero = hero
+        self.world_state = world_state
+        self.hair_style = hair_style
+        self.on_log = on_log
+        self._last_goblins: Optional[List[Any]] = goblins
+
+        if pos is not None:
+            sx, sy = float(pos[0]), float(pos[1])
+        elif hero is not None and hasattr(hero, "px") and hasattr(hero, "py"):
+            sx, sy = float(hero.px) + 32.0, float(hero.py)
+        else:
+            shop_pos = getattr(config, "NPC_LOCATIONS", getattr(config, "LOCATIONS", {})).get("shop", (1600, 944))
+            sx, sy = float(shop_pos[0]) - 32.0, float(shop_pos[1]) + 32.0
+
+        self.px = sx
+        self.py = sy
+        self.sort_y = self.py + config.TILE_SIZE
+        self.last_valid_pos: Tuple[float, float] = (self.px, self.py)
+
+        # Status eksekusi & integrasi MCPBridge
+        self.status: str = "IDLE"  # IDLE | EXECUTING
+        self.current_skill: Optional[str] = None
+        self.current_params: Dict[str, Any] = {}
+        self.active_operator_queue: List[Any] = []
+        self.forced_goal: Optional[str] = None
+        self.current_location: str = "village"
+        self.follow_mode: bool = True
+
+        # Statistik & hasil aksi terbaru untuk snapshot get_state
+        self.tasks_completed: int = 0
+        self.items_bought: int = 0
+        self.goblins_defeated: int = 0
+        self.last_task_result: Optional[Dict[str, Any]] = None
+
+        # Animasi & ekspresi
+        self.facing: str = "right"
+        self.anim_state: str = "idle"  # idle | walk | attack
+        self.anim_timer: float = 0.0
+        self.attack_swing_timer: float = 0.0
+        self.attack_cooldown: float = 0.0
+        self.expression: str = ExpressionIcon.IDLE
+        self.expression_timer: float = 0.0
+        self.speech_text: Optional[str] = None
+        self.speech_timer: float = 0.0
+        self.speech_queue: List[Tuple[str, float]] = []
+        self._speech_clock: Optional[Any] = None
+        self._speech_expires_sim: Optional[float] = None
+
+        # Navigasi A*
+        self.current_path: List[Tuple[float, float]] = []
+        self._repath_timer: float = 0.0
+        self._task_elapsed: float = 0.0
+        self._target_goblin: Any = None
+        self._target_plot_id: Optional[int] = None
+
+    def feet_hitbox(self) -> pygame.Rect:
+        w, h = 14, 8
+        hx = int(self.px + (config.TILE_SIZE - w) / 2)
+        hy = int(self.py + config.TILE_SIZE - h - 1)
+        return pygame.Rect(hx, hy, w, h)
+
+    def _sync_from_hitbox(self, hb: pygame.Rect):
+        w, h = 14, 8
+        self.px = float(hb.x - (config.TILE_SIZE - w) / 2)
+        self.py = float(hb.y - config.TILE_SIZE + h + 1)
+        self.sort_y = self.py + config.TILE_SIZE
+
+    def clear_speech(self):
+        _npc_clear_speech(self)
+
+    def say(self, text: str, duration: float = 4.0):
+        _npc_say(self, text, duration=duration)
+
+    def get_symbolic_location(self) -> str:
+        locs = getattr(config, "NPC_LOCATIONS", getattr(config, "LOCATIONS", {}))
+        for loc_name, pos in locs.items():
+            if math.hypot(self.px - pos[0], self.py - pos[1]) <= 48.0:
+                self.current_location = loc_name
+                return loc_name
+        return self.current_location
+
+    def ensure_walkable(self, game_map: Any):
+        """Pastikan posisi awal asisten valid pada walkable mask."""
+        if game_map is None or not hasattr(game_map, "can_stand"):
+            return
+        if game_map.can_stand(self.feet_hitbox()):
+            self.last_valid_pos = (self.px, self.py)
+            return
+        cx, cy = int(self.px // config.TILE_SIZE), int(self.py // config.TILE_SIZE)
+        for radius in range(1, 6):
+            for dy in range(-radius, radius + 1):
+                for dx in range(-radius, radius + 1):
+                    tx = (cx + dx) * config.TILE_SIZE
+                    ty = (cy + dy) * config.TILE_SIZE
+                    hb = pygame.Rect(int(tx + 9), int(ty + 23), 14, 8)
+                    if game_map.can_stand(hb):
+                        self.px, self.py = float(tx), float(ty)
+                        self.sort_y = self.py + config.TILE_SIZE
+                        self.last_valid_pos = (self.px, self.py)
+                        return
+
+    def _finish_task(self, ok: bool, message: str, clock: Optional[Any] = None):
+        skill = self.current_skill or ""
+        t_sim = round(float(clock.elapsed), 2) if clock is not None else 0.0
+        self.last_task_result = {
+            "skill": skill,
+            "ok": bool(ok),
+            "message": str(message),
+            "t_sim": t_sim,
+        }
+        if ok:
+            self.tasks_completed += 1
+            self.expression = ExpressionIcon.LOVE
+        else:
+            self.expression = ExpressionIcon.CONFUSED
+        self.expression_timer = 2.5
+        self.status = "IDLE"
+        self.current_skill = None
+        self.current_params = {}
+        self.active_operator_queue = []
+        self.current_path = []
+        self._target_goblin = None
+        self._target_plot_id = None
+        self._task_elapsed = 0.0
+        self.anim_state = "idle"
+        if message:
+            self.say(message[:60], duration=3.5)
+        if self.on_log:
+            col = config.GREEN if ok else config.YELLOW
+            self.on_log(f"[ASISTEN] {message}", col)
+
+    def set_goal(
+        self,
+        skill_name: str,
+        clock: Optional[Any] = None,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, str]:
+        """Mulai menjalankan perintah skill asisten pada main thread."""
+        if self.status != "IDLE":
+            return False, f"Asisten masih menjalankan '{self.current_skill}'."
+
+        payload = dict(params or {})
+        if skill_name == "follow_player":
+            self.status = "EXECUTING"
+            self.current_skill = "follow_player"
+            self.current_params = payload
+            self.follow_mode = True
+            self.active_operator_queue = ["follow_player"]
+            self.current_path = []
+            self._task_elapsed = 0.0
+            self.expression = ExpressionIcon.WORKING
+            self.expression_timer = 2.0
+            return True, "Asisten menuju posisi Hero."
+
+        if skill_name == "buy_item":
+            shop = getattr(self.world_state, "shop", None)
+            if shop is None:
+                return False, "Toko tidak tersedia."
+            raw_item = payload.get("item_id") or payload.get("item")
+            resolved = resolve_shop_item_id(raw_item, shop.catalog)
+            if not resolved:
+                sample = ", ".join(list(shop.catalog.keys())[:6])
+                return False, f"Item '{raw_item}' tidak ada di toko (contoh: {sample})."
+            count = max(1, min(5, int(payload.get("count") or 1)))
+            can_ok, reason = shop.can_buy(
+                resolved,
+                count,
+                getattr(self.world_state, "coins", 0),
+                self.world_state.inventory,
+            )
+            if not can_ok:
+                return False, reason
+            self.status = "EXECUTING"
+            self.current_skill = "buy_item"
+            self.current_params = {"item_id": resolved, "count": count}
+            self.follow_mode = False
+            self.active_operator_queue = ["goto_shop", "buy_item"]
+            self.current_path = []
+            self._task_elapsed = 0.0
+            self.expression = ExpressionIcon.WORKING
+            self.expression_timer = 2.0
+            return True, f"Asisten berangkat membeli {count}x {resolved}."
+
+        if skill_name == "hunt_goblin":
+            gob = self._pick_goblin(getattr(self, "_last_goblins", None), payload.get("target"))
+            if gob is None:
+                return False, "Tidak ada goblin hidup di peta."
+            self.status = "EXECUTING"
+            self.current_skill = "hunt_goblin"
+            self.current_params = {"target": payload.get("target") or "nearest"}
+            self.follow_mode = False
+            self._target_goblin = gob
+            self.active_operator_queue = ["hunt_goblin"]
+            self.current_path = []
+            self._task_elapsed = 0.0
+            self.expression = ExpressionIcon.ATTACK
+            self.expression_timer = 2.0
+            return True, f"Asisten mengejar {gob.name}."
+
+        if skill_name == "harvest_farm":
+            plots = getattr(getattr(self.world_state, "farm", None), "plots", [])
+            mature = [p for p in plots if p.is_mature]
+            dry = [p for p in plots if p.crop_type is not None and not p.is_watered and not p.is_mature]
+            if not mature and not dry:
+                return False, "Belum ada tanaman matang atau petak kering untuk diurus."
+            target_plot = mature[0] if mature else dry[0]
+            self.status = "EXECUTING"
+            self.current_skill = "harvest_farm"
+            self.current_params = {"mode": "harvest" if mature else "water"}
+            self.follow_mode = False
+            self._target_plot_id = target_plot.plot_id
+            self.active_operator_queue = ["goto_farm", "harvest_farm"]
+            self.current_path = []
+            self._task_elapsed = 0.0
+            self.expression = ExpressionIcon.WORKING
+            self.expression_timer = 2.0
+            return True, "Asisten menuju ladang."
+
+        return False, f"Skill asisten '{skill_name}' tidak dikenal."
+
+    def _pick_goblin(self, goblins: Optional[List[Any]], target_pref: Optional[str] = None) -> Any:
+        alive_gobs = [g for g in (goblins or ()) if getattr(g, "alive", False) and getattr(g, "state", "") != getattr(g, "STATE_DEAD", "DEAD")]
+        if not alive_gobs:
+            return None
+        if str(target_pref or "").lower() == "elite":
+            elites = [g for g in alive_gobs if getattr(g, "is_elite", False)]
+            if elites:
+                alive_gobs = elites
+        return min(alive_gobs, key=lambda g: math.hypot(g.x - self.px, g.y - self.py))
+
+    def _compute_astar_path(self, goal_px: Tuple[float, float], game_map: Any) -> List[Tuple[float, float]]:
+        ts = config.TILE_SIZE
+        start_tile = (int((self.px + ts / 2) // ts), int((self.py + ts - 4) // ts))
+        goal_tile = (int((goal_px[0] + ts / 2) // ts), int((goal_px[1] + ts - 4) // ts))
+        if start_tile == goal_tile:
+            return [goal_px]
+        if game_map is None:
+            return [goal_px]
+
+        map_w = (game_map.width // ts) if hasattr(game_map, "width") else getattr(config, "MAP_W_TILES", 86)
+        map_h = (game_map.height // ts) if hasattr(game_map, "height") else getattr(config, "MAP_H_TILES", 48)
+
+        def is_blocked(cx: int, cy: int) -> bool:
+            if (cx, cy) == start_tile or (cx, cy) == goal_tile:
+                return False
+            tx = cx * ts + 9
+            if hasattr(game_map, "can_stand"):
+                return any(not game_map.can_stand(pygame.Rect(tx, cy * ts + oy, 14, 8)) for oy in (8, 15, 23))
+            if hasattr(game_map, "is_solid"):
+                return any(game_map.is_solid(pygame.Rect(tx, cy * ts + oy, 14, 8)) for oy in (8, 15, 23))
+            return False
+
+        res = astar(map_w, map_h, start_tile, goal_tile, is_blocked, track=False)
+        pts = res.path if (res and res.path) else ([res.best_effort] if (res and res.best_effort) else [])
+        if pts and pts[0] == start_tile:
+            pts = pts[1:]
+        return [(cx * ts, cy * ts) for (cx, cy) in pts]
+
+    def _move_toward(
+        self,
+        target_px: Tuple[float, float],
+        dt: float,
+        game_map: Any,
+        speed: float = 140.0,
+        repath_interval: float = 0.55,
+    ) -> float:
+        dist_goal = math.hypot(target_px[0] - self.px, target_px[1] - self.py)
+        if dist_goal <= 2.0:
+            self.anim_state = "idle"
+            return dist_goal
+
+        if self._repath_timer <= 0.0 or not self.current_path:
+            self.current_path = self._compute_astar_path(target_px, game_map)
+            self._repath_timer = repath_interval
+
+        steer = self.current_path[0] if self.current_path else target_px
+        dx = steer[0] - self.px
+        dy = steer[1] - self.py
+        d = math.hypot(dx, dy)
+        if d < 8.0 and self.current_path:
+            self.current_path.pop(0)
+            steer = self.current_path[0] if self.current_path else target_px
+            dx = steer[0] - self.px
+            dy = steer[1] - self.py
+            d = math.hypot(dx, dy)
+
+        if d > 1.0:
+            step = min(d, speed * dt)
+            vx = (dx / d) * step
+            vy = (dy / d) * step
+            if abs(dx) > 0.5:
+                self.facing = "right" if dx > 0 else "left"
+            self.anim_state = "walk"
+            if game_map is not None and hasattr(game_map, "move_and_slide"):
+                hb = self.feet_hitbox()
+                mx, my = game_map.move_and_slide(hb, vx, vy)
+                self._sync_from_hitbox(hb)
+                if abs(mx) + abs(my) < 0.05 and self.current_path:
+                    # Drop waypoint yang macet dan jadwalkan repath cepat
+                    self.current_path.pop(0)
+                    self._repath_timer = 0.1
+            else:
+                self.px += vx
+                self.py += vy
+                self.sort_y = self.py + config.TILE_SIZE
+        return math.hypot(target_px[0] - self.px, target_px[1] - self.py)
+
+    def _step_buy_item(self, dt: float, clock: Optional[Any], game_map: Any):
+        shop_pos = getattr(config, "NPC_LOCATIONS", getattr(config, "LOCATIONS", {})).get("shop", (1600.0, 944.0))
+        target = (float(shop_pos[0]) - 24.0, float(shop_pos[1]) + 28.0)
+        dist = self._move_toward(target, dt, game_map, speed=150.0, repath_interval=2.5)
+        if dist <= 36.0 or self._task_elapsed >= 20.0:
+            item_id = str(self.current_params.get("item_id", ""))
+            count = int(self.current_params.get("count", 1))
+            shop = getattr(self.world_state, "shop", None)
+            if shop is None:
+                self._finish_task(False, "Toko tidak tersedia.", clock)
+                return
+            ok, new_coins, msg = shop.buy_item(item_id, count, self.world_state.coins, self.world_state.inventory)
+            if ok:
+                self.world_state.coins = new_coins
+                self.items_bought += count
+                self._finish_task(True, f"Beli {count}x {item_id} berhasil!", clock)
+            else:
+                self._finish_task(False, msg, clock)
+
+    def _step_hunt_goblin(
+        self,
+        dt: float,
+        clock: Optional[Any],
+        game_map: Any,
+        goblins: Optional[List[Any]],
+        vfx_effects: Optional[List[Any]],
+    ):
+        gob = self._target_goblin
+        if gob is None or not getattr(gob, "alive", False) or getattr(gob, "state", "") == getattr(gob, "STATE_DEAD", "DEAD"):
+            gob = self._pick_goblin(goblins, self.current_params.get("target"))
+            self._target_goblin = gob
+        if gob is None:
+            self._finish_task(True, "Target goblin dikalahkan!", clock)
+            return
+
+        if self._task_elapsed >= 20.0:
+            self._finish_task(False, "Goblin terlalu jauh / waktu habis.", clock)
+            return
+
+        g_pos = (float(gob.x), float(gob.y))
+        dist = math.hypot(g_pos[0] - self.px, g_pos[1] - self.py)
+        if dist > 42.0:
+            self._move_toward(g_pos, dt, game_map, speed=130.0)
+            return
+
+        # Dalam jangkauan serang -> ayun pedang
+        self.facing = "right" if gob.x >= self.px else "left"
+        if self.attack_cooldown <= 0.0:
+            self.attack_swing_timer = 0.42
+            self.attack_cooldown = 0.55
+            self.anim_state = "attack"
+            dmg = max(1, int(getattr(ccfg, "PLAYER_ATTACK_DAMAGE", 2)))
+            gob.take_damage(dmg, (gob.x - self.px, gob.y - self.py))
+            if vfx_effects is not None:
+                vfx_effects.append(
+                    SlashArcEffect(
+                        gob.x + config.TILE_SIZE // 2,
+                        gob.y + config.TILE_SIZE // 2,
+                        direction=self.facing,
+                        duration=0.16,
+                        radius=24,
+                    )
+                )
+            if not gob.alive or gob.state == getattr(gob, "STATE_DEAD", "DEAD"):
+                self.goblins_defeated += 1
+                if self.world_state is not None:
+                    self.world_state.coins += 5
+                self._finish_task(True, f"{gob.name} dikalahkan (+5 koin)!", clock)
+
+    def _step_harvest_farm(self, dt: float, clock: Optional[Any], game_map: Any):
+        farm_pos = getattr(config, "NPC_LOCATIONS", getattr(config, "LOCATIONS", {})).get("farm", (1056.0, 768.0))
+        target = (float(farm_pos[0]), float(farm_pos[1]))
+        dist = self._move_toward(target, dt, game_map, speed=150.0, repath_interval=2.5)
+        if dist <= 40.0 or self._task_elapsed >= 20.0:
+            mode = self.current_params.get("mode", "harvest")
+            if mode == "harvest":
+                res = world_actions.harvest(self.world_state, plot_id=self._target_plot_id)
+                if not res.success:
+                    res = world_actions.harvest(self.world_state)
+            else:
+                res = world_actions.water(self.world_state, plot_id=self._target_plot_id)
+                if not res.success:
+                    res = world_actions.water(self.world_state)
+            self._finish_task(res.success, res.message, clock)
+
+    def update(
+        self,
+        dt: float,
+        clock: Optional[Any] = None,
+        hero: Any = None,
+        game_map: Any = None,
+        goblins: Optional[List[Any]] = None,
+        vfx_effects: Optional[List[Any]] = None,
+    ):
+        dt = min(float(dt), 0.1)
+        if hero is not None:
+            self.hero = hero
+        if goblins is not None:
+            self._last_goblins = goblins
+
+        self.anim_timer += dt
+        if self._repath_timer > 0.0:
+            self._repath_timer = max(0.0, self._repath_timer - dt)
+        if self.attack_cooldown > 0.0:
+            self.attack_cooldown = max(0.0, self.attack_cooldown - dt)
+        if self.attack_swing_timer > 0.0:
+            self.attack_swing_timer = max(0.0, self.attack_swing_timer - dt)
+            self.anim_state = "attack"
+        if self.expression_timer > 0.0:
+            self.expression_timer -= dt
+            if self.expression_timer <= 0.0:
+                self.expression = ExpressionIcon.IDLE
+        _npc_advance_speech(self, dt, clock=clock)
+
+        if self.status == "EXECUTING":
+            self._task_elapsed += dt
+            sk = self.current_skill
+            if sk == "buy_item":
+                self._step_buy_item(dt, clock, game_map)
+            elif sk == "hunt_goblin":
+                self._step_hunt_goblin(dt, clock, game_map, goblins, vfx_effects)
+            elif sk == "harvest_farm":
+                self._step_harvest_farm(dt, clock, game_map)
+            elif sk == "follow_player":
+                if self.hero is None:
+                    self._finish_task(True, "Siap mendampingi!", clock)
+                else:
+                    target = (float(self.hero.px) + 32.0, float(self.hero.py))
+                    dist = self._move_toward(target, dt, game_map, speed=130.0)
+                    if dist <= 40.0 or self._task_elapsed >= 8.0:
+                        self._finish_task(True, "Siap di samping pemain!", clock)
+            else:
+                self._finish_task(False, f"Skill '{sk}' tidak dikenal.", clock)
+            return
+
+        # Idle: ikuti hero pelan bila mode kawal aktif & hero menjauh cukup jauh di dunia game
+        if self.attack_swing_timer <= 0.0:
+            self.anim_state = "idle"
+        if self.follow_mode and self.hero is not None and game_map is not None:
+            dist_h = math.hypot(self.hero.px - self.px, self.hero.py - self.py)
+            if dist_h > 120.0:
+                self._move_toward((float(self.hero.px) + 32.0, float(self.hero.py)), dt, game_map, speed=110.0)
+
+    def draw(
+        self,
+        screen: Any,
+        render_cam: Tuple[int, int],
+        time: float = 0.0,
+        max_right: Optional[int] = None,
+        defer_speech: bool = False,
+        occupied_rects: Optional[List[Any]] = None,
+    ):
+        from hero_sprite import HeroSpriteManager
+
+        hsm = HeroSpriteManager.get_instance()
+        act = self.anim_state if self.anim_state in ("idle", "walk", "attack") else "idle"
+        frames = hsm.get_npc_world_frames(act, hair_style=self.hair_style, hair_color=COMPANION_HAIR_COLOR)
+        if not frames:
+            frames = hsm.get_npc_world_frames("idle", hair_style=self.hair_style, hair_color=COMPANION_HAIR_COLOR)
+        if not frames:
+            return
+
+        cam_x, cam_y = render_cam
+        if act == "attack":
+            prog = 1.0 - (self.attack_swing_timer / 0.42) if self.attack_swing_timer > 0 else 0.0
+            f_idx = min(len(frames) - 1, max(0, int(prog * len(frames))))
+        else:
+            f_idx = int((self.anim_timer or time) * 7.0) % len(frames)
+
+        frame_surf = frames[f_idx]
+        if self.facing == "left":
+            frame_surf = pygame.transform.flip(frame_surf, True, False)
+
+        px = int(self.px - cam_x)
+        py = int(self.py - cam_y)
+        ts = config.TILE_SIZE
+        screen.blit(_get_npc_shadow_surf(), (px + 2, py + ts - 12))
+        rect = frame_surf.get_rect(midbottom=(px + ts // 2, py + ts - 4))
+        screen.blit(frame_surf, rect)
+
+        draw_x = px - 24
+        draw_y = py - 42
+        name_surf = _get_npc_name_surf(self.name, COMPANION_NAME_COLOR)
+        name_rect = pygame.Rect(
+            draw_x + 24 - name_surf.get_width() // 2,
+            draw_y - 12,
+            name_surf.get_width(),
+            name_surf.get_height(),
+        )
+        if not (occupied_rects and any(name_rect.colliderect(r) for r in occupied_rects)):
+            screen.blit(name_surf, name_rect.topleft)
+
+        if getattr(self, "speech_text", None):
+            if not defer_speech:
+                draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, max_right=max_right)
+        elif getattr(self, "expression", None) and self.expression != "idle":
+            from asset_catalog import get_asset_catalog
+
+            cat = get_asset_catalog()
+            expr_surf = cat.get_image(f"UI/expression_{self.expression}.png")
+            if expr_surf is not None:
+                ex_rect = pygame.Rect(
+                    draw_x + 24 - expr_surf.get_width() // 2,
+                    draw_y - 28,
+                    expr_surf.get_width(),
+                    expr_surf.get_height(),
+                )
+                if not (occupied_rects and any(ex_rect.colliderect(r) for r in occupied_rects)):
+                    screen.blit(expr_surf, ex_rect.topleft)
+

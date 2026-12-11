@@ -37,15 +37,17 @@ class TestRunDemoAndSetupM3(unittest.TestCase):
             8765,
             env={"LLM_MODEL": "gemini-test"},
         )
-        self.assertEqual(len(cmds_llm), 2)
+        self.assertEqual(len(cmds_llm), 3)
         self.assertIn("agents/host.py", cmds_llm[0][1])
         self.assertIn("gemini-test", cmds_llm[0])
         self.assertIn("http://127.0.0.1:8765/miller", cmds_llm[1])
+        self.assertIn("http://127.0.0.1:8765/assistant", cmds_llm[2])
 
         cmds_scr = run_demo.build_host_commands(sys.executable, "scripted", 8766, env={})
-        self.assertEqual(len(cmds_scr), 2)
+        self.assertEqual(len(cmds_scr), 3)
         self.assertIn("agents/scripted_host.py", cmds_scr[0][1])
         self.assertIn("http://127.0.0.1:8766/farmer", cmds_scr[0])
+        self.assertIn("http://127.0.0.1:8766/assistant", cmds_scr[2])
 
     def test_03_setup_doc_exists_and_covers_sidang_checklist(self):
         setup_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "docs", "SETUP.md"))

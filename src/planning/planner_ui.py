@@ -1630,8 +1630,10 @@ class UnifiedPlannerPanel:
             c2_rect.size,
             bool(conn.get("farmer")),
             bool(conn.get("miller")),
+            bool(conn.get("assistant")),
             labels.get("farmer"),
             labels.get("miller"),
+            labels.get("assistant"),
             logs_sig,
             bool(text_input_active),
             chat_text,
@@ -1642,17 +1644,18 @@ class UnifiedPlannerPanel:
         def _paint_card2(s: pygame.Surface, lr: pygame.Rect):
             self._draw_white_card(s, lr, "2. AGEN & LOG", stripe_col=ink_navy)
 
-            # Baris status koneksi + lencana label agen (y=25..44)
+            # Baris status koneksi + lencana label 3 agen (y=25..44)
             bx = 12
-            pill_w = (lr.w - 30) // 2
-            for idx_r, (role_k, short_n) in enumerate((("farmer", "Tani"), ("miller", "Kang"))):
-                px_r = bx + idx_r * (pill_w + 6)
+            gap = 5
+            pill_w = (lr.w - 24 - 2 * gap) // 3
+            for idx_r, (role_k, short_n) in enumerate((("farmer", "Tani"), ("miller", "Kang"), ("assistant", "Asisten"))):
+                px_r = bx + idx_r * (pill_w + gap)
                 pr = pygame.Rect(px_r, 26, pill_w, 18)
                 is_on = bool(conn.get(role_k))
                 lbl = labels.get(role_k)
                 if not is_on:
                     bg_p, bd_p, dot_c, txt_c = theme.CANVAS_BG, theme.BORDER_SLATE, (148, 163, 184), ink_sub
-                    badge_s = f"{short_n}: tidak terhubung"
+                    badge_s = f"{short_n}: off"
                 elif lbl:
                     bg_p = theme.TINT_MINT if lbl == "SKRIP" else theme.TINT_BLUE
                     bd_p = ink_green if lbl == "SKRIP" else ink_navy
@@ -1693,7 +1696,12 @@ class UnifiedPlannerPanel:
                         continue
 
                     r_name = entry.get("role", "")
-                    short_r = "Tani" if r_name == "farmer" else ("Kang" if r_name == "miller" else ("Pemain" if r_name == "player" else str(r_name)))
+                    short_r = {
+                        "farmer": "Tani",
+                        "miller": "Kang",
+                        "assistant": "Asisten",
+                        "player": "Pemain",
+                    }.get(r_name, str(r_name))
                     tool_nm = str(entry.get("tool", ""))
                     src = entry.get("source", "agent")
                     src_tag = f" [{src}]" if src in ("fallback", "auto") else ""
@@ -1746,7 +1754,7 @@ class UnifiedPlannerPanel:
             else:
                 pygame.draw.rect(s, theme.CANVAS_BG, box_r, border_radius=4)
                 pygame.draw.rect(s, theme.BORDER_SLATE, box_r, 1, border_radius=4)
-                ph = chat_text if chat_text else "Enter: chat (@tani @kang @semua)"
+                ph = chat_text if chat_text else "Enter: chat (@tani @kang @asisten)"
                 ph_fit = self._fit_text(self.font_tab4_label, ph, box_r.w - 12)
                 s.blit(self._render_cached(self.font_tab4_label, ph_fit, ink_dark if chat_text else ink_sub), (box_r.x + 6, box_r.y + 4))
 

@@ -28,7 +28,7 @@
 ## Tab 4 LLM/MAS (`--mcp-bridge` / `--mcp-server`)
 - `1`: Mulai Kontrak Pasokan Desa (`contract.start()`) saat state `IDLE` / `COMPLETE` (diabaikan saat `RUNNING` dengan pesan `"tekan 0 untuk reset"`).
 - `0`: Reset seluruh state kontrak (`contract.reset_all()`).
-- `Enter` (atau klik kotak chat): Masuk mode ketik chat `PEMAIN` (`@tani`, `@kang`, `@semua`, atau tanpa awalan = semua).
+- `Enter` (atau klik kotak chat): Masuk mode ketik chat `PEMAIN` (`@tani`, `@kang`, `@asisten` / `@rekan`, `@semua`, atau tanpa awalan = semua; `@asisten` dapat diperintah kapan saja termasuk sebelum menekan `[1]`).
   - Saat mengetik (`game.text_input_active == True`):
     - `Enter`: Kirim isi chat ke `contract.player_say(...)` dan keluar mode ketik.
     - `Esc` / `F12`: Batalkan mode ketik (`F12` juga menutup panel).

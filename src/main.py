@@ -246,6 +246,7 @@ class Game:
         from planning.autopilot import AutopilotController
         from planning.planner_ui import ExpeditionPlanPanel, HTNPlanPanel, UnifiedPlannerPanel
         from planning.htn import parse_htn_file, HTNNPCAgent, ShopkeeperNPC, WorldClock
+        from planning.companion import CompanionNPC
         from multiagent.coordinator import VillageMASManager
 
         self.autopilot_controller = AutopilotController(self.world_state, hero=self.hero, game_map=self.game_map, game=self)
@@ -256,11 +257,20 @@ class Game:
         self.htn_domain = parse_htn_file("data/planning/npc.htn")
         self.world_clock = WorldClock()
 
-        # Inisialisasi 3 NPC Desa Sunnyside: Petani (curly), Penggiling (mop), & Penjaga Toko (bowl)
+        # Inisialisasi NPC Desa Sunnyside: Petani, Penggiling, Penjaga Toko, & Asisten Pemain
         self.farmer_npc = HTNNPCAgent("Pak Tani", "farmer", "farm", self.htn_domain, self.world_state, hair_style="curly")
         self.miller_npc = HTNNPCAgent("Kang Penggiling", "miller", "windmill", self.htn_domain, self.world_state, hair_style="mop")
         self.shopkeeper_npc = ShopkeeperNPC("Penjaga Toko", pos=getattr(config, "INTERACT_SHOP_POS", (1600, 944)), hair_style="bowlhair")
-        self.npcs = [self.farmer_npc, self.miller_npc, self.shopkeeper_npc]
+        self.assistant_npc = CompanionNPC(
+            "Asisten",
+            hero=self.hero,
+            world_state=self.world_state,
+            hair_style="shorthair",
+            on_log=self.log,
+            goblins=self.goblins,
+        )
+        self.assistant_npc.ensure_walkable(self.game_map)
+        self.npcs = [self.farmer_npc, self.miller_npc, self.shopkeeper_npc, self.assistant_npc]
 
         # ---- Sistem LLM Agent & Multi-Agent (Materi 10 & 11) ----
         self.mas_manager = VillageMASManager(
@@ -286,6 +296,7 @@ class Game:
                 self.world_state,
                 self.world_clock,
                 on_log=self.log,
+                assistant_npc=self.assistant_npc,
             )
             self.mcp_bridge = MCPBridge(self.contract)
             set_active_bridge(self.mcp_bridge)
@@ -1651,7 +1662,17 @@ class Game:
             self.world_clock.update(dt)
         if hasattr(self, "npcs") and self.npcs:
             for npc in self.npcs:
-                npc.update(dt, clock=self.world_clock, hero=self.hero, game_map=self.game_map)
+                if getattr(npc, "role", None) == "assistant":
+                    npc.update(
+                        dt,
+                        clock=self.world_clock,
+                        hero=self.hero,
+                        game_map=self.game_map,
+                        goblins=self.goblins,
+                        vfx_effects=self.vfx_effects,
+                    )
+                else:
+                    npc.update(dt, clock=self.world_clock, hero=self.hero, game_map=self.game_map)
         if getattr(self, "enable_mcp_bridge", False) and getattr(self, "mcp_bridge", None) is not None:
             self.mcp_bridge.step(dt)
         elif hasattr(self, "mas_manager") and self.mas_manager:
@@ -3782,7 +3803,7 @@ def main(argv=None):
         mcp_port = int(os.environ.get("MCP_PORT", "8765"))
         mcp_srv = MCPGameServer(game.mcp_bridge, host="127.0.0.1", port=mcp_port).start()
         game.mcp_server = mcp_srv
-        game.log(f"[MCP SERVER] Aktif di http://127.0.0.1:{mcp_srv.port} (/farmer, /miller)", config.CYAN)
+        game.log(f"[MCP SERVER] Aktif di http://127.0.0.1:{mcp_srv.port} (/farmer, /miller, /assistant)", config.CYAN)
 
     clock = pygame.time.Clock()
 

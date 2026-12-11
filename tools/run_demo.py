@@ -73,10 +73,10 @@ def build_host_commands(
     port: int,
     env: Optional[Mapping[str, str]] = None,
 ) -> List[List[str]]:
-    """Bangun perintah CLI untuk subproses host `farmer` dan `miller`."""
+    """Bangun perintah CLI untuk subproses host `farmer`, `miller`, dan `assistant`."""
     env_map = env if env is not None else os.environ
     cmds: List[List[str]] = []
-    for role in ("farmer", "miller"):
+    for role in ("farmer", "miller", "assistant"):
         url = f"http://127.0.0.1:{port}/{role}"
         if provider == "llm":
             label = str(env_map.get("LLM_MODEL", "")).strip() or "LLM"

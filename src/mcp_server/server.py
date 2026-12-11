@@ -3,9 +3,10 @@ src/mcp_server/server.py - Server MCP nyata (mcp==2.3.0) di atas StreamableHTTP 
 
 Hanya berkas ini (paket src/mcp_server) yang mengimpor `mcp`.
 Menjalankan daemon thread dengan event loop uvicorn sendiri di 127.0.0.1:MCP_PORT (default 8765)
-dan mengekspos dua endpoint terisolasi per peran:
+dan mengekspos endpoint terisolasi per peran:
   - /farmer
   - /miller
+  - /assistant
 Penjaga Toko tetap berbasis aturan di ContractManager dan tidak memiliki endpoint MCP.
 """
 
@@ -64,12 +65,97 @@ _ERROR_HINTS: Dict[str, str] = {
 
 
 def build_role_tool_schemas(role: str) -> List[Dict[str, Any]]:
-    """Bangun daftar persis 4 definisi schema MCP untuk peran `farmer` atau `miller`."""
+    """Bangun definisi schema MCP terisolasi per peran (`farmer`, `miller`, atau `assistant`)."""
     skills = list(ROLE_SKILLS.get(role, ()))
-    other_name = ROLE_DISPLAY_NAMES["miller"] if role == "farmer" else ROLE_DISPLAY_NAMES["farmer"]
-    recipient_enum = [other_name, "Penjaga Toko", "ALL", "PEMAIN"]
     max_words = int(BRIDGE_CONFIG["REASON_MAX_WORDS"])
     max_chars = int(BRIDGE_CONFIG["MSG_MAX_CHARS"])
+
+    if role == "assistant":
+        return [
+            {
+                "name": "get_state",
+                "description": (
+                    "Baca snapshot state terkini asisten (self.status, last_task_result, world.coins, "
+                    "world.inventory, world.shop_catalog, world.alive_goblins, player_orders, messages)."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "run_skill",
+                "description": (
+                    "Jalankan aksi fisik asisten untuk membantu PEMAIN: follow_player (kawal hero), "
+                    "buy_item (beli item dari world.shop_catalog ke inventori), hunt_goblin (kejar & "
+                    "lawan goblin), atau harvest_farm (panen/siram ladang)."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "reason": {
+                            "type": "string",
+                            "description": f"Alasan singkat keputusan (wajib, maks {max_words} kata).",
+                        },
+                        "name": {
+                            "type": "string",
+                            "enum": skills,
+                            "description": "Skill asisten sah.",
+                        },
+                        "item_id": {
+                            "type": "string",
+                            "description": "Wajib jika name='buy_item': ID item dari world.shop_catalog (mis. 'Potion Ekstra', 'Belati Cepat', 'Besi', 'seeds_radish').",
+                        },
+                        "count": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 5,
+                            "description": "Opsional jumlah beli untuk buy_item (default 1).",
+                        },
+                        "target": {
+                            "type": "string",
+                            "enum": ["nearest", "elite"],
+                            "description": "Opsional preferensi target untuk hunt_goblin.",
+                        },
+                    },
+                    "required": ["reason", "name"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "post_message",
+                "description": "Laporkan hasil atau status tugas ke PEMAIN atau kirim info ke warga desa.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "reason": {
+                            "type": "string",
+                            "description": f"Alasan singkat mengirim pesan (wajib, maks {max_words} kata).",
+                        },
+                        "to": {
+                            "type": "string",
+                            "enum": ["PEMAIN", "Pak Tani", "Kang Penggiling", "Penjaga Toko", "ALL"],
+                            "description": "Tujuan pesan (utamakan PEMAIN saat melaporkan hasil perintah).",
+                        },
+                        "content": {
+                            "type": "string",
+                            "maxLength": max_chars,
+                            "description": f"Isi laporan singkat (maks {max_chars} karakter).",
+                        },
+                        "reply_to": {
+                            "type": "integer",
+                            "description": "Opsional ID perintah PEMAIN yang dibalas.",
+                        },
+                    },
+                    "required": ["reason", "to", "content"],
+                    "additionalProperties": False,
+                },
+            },
+        ]
+
+    other_name = ROLE_DISPLAY_NAMES["miller"] if role == "farmer" else ROLE_DISPLAY_NAMES["farmer"]
+    recipient_enum = [other_name, "Penjaga Toko", "ALL", "PEMAIN"]
 
     return [
         {
@@ -317,6 +403,7 @@ class MCPGameServer:
 
         self.farmer_server = _create_role_lowlevel_server("farmer", bridge, self._limiter)
         self.miller_server = _create_role_lowlevel_server("miller", bridge, self._limiter)
+        self.assistant_server = _create_role_lowlevel_server("assistant", bridge, self._limiter)
 
         sec_settings = TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
@@ -335,6 +422,12 @@ class MCPGameServer:
             stateless=False,
             security_settings=sec_settings,
         )
+        self._sm_assistant = StreamableHTTPSessionManager(
+            app=self.assistant_server,
+            json_response=True,
+            stateless=False,
+            security_settings=sec_settings,
+        )
         self.app = self._build_asgi_app()
 
         self._uvicorn_server: Optional[uvicorn.Server] = None
@@ -349,18 +442,20 @@ class MCPGameServer:
             async with AsyncExitStack() as stack:
                 await stack.enter_async_context(self._sm_farmer.run())
                 await stack.enter_async_context(self._sm_miller.run())
+                await stack.enter_async_context(self._sm_assistant.run())
                 yield
 
         return Starlette(
             routes=[
                 Route("/farmer", endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(self._sm_farmer), "farmer", self.bridge)),
                 Route("/miller", endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(self._sm_miller), "miller", self.bridge)),
+                Route("/assistant", endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(self._sm_assistant), "assistant", self.bridge)),
             ],
             lifespan=lifespan,
         )
 
     def endpoint_url(self, role: str) -> str:
-        if role not in ("farmer", "miller"):
+        if role not in ("farmer", "miller", "assistant"):
             raise ValueError(f"Tidak ada endpoint untuk peran '{role}'.")
         return f"http://{self.host}:{self.port}/{role}"
 

@@ -124,6 +124,13 @@ def should_skip_llm_call(
     my_task = kontrak.get("my_task") or {}
 
     skill_running = (self_info.get("status") == "EXECUTING")
+    if self_info.get("role") == "assistant":
+        if skill_running and not seq_changed:
+            return True, "skill_running_no_new_seq"
+        if not has_new_msg_or_order:
+            return True, "assistant_idle_no_new_order"
+        return False, ""
+
     stance_committed = bool(pg.get("my_committed"))
     task_open_idle = (not skill_running and my_task.get("status") in ("OPEN", "ESCALATED"))
 
@@ -408,19 +415,27 @@ class AgentHostRunner:
                 seq = snap.get("seq")
                 msgs_list = snap.get("messages") or []
                 orders_list = snap.get("player_orders") or []
+                last_res = (snap.get("self") or {}).get("last_task_result")
                 newest_msg_key = (msgs_list[-1].get("t_sim"), msgs_list[-1].get("content")) if msgs_list else None
                 newest_order_id = orders_list[-1].get("id") if orders_list else None
+                last_res_key = (
+                    (last_res.get("t_sim"), last_res.get("skill"), last_res.get("ok"), last_res.get("message"))
+                    if isinstance(last_res, dict)
+                    else None
+                )
 
                 seq_changed = (self._last_seen_seq is None or seq != self._last_seen_seq)
+                last_res_changed = (last_res_key is not None and last_res_key != getattr(self, "_last_seen_task_key", None))
                 has_new_msg_or_order = (
                     (newest_msg_key is not None and newest_msg_key != self._last_seen_msg_key)
                     or (newest_order_id is not None and newest_order_id != self._last_seen_order_id)
+                    or (self.role == "assistant" and last_res_changed)
                 )
 
                 now = time.monotonic()
                 elapsed_since_cycle = now - self._last_cycle_wall
                 due_seq = seq_changed and (elapsed_since_cycle >= self.min_seq_cooldown_sec or self._last_cycle_wall == 0.0)
-                due_heartbeat = elapsed_since_cycle >= self.heartbeat_sec
+                due_heartbeat = (self.role != "assistant") and (elapsed_since_cycle >= self.heartbeat_sec)
 
                 if not (due_seq or due_heartbeat):
                     await asyncio.sleep(self.poll_interval_sec)
@@ -431,6 +446,7 @@ class AgentHostRunner:
                     self._last_seen_seq = seq
                     self._last_seen_msg_key = newest_msg_key
                     self._last_seen_order_id = newest_order_id
+                    self._last_seen_task_key = last_res_key
                     if due_heartbeat:
                         self._last_cycle_wall = now
                     await asyncio.sleep(self.poll_interval_sec)
@@ -439,14 +455,15 @@ class AgentHostRunner:
                 self._last_seen_seq = seq
                 self._last_seen_msg_key = newest_msg_key
                 self._last_seen_order_id = newest_order_id
+                self._last_seen_task_key = last_res_key
                 self._last_cycle_wall = now
 
                 await self._run_one_cycle(adapter, snap, stop_event=stop_event)
 
 
 def run_host_cli(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Host agen LLM MCP untuk Pak Tani / Kang Penggiling")
-    parser.add_argument("--role", required=True, choices=("farmer", "miller"))
+    parser = argparse.ArgumentParser(description="Host agen LLM MCP untuk Pak Tani / Kang Penggiling / Asisten")
+    parser.add_argument("--role", required=True, choices=("farmer", "miller", "assistant"))
     parser.add_argument("--url", required=True, help="Endpoint StreamableHTTP MCP (mis. http://127.0.0.1:8765/farmer)")
     parser.add_argument("--label", default="", help="Label deklaratif X-Agent-Label (default: nilai LLM_MODEL)")
     args = parser.parse_args(argv)
