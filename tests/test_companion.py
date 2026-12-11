@@ -118,6 +118,27 @@ class TestCompanionNPC(unittest.TestCase):
         self.assertEqual(npc.status, "IDLE")
         self.assertTrue(ws.inventory.has_item("radish", 1))
 
+    def test_05_real_map_skips_unreachable_goblin_and_hunts_reachable(self):
+        with tempfile.TemporaryDirectory() as td:
+            g = Game(
+                create_display(False),
+                AssetManager(),
+                seed=42,
+                collision_override_path=os.path.join(td, "col.json"),
+                enable_mcp_bridge=True,
+            )
+            start_coins = g.world_state.coins
+            ok, msg = g.assistant_npc.set_goal("hunt_goblin", g.world_clock, {"target": "nearest"})
+            self.assertTrue(ok, msg)
+            for _ in range(360):
+                g.update(0.05)
+                if g.assistant_npc.status == "IDLE":
+                    break
+            self.assertEqual(g.assistant_npc.status, "IDLE")
+            self.assertEqual(g.assistant_npc.goblins_defeated, 1)
+            self.assertGreater(g.world_state.coins, start_coins)
+            self.assertTrue(g.assistant_npc.last_task_result.get("ok"))
+
     def test_03_player_say_asisten_works_even_when_contract_idle(self):
         ws = WorldState(seed=42, starting_coins=50)
         clock = WorldClock()

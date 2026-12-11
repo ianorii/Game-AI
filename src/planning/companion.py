@@ -105,6 +105,7 @@ class CompanionNPC:
         pos: Optional[Tuple[float, float]] = None,
         on_log: Optional[Callable[[str, tuple], None]] = None,
         goblins: Optional[List[Any]] = None,
+        game_map: Any = None,
     ):
         self.name = name
         self.role = "assistant"
@@ -113,6 +114,7 @@ class CompanionNPC:
         self.hair_style = hair_style
         self.on_log = on_log
         self._last_goblins: Optional[List[Any]] = goblins
+        self._last_game_map: Any = game_map
 
         if pos is not None:
             sx, sy = float(pos[0]), float(pos[1])
@@ -292,7 +294,11 @@ class CompanionNPC:
             return True, f"Asisten berangkat membeli {count}x {resolved}."
 
         if skill_name == "hunt_goblin":
-            gob = self._pick_goblin(getattr(self, "_last_goblins", None), payload.get("target"))
+            gob = self._pick_goblin(
+                getattr(self, "_last_goblins", None),
+                payload.get("target"),
+                game_map=getattr(self, "_last_game_map", None),
+            )
             if gob is None:
                 return False, "Tidak ada goblin hidup di peta."
             self.status = "EXECUTING"
@@ -328,7 +334,12 @@ class CompanionNPC:
 
         return False, f"Skill asisten '{skill_name}' tidak dikenal."
 
-    def _pick_goblin(self, goblins: Optional[List[Any]], target_pref: Optional[str] = None) -> Any:
+    def _pick_goblin(
+        self,
+        goblins: Optional[List[Any]],
+        target_pref: Optional[str] = None,
+        game_map: Any = None,
+    ) -> Any:
         alive_gobs = [g for g in (goblins or ()) if getattr(g, "alive", False) and getattr(g, "state", "") != getattr(g, "STATE_DEAD", "DEAD")]
         if not alive_gobs:
             return None
@@ -336,7 +347,31 @@ class CompanionNPC:
             elites = [g for g in alive_gobs if getattr(g, "is_elite", False)]
             if elites:
                 alive_gobs = elites
-        return min(alive_gobs, key=lambda g: math.hypot(g.x - self.px, g.y - self.py))
+        ordered = sorted(alive_gobs, key=lambda g: math.hypot(g.x - self.px, g.y - self.py))
+        if game_map is not None and hasattr(game_map, "can_stand"):
+            for cand in ordered:
+                if self._has_astar_route((float(cand.x), float(cand.y)), game_map):
+                    return cand
+        return ordered[0]
+
+    def _has_astar_route(self, goal_px: Tuple[float, float], game_map: Any) -> bool:
+        """Periksa apakah goal benar-benar terjangkau oleh A* di walkable mask."""
+        ts = config.TILE_SIZE
+        start_tile = (int((self.px + ts / 2) // ts), int((self.py + ts - 4) // ts))
+        goal_tile = (int((goal_px[0] + ts / 2) // ts), int((goal_px[1] + ts - 4) // ts))
+        if start_tile == goal_tile:
+            return True
+        map_w = (game_map.width // ts) if hasattr(game_map, "width") else getattr(config, "MAP_W_TILES", 86)
+        map_h = (game_map.height // ts) if hasattr(game_map, "height") else getattr(config, "MAP_H_TILES", 48)
+
+        def is_blocked(cx: int, cy: int) -> bool:
+            if (cx, cy) == start_tile or (cx, cy) == goal_tile:
+                return False
+            tx = cx * ts + 9
+            return any(not game_map.can_stand(pygame.Rect(tx, cy * ts + oy, 14, 8)) for oy in (8, 15, 23))
+
+        res = astar(map_w, map_h, start_tile, goal_tile, is_blocked, track=False)
+        return bool(res and res.found)
 
     def _compute_astar_path(self, goal_px: Tuple[float, float], game_map: Any) -> List[Tuple[float, float]]:
         ts = config.TILE_SIZE
@@ -444,20 +479,20 @@ class CompanionNPC:
     ):
         gob = self._target_goblin
         if gob is None or not getattr(gob, "alive", False) or getattr(gob, "state", "") == getattr(gob, "STATE_DEAD", "DEAD"):
-            gob = self._pick_goblin(goblins, self.current_params.get("target"))
+            gob = self._pick_goblin(goblins, self.current_params.get("target"), game_map=game_map)
             self._target_goblin = gob
         if gob is None:
             self._finish_task(True, "Target goblin dikalahkan!", clock)
             return
 
-        if self._task_elapsed >= 20.0:
+        if self._task_elapsed >= 25.0:
             self._finish_task(False, "Goblin terlalu jauh / waktu habis.", clock)
             return
 
         g_pos = (float(gob.x), float(gob.y))
         dist = math.hypot(g_pos[0] - self.px, g_pos[1] - self.py)
         if dist > 42.0:
-            self._move_toward(g_pos, dt, game_map, speed=130.0)
+            self._move_toward(g_pos, dt, game_map, speed=155.0, repath_interval=0.8)
             return
 
         # Dalam jangkauan serang -> ayun pedang
@@ -514,6 +549,8 @@ class CompanionNPC:
             self.hero = hero
         if goblins is not None:
             self._last_goblins = goblins
+        if game_map is not None:
+            self._last_game_map = game_map
 
         self.anim_timer += dt
         if self._repath_timer > 0.0:

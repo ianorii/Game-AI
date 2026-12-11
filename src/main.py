@@ -268,6 +268,7 @@ class Game:
             hair_style="shorthair",
             on_log=self.log,
             goblins=self.goblins,
+            game_map=self.game_map,
         )
         self.assistant_npc.ensure_walkable(self.game_map)
         self.npcs = [self.farmer_npc, self.miller_npc, self.shopkeeper_npc, self.assistant_npc]

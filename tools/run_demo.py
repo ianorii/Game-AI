@@ -25,13 +25,22 @@ from typing import List, Mapping, Optional, Tuple
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
+def _is_placeholder_key(val: str) -> bool:
+    clean = str(val or "").strip().lower()
+    if not clean:
+        return True
+    placeholders = ("isi_api_key", "your_api_key", "<api_key>", "changeme", "xxx")
+    return any(clean.startswith(p) or clean == p for p in placeholders)
+
+
 def resolve_provider(requested: str, env: Optional[Mapping[str, str]] = None) -> Tuple[str, str]:
     """
     Tentukan provider aktual ('llm' atau 'scripted') beserta pesan penjelas.
     Menaikkan ValueError bila `--provider llm` dipilih tetapi env belum lengkap.
     """
     env_map = env if env is not None else os.environ
-    has_key = bool(str(env_map.get("LLM_API_KEY", "")).strip())
+    raw_key = str(env_map.get("LLM_API_KEY", "")).strip()
+    has_key = bool(raw_key) and not _is_placeholder_key(raw_key)
     has_url = bool(str(env_map.get("LLM_OPENAI_URL", "")).strip())
     has_model = bool(str(env_map.get("LLM_MODEL", "")).strip())
     missing = [

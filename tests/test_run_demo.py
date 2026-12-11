@@ -30,6 +30,12 @@ class TestRunDemoAndSetupM3(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_demo.resolve_provider("llm", env={"LLM_OPENAI_URL": "http://x"})
 
+        with self.assertRaises(ValueError):
+            run_demo.resolve_provider(
+                "llm",
+                env={"LLM_OPENAI_URL": "http://x", "LLM_API_KEY": "ISI_API_KEY_KAMU", "LLM_MODEL": "m"},
+            )
+
     def test_02_build_host_commands_for_llm_and_scripted(self):
         cmds_llm = run_demo.build_host_commands(
             sys.executable,

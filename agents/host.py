@@ -284,6 +284,27 @@ class AgentHostRunner:
                         }, ensure_ascii=False)
                         messages.append({"role": "tool", "tool_call_id": tc_id, "content": err_json})
                     continue
+                if res.error_class == "auth":
+                    if not getattr(self, "_auth_notice_sent", False):
+                        self._auth_notice_sent = True
+                        print(f"[HOST AUTH ERROR:{self.role}] API key ditolak endpoint LLM (HTTP {res.http_status}).", file=sys.stderr)
+                        orders = state_snap.get("player_orders") or []
+                        if self.role == "assistant" and orders:
+                            oid = orders[-1].get("id")
+                            try:
+                                await adapter.call_tool_text(
+                                    "post_message",
+                                    {
+                                        "reason": "Melaporkan galat API key ke pemain.",
+                                        "to": "PEMAIN",
+                                        "content": "LLM gagal (API key tidak valid). Cek LLM_API_KEY atau pakai --provider scripted.",
+                                        **({"reply_to": int(oid)} if oid is not None else {}),
+                                    },
+                                )
+                            except Exception:
+                                pass
+                    await asyncio.sleep(5.0)
+                    return
                 # Tidak retry saat timeout; backoff 2/4/8s (maks 20s) untuk error lain
                 if res.error_class == "timeout":
                     self._consecutive_llm_errs = 0
@@ -405,12 +426,13 @@ class AgentHostRunner:
                 snap = raw_res.get("result") or {}
                 kontrak = snap.get("kontrak") or {}
                 c_state = kontrak.get("state")
-                if c_state == "COMPLETE":
-                    self.logger.log({"event": "contract_complete", "cycles": self.cycles_run})
-                    break
-                if c_state != "RUNNING" or kontrak.get("phase") != "BATCH_ACTIVE":
-                    await asyncio.sleep(self.poll_interval_sec)
-                    continue
+                if self.role != "assistant":
+                    if c_state == "COMPLETE":
+                        self.logger.log({"event": "contract_complete", "cycles": self.cycles_run})
+                        break
+                    if c_state != "RUNNING" or kontrak.get("phase") != "BATCH_ACTIVE":
+                        await asyncio.sleep(self.poll_interval_sec)
+                        continue
 
                 seq = snap.get("seq")
                 msgs_list = snap.get("messages") or []

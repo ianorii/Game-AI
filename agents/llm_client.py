@@ -100,9 +100,13 @@ def load_llm_config_from_env(timeout_sec: float = DEFAULT_TIMEOUT_SEC) -> LLMCon
     )
 
 
-def _classify_http_status(status_code: int) -> str:
+def _classify_http_status(status_code: int, body_text: str = "") -> str:
     if status_code in (401, 403):
         return "auth"
+    if status_code == 400:
+        low = str(body_text or "").lower()
+        if "api key" in low or "api_key" in low:
+            return "auth"
     if status_code == 429:
         return "rate_limit"
     return "http"
@@ -190,7 +194,7 @@ class OpenAICompatClient:
                 tool_calls=[],
                 usage={},
                 latency_ms=lat,
-                error_class=_classify_http_status(resp.status_code),
+                error_class=_classify_http_status(resp.status_code, resp.text),
                 error_detail=sanitize_secret(resp.text, self.cfg.api_key),
             )
 
