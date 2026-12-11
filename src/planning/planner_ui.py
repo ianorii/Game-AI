@@ -1605,10 +1605,10 @@ class UnifiedPlannerPanel:
                     bd_p = ink_green if lbl == "SKRIP" else ink_navy
                     dot_c = (22, 163, 74)
                     txt_c = ink_green if lbl == "SKRIP" else ink_navy
-                    badge_s = f"{short_n} ● {lbl}"
+                    badge_s = f"{short_n}: {lbl}"
                 else:
                     bg_p, bd_p, dot_c, txt_c = theme.TINT_AMBER, (180, 130, 30), (22, 163, 74), ink_amber
-                    badge_s = f"{short_n} ● ?"
+                    badge_s = f"{short_n}: ?"
                 pygame.draw.rect(s, bg_p, pr, border_radius=4)
                 pygame.draw.rect(s, bd_p, pr, 1, border_radius=4)
                 pygame.draw.circle(s, dot_c, (pr.x + 8, pr.centery), 3)

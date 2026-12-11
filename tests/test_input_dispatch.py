@@ -27,6 +27,11 @@ def key_event(key, mod=0):
     return pygame.event.Event(pygame.KEYDOWN, {"key": key, "mod": mod, "unicode": ""})
 
 
+def text_event(txt: str) -> pygame.event.Event:
+    """Bentuk event TEXTINPUT pygame nyata."""
+    return pygame.event.Event(pygame.TEXTINPUT, {"text": txt})
+
+
 class TestInputDispatch(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -58,6 +63,8 @@ class TestInputDispatch(unittest.TestCase):
         g.debug_show_spawns = False
         for k in g.overlay.flags:
             g.overlay.flags[k] = False
+        g._set_text_input_active(False)
+        g._tab4_chat_text = ""
         g.collision_editor.mode = config.EDITOR_MODE_OFF
         g.collision_editor.dirty = False
         g.prep_ui.show_f4_modal = False
@@ -162,35 +169,32 @@ class TestInputDispatch(unittest.TestCase):
         self.assertTrue(all(g.overlay.flags.values()), "Shift+F12 harus memicu DebugOverlay.toggle_all")
 
     def test_07_tab4_keys_consume_and_r_does_not_reset_game(self):
+        # 1. Tanpa --mcp-bridge: tombol 1 tidak melakukan apa pun, 2..5/R/C dikonsumsi & R tidak reset game
         g = self.game
         g.unified_panel.visible = True
         g.unified_panel.active_tab = 4
-        with patch.object(g, "reset") as mock_reset, \
-             patch.object(g.mas_manager, "start_replay") as mock_replay, \
-             patch.object(g.mas_manager, "start_festival_scenario") as mock_fest, \
-             patch.object(g.mas_manager, "start_price_war_scenario") as mock_pd, \
-             patch.object(g.mas_manager, "trigger_injection_demo") as mock_inj, \
-             patch.object(g.mas_manager, "toggle_provider_mode") as mock_prov, \
-             patch.object(g.mas_manager, "cycle_selected_agent") as mock_cycle, \
-             patch.object(g.mas_manager, "reset_all") as mock_reset_all:
-            g.handle_event(key_event(pygame.K_r, 0))
-            self.assertEqual(mock_replay.call_count, 1, "R di Tab 4 harus memanggil start_replay")
+        with patch.object(g, "reset") as mock_reset:
+            for k in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_r, pygame.K_c, pygame.K_0):
+                g.handle_event(key_event(k, 0))
             self.assertEqual(mock_reset.call_count, 0, "R di Tab 4 TIDAK boleh me-reset game")
-
-            g.handle_event(key_event(pygame.K_2, 0))
-            g.handle_event(key_event(pygame.K_3, 0))
-            g.handle_event(key_event(pygame.K_1, 0))
-            g.handle_event(key_event(pygame.K_4, 0))
-            g.handle_event(key_event(pygame.K_c, 0))
-            g.handle_event(key_event(pygame.K_0, 0))
-
-            self.assertEqual(mock_fest.call_count, 1)
-            self.assertEqual(mock_pd.call_count, 1)
-            self.assertEqual(mock_inj.call_count, 1)
-            self.assertEqual(mock_prov.call_count, 1)
-            self.assertEqual(mock_cycle.call_count, 1)
-            self.assertEqual(mock_reset_all.call_count, 1)
             self.assertEqual(g.selected_kind, "fire_trap", "Tombol 1/2/3 Tab 4 tidak boleh bocor ke TOOL_KEYS")
+
+        # 2. Dengan --mcp-bridge: 1 mulai kontrak (diabaikan jika RUNNING), 0 reset_all, 2..5/R/C dikonsumsi
+        g_mcp = Game(self.screen, self.assets, seed=42, collision_override_path=self.iso_overrides, enable_mcp_bridge=True)
+        g_mcp.unified_panel.visible = True
+        g_mcp.unified_panel.active_tab = 4
+        with patch.object(g_mcp, "reset") as mock_reset_2:
+            g_mcp.handle_event(key_event(pygame.K_1, 0))
+            self.assertEqual(g_mcp.contract.state, "RUNNING")
+            # Tekan 1 saat RUNNING -> diabaikan + pesan "tekan 0 untuk reset"
+            g_mcp.handle_event(key_event(pygame.K_1, 0))
+            self.assertEqual(g_mcp._tab4_chat_feedback, "tekan 0 untuk reset")
+            for k in (pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_r, pygame.K_c):
+                g_mcp.handle_event(key_event(k, 0))
+            self.assertEqual(mock_reset_2.call_count, 0)
+            self.assertEqual(g_mcp.selected_kind, "fire_trap")
+            g_mcp.handle_event(key_event(pygame.K_0, 0))
+            self.assertEqual(g_mcp.contract.state, "IDLE")
 
     def test_08_r_in_explore_resets_when_tab4_closed(self):
         g = self.game
@@ -301,8 +305,7 @@ class TestInputDispatch(unittest.TestCase):
         self.assertTrue(g.overlay.flags["csp"])
 
     def test_14_tab4_key1_never_triggers_cast_buff(self):
-        g = self.game
-        g.reset(42)
+        g = Game(self.screen, self.assets, seed=42, collision_override_path=self.iso_overrides, enable_mcp_bridge=True)
         g.unified_panel.visible = True
         g.unified_panel.active_tab = 4
         mana_before = g.hero.mana
@@ -310,22 +313,18 @@ class TestInputDispatch(unittest.TestCase):
         g.handle_event(key_event(pygame.K_1, 0))
         self.assertEqual(g.hero.mana, mana_before)
         self.assertEqual(g.hero.buff_turns, buff_before)
-        self.assertEqual(g.mas_manager.scenario, "FESTIVAL")
+        self.assertEqual(g.contract.state, "RUNNING")
 
-    def test_15_tab4_key5_triggers_fault_demo_and_does_not_leak(self):
+    def test_15_tab4_unused_keys_consumed_and_do_not_leak(self):
         g = self.game
         g.reset(42)
-        with patch.object(g.mas_manager, "trigger_worker_fault_demo") as mock_fault:
-            # Tab 4 tertutup -> tombol 5 tidak memanggil trigger_worker_fault_demo
-            g.unified_panel.visible = False
-            g.handle_event(key_event(pygame.K_5, 0))
-            self.assertEqual(mock_fault.call_count, 0)
-
-            # Tab 4 terbuka -> tombol 5 memanggil trigger_worker_fault_demo tanpa bocor
-            g.unified_panel.visible = True
-            g.unified_panel.active_tab = 4
-            g.handle_event(key_event(pygame.K_5, 0))
-            self.assertEqual(mock_fault.call_count, 1)
+        g.unified_panel.visible = True
+        g.unified_panel.active_tab = 4
+        with patch.object(g, "reset") as mock_reset:
+            for k in (pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_r, pygame.K_c):
+                g.handle_event(key_event(k, 0))
+            self.assertEqual(mock_reset.call_count, 0)
+            self.assertEqual(g.selected_kind, "fire_trap")
 
     def test_16_manual_mode_120_frames_never_casts_buff(self):
         g = self.game
@@ -357,6 +356,69 @@ class TestInputDispatch(unittest.TestCase):
                 g.update(0.1)
             self.assertEqual(g.hero.mana, mana0 - 1, "Mode AUTO harus tetap meng-cast CAST_BUFF")
             self.assertGreater(g.hero.buff_turns, 0)
+
+    def test_17_m5_tab4_chat_typing_mode_and_guards(self):
+        g = Game(self.screen, self.assets, seed=42, collision_override_path=self.iso_overrides, enable_mcp_bridge=True)
+        g.state = config.STATE_EXPLORATION
+        g.unified_panel.visible = True
+        g.unified_panel.active_tab = 4
+
+        # 1. Enter dengan modal terbuka tidak masuk mode ketik
+        g.shop_ui.is_open = True
+        g.handle_event(key_event(pygame.K_RETURN, 0))
+        self.assertFalse(g.text_input_active)
+        g.shop_ui.is_open = False
+
+        # 2. Enter pada GAME_OVER tetap respawn, tidak masuk mode ketik
+        g.state = config.STATE_GAME_OVER
+        g.game_over = "OVERSEER"
+        with patch.object(g, "respawn_at_village") as mock_respawn:
+            g.handle_event(key_event(pygame.K_RETURN, 0))
+            self.assertEqual(mock_respawn.call_count, 1)
+            self.assertFalse(g.text_input_active)
+        g.state = config.STATE_EXPLORATION
+        g.game_over = None
+
+        # 3. Enter masuk mode ketik -> ketik "wasd 1 0" tidak menggerakkan Hero & tidak start contract
+        start_px, start_py = g.hero.px, g.hero.py
+        g.handle_event(key_event(pygame.K_RETURN, 0))
+        self.assertTrue(g.text_input_active)
+        for ch, k in (("w", pygame.K_w), ("a", pygame.K_a), ("s", pygame.K_s), ("d", pygame.K_d), (" ", pygame.K_SPACE), ("1", pygame.K_1), (" ", pygame.K_SPACE), ("0", pygame.K_0)):
+            g.handle_event(key_event(k, 0))
+            g.handle_event(text_event(ch))
+        g.update(0.1)
+        self.assertEqual((g.hero.px, g.hero.py), (start_px, start_py))
+        self.assertEqual(g.contract.state, "IDLE")
+
+        # 4. F11 tetap bekerja saat mengetik
+        with patch.object(g, "toggle_fullscreen") as mock_fs:
+            g.handle_event(key_event(pygame.K_F11, 0))
+            self.assertEqual(mock_fs.call_count, 1)
+            self.assertTrue(g.text_input_active)
+
+        # 5. Esc membatalkan mode ketik dan text_input_active tidak bocor
+        g.handle_event(key_event(pygame.K_ESCAPE, 0))
+        self.assertFalse(g.text_input_active)
+        self.assertEqual(len(g.keys_held), 0)
+
+        # 6. F12 menutup panel dan membatalkan mode ketik
+        g.handle_event(key_event(pygame.K_RETURN, 0))
+        self.assertTrue(g.text_input_active)
+        g.handle_event(key_event(pygame.K_F12, 0))
+        self.assertFalse(g.text_input_active)
+        self.assertFalse(g.unified_panel.visible)
+
+        # 7. Buka Tab 4 -> 1 mulai kontrak -> Enter ketik "@tani panen lobak" -> Enter kirim ke board PEMAIN
+        g.handle_event(key_event(pygame.K_F12, 0))
+        g.handle_event(key_event(pygame.K_1, 0))
+        self.assertEqual(g.contract.state, "RUNNING")
+        g.handle_event(key_event(pygame.K_RETURN, 0))
+        g._tab4_chat_text = ""  # bersihkan sisa draf tes sebelumnya
+        g.handle_event(text_event("@tani panen lobak"))
+        g.handle_event(key_event(pygame.K_RETURN, 0))
+        self.assertFalse(g.text_input_active)
+        pemain_msgs = [m for m in g.contract.board.messages if m.sender == "PEMAIN"]
+        self.assertTrue(any(m.content == "panen lobak" and m.recipient == "Pak Tani" for m in pemain_msgs))
 
 
 if __name__ == "__main__":

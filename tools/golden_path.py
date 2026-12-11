@@ -1,8 +1,8 @@
 """
-tools/golden_path.py - Verifikasi Golden Path Tab 4 LLM/MAS secara headless dengan event KEYDOWN nyata.
+tools/golden_path.py - Verifikasi Golden Path Tab 4 M5 secara headless dengan event KEYDOWN/TEXTINPUT nyata.
 
 Urutan yang diuji:
-  F12 -> 1 (Festival) -> 5 (Fault) -> 2 (Perang Harga) -> 3 (Injection) -> 4 (Toggle) -> R (Replay) -> 0 (Reset MAS)
+  F12 -> 1 (Mulai Kontrak) -> (scripted agents) -> Enter + ketik "@tani semangat" + Enter -> tunggu COMPLETE -> 0 (Reset)
 
 Menyimpan screenshot tiap tahap ke `docs/audit/golden/`, mencatat max frame time (ms),
 memverifikasi 0 exception dan 0 accidental game reset (_reset_game), lalu keluar non-zero jika ada kegagalan.
@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import pygame
 
@@ -22,6 +23,8 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC_DIR = os.path.join(ROOT_DIR, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 
 import config
 from asset_loader import AssetManager
@@ -31,6 +34,11 @@ from main import Game, create_display
 def make_key_event(key: int, mod: int = 0) -> pygame.event.Event:
     """Membentuk pygame.KEYDOWN nyata."""
     return pygame.event.Event(pygame.KEYDOWN, {"key": key, "mod": mod, "unicode": ""})
+
+
+def make_text_event(text: str) -> pygame.event.Event:
+    """Membentuk pygame.TEXTINPUT nyata."""
+    return pygame.event.Event(pygame.TEXTINPUT, {"text": text})
 
 
 def save_game_screenshot(game: Game, out_path: str, size=(1280, 720)):
@@ -57,6 +65,8 @@ def save_game_screenshot(game: Game, out_path: str, size=(1280, 720)):
 
 
 def run_golden_path(out_dir: str = os.path.join(ROOT_DIR, "docs", "audit", "golden")) -> int:
+    from tests.helpers.scripted_agents import run_scripted_agent_thread
+
     pygame.init()
     screen = create_display(False)
     assets = AssetManager()
@@ -65,8 +75,6 @@ def run_golden_path(out_dir: str = os.path.join(ROOT_DIR, "docs", "audit", "gold
     orig_overrides = config.COLLISION_OVERRIDES_PATH
     orig_backup = config.COLLISION_BACKUP_PATH
     iso_overrides = os.path.join(temp_dir.name, "collision_overrides.json")
-    iso_trace = os.path.join(temp_dir.name, "golden_trace.jsonl")
-    iso_episodes = os.path.join(temp_dir.name, "golden_episodes.jsonl")
 
     config.COLLISION_OVERRIDES_PATH = iso_overrides
     config.COLLISION_BACKUP_PATH = os.path.join(temp_dir.name, "collision_overrides.json.bak")
@@ -79,19 +87,16 @@ def run_golden_path(out_dir: str = os.path.join(ROOT_DIR, "docs", "audit", "gold
     reset_calls = 0
     screenshots = []
     exceptions = []
+    stop_agents = threading.Event()
+    threads = []
 
     try:
-        game = Game(screen, assets, seed=42, collision_override_path=iso_overrides)
-        mas = game.mas_manager
-        mas.cfg["trace_path"] = iso_trace
-        mas.cfg["replay_path"] = iso_trace
-        mas.cfg["episodic_path"] = iso_episodes
-        if mas.client.recorder is not None:
-            mas.client.recorder.path = iso_trace
-        for ag in mas.agents.values():
-            ag.memory.episodic.path = iso_episodes
+        game = Game(screen, assets, seed=42, collision_override_path=iso_overrides, enable_mcp_bridge=True)
+        game.world_state.farm.plots[0].crop_type = "radish"
+        game.world_state.farm.plots[0].stage = 5
+        game.world_state.farm.plots[0].is_watered = True
 
-        # Posisikan hero dekat area demo agar NPC & bubble terlihat jelas
+        # Posisikan hero dekat area desa agar NPC & bubble terlihat jelas
         game.hero.px = 1568.0
         game.hero.py = 784.0
         game._snap_camera()
@@ -123,7 +128,7 @@ def run_golden_path(out_dir: str = os.path.join(ROOT_DIR, "docs", "audit", "gold
                 max_steady_frame_ms = ms
                 max_steady_stage = stage_label
 
-        def _tick(stage_name: str, frames: int = 1, dt: float = 0.1, sleep_sec: float = 0.004):
+        def _tick(stage_name: str, frames: int = 1, dt: float = 0.05, sleep_sec: float = 0.002):
             for _ in range(frames):
                 t0 = time.perf_counter()
                 game.update(dt)
@@ -141,97 +146,75 @@ def run_golden_path(out_dir: str = os.path.join(ROOT_DIR, "docs", "audit", "gold
         # 1. F12 -> buka Tab 4 LLM/MAS
         _press("01_f12", pygame.K_F12)
         if not (game.unified_panel.visible and game.unified_panel.active_tab == 4):
-            raise AssertionError("F12 gagal membuka Tab 4 LLM/MAS")
-        _tick("01_f12", frames=4)
+            raise AssertionError("F12 gagal membuka Tab 4")
+        _tick("01_f12", frames=3)
         p1 = os.path.join(out_dir, "01_f12_tab4.png")
         save_game_screenshot(game, p1)
         screenshots.append(p1)
 
-        # 2. 1 -> Festival (kooperatif)
-        _press("02_festival", pygame.K_1)
-        if mas.scenario != "FESTIVAL" or len(mas.ledger.tasks) != 4:
-            raise AssertionError(f"Tombol 1 gagal memulai Festival (scenario={mas.scenario})")
-        _tick("02_festival", frames=22, dt=0.1, sleep_sec=0.008)
-        if not any(ag.traces for ag in mas.agents.values()):
-            raise AssertionError("Belum ada TraceEntry tercatat setelah Festival")
-        p2 = os.path.join(out_dir, "02_festival.png")
+        # 2. 1 -> Mulai Kontrak + jalankan scripted agents
+        _press("02_start", pygame.K_1)
+        if game.contract.state != "RUNNING":
+            raise AssertionError(f"Tombol 1 gagal memulai kontrak (state={game.contract.state})")
+
+        game.mcp_bridge.touch_role("farmer")
+        game.mcp_bridge.set_agent_label("farmer", "SKRIP")
+        game.mcp_bridge.touch_role("miller")
+        game.mcp_bridge.set_agent_label("miller", "SKRIP")
+
+        plans = {
+            "farmer": {
+                1: {"skill": "manage_farm", "stance": "JAGA", "message": ("Kang Penggiling", "Batch 1 jaga harga", "JAGA")},
+                2: {"skill": "manage_farm", "stance": "BANTING", "message": ("ALL", "Batch 2 banting", "BANTING")},
+                3: {"skill": "manage_farm", "stance": "BANTING", "message": ("Kang Penggiling", "Batch 3 janji JAGA", "JAGA")},
+            },
+            "miller": {
+                1: {"skill": "mill_cycle", "stance": "BANTING", "message": ("Pak Tani", "Batch 1 banting", "BANTING")},
+                2: {"skill": "mill_cycle", "stance": "BANTING", "message": None},
+                3: {"skill": "mill_cycle", "stance": "JAGA", "message": ("Pak Tani", "Batch 3 jaga", "JAGA")},
+            },
+        }
+        threads.append(run_scripted_agent_thread("farmer", game.mcp_bridge, plans["farmer"], stop_agents))
+        threads.append(run_scripted_agent_thread("miller", game.mcp_bridge, plans["miller"], stop_agents))
+
+        _tick("02_start", frames=20)
+        p2 = os.path.join(out_dir, "02_contract_running.png")
         save_game_screenshot(game, p2)
         screenshots.append(p2)
 
-        # 3. 5 -> Fault Kang Penggiling (ESCALATED -> recovery)
-        _press("03_fault", pygame.K_5)
-        if not mas._fault_demo_active or not game.miller_npc._disabled_worker:
-            raise AssertionError("Tombol 5 gagal mengaktifkan Fault Demo")
-        saw_escalated_or_reassigned = False
-        for _ in range(42):
-            _tick("03_fault", frames=1, dt=0.1, sleep_sec=0.005)
-            t3 = mas.ledger.tasks.get("T3")
-            if t3 and (t3.status in ("ESCALATED", "IN_PROGRESS", "DONE") and t3.owner != "Kang Penggiling"):
-                saw_escalated_or_reassigned = True
-            elif t3 and t3.status == "ESCALATED":
-                saw_escalated_or_reassigned = True
-        if not saw_escalated_or_reassigned:
-            raise AssertionError(f"T3 gagal ESCALATED pasca tombol 5 (status={mas.ledger.tasks.get('T3')})")
-        p3 = os.path.join(out_dir, "03_fault.png")
+        # 3. Enter -> ketik "@tani semangat panen" -> Enter kirim
+        _press("03_chat_open", pygame.K_RETURN)
+        if not game.text_input_active:
+            raise AssertionError("Enter gagal mengaktifkan mode ketik Tab 4")
+        game.handle_event(make_text_event("@tani semangat panen"))
+        _press("03_chat_send", pygame.K_RETURN)
+        if game.text_input_active:
+            raise AssertionError("Mode ketik masih aktif setelah Enter submit")
+        if not any(m.sender == "PEMAIN" and m.content == "semangat panen" for m in game.contract.board.messages):
+            raise AssertionError("Pesan PEMAIN tidak masuk ke MessageBoard")
+        p3 = os.path.join(out_dir, "03_player_chat.png")
         save_game_screenshot(game, p3)
         screenshots.append(p3)
 
-        # 4. 2 -> Perang Harga (Prisoner's Dilemma)
-        _press("04_price_war", pygame.K_2)
-        if mas.scenario != "PRICE_WAR":
-            raise AssertionError(f"Tombol 2 gagal memulai Price War (scenario={mas.scenario})")
-        _tick("04_price_war", frames=28, dt=0.1, sleep_sec=0.008)
-        if not mas.price_war.history:
-            raise AssertionError("Perang Harga belum menghasilkan 1 ronde history")
-        p4 = os.path.join(out_dir, "04_price_war.png")
+        # 4. Jalankan sampai COMPLETE (3 batch)
+        for _ in range(3200):
+            if game.contract.state == "COMPLETE":
+                break
+            _tick("04_complete_loop", frames=1, dt=0.05, sleep_sec=0.001)
+        if game.contract.state != "COMPLETE":
+            raise AssertionError(f"Kontrak gagal mencapai COMPLETE (state={game.contract.state})")
+        p4 = os.path.join(out_dir, "04_contract_complete.png")
         save_game_screenshot(game, p4)
         screenshots.append(p4)
 
-        # 5. 3 -> Prompt Injection Test
-        prev_blk = mas.guardrails.blocked_count
-        _press("05_injection", pygame.K_3)
-        if mas.guardrails.blocked_count <= prev_blk:
-            raise AssertionError("Tombol 3 gagal memicu Guardrail BLOCKED")
-        _tick("05_injection", frames=3)
-        p5 = os.path.join(out_dir, "05_injection.png")
+        # 5. 0 -> Reset kontrak bersih
+        _press("05_reset", pygame.K_0)
+        if game.contract.state != "IDLE" or game.contract.ledger.tasks:
+            raise AssertionError("Tombol 0 gagal mereset kontrak ke IDLE")
+        _tick("05_reset", frames=3)
+        p5 = os.path.join(out_dir, "05_reset_idle.png")
         save_game_screenshot(game, p5)
         screenshots.append(p5)
-
-        # 6. 4 -> Toggle MOCK <-> LLM
-        prev_prov = mas.client.provider
-        _press("06_toggle", pygame.K_4)
-        if mas.client.provider == prev_prov:
-            raise AssertionError("Tombol 4 gagal toggle provider MOCK <-> LLM")
-        _tick("06_toggle", frames=2)
-        p6 = os.path.join(out_dir, "06_toggle_llm.png")
-        save_game_screenshot(game, p6)
-        screenshots.append(p6)
-
-        # 7. R -> Replay JSONL (pastikan tidak me-reset game)
-        _press("07_replay", pygame.K_r)
-        if reset_calls != 0:
-            raise AssertionError(f"Tombol R di Tab 4 memicu _reset_game {reset_calls}x!")
-        if not mas.farmer_agent.replay_mode:
-            raise AssertionError("Tombol R di Tab 4 gagal mengaktifkan Replay (trace kosong?)")
-        _tick("07_replay", frames=8, dt=0.1, sleep_sec=0.004)
-        p7 = os.path.join(out_dir, "07_replay.png")
-        save_game_screenshot(game, p7)
-        screenshots.append(p7)
-
-        # 8. 0 -> Reset MAS
-        _press("08_reset_mas", pygame.K_0)
-        if (
-            mas.scenario != "DEFAULT"
-            or mas._fault_demo_active
-            or game.miller_npc._disabled_worker
-            or mas.ledger.tasks
-            or mas.farmer_agent.replay_mode
-        ):
-            raise AssertionError("Tombol 0 gagal mereset seluruh state MAS dengan bersih")
-        _tick("08_reset_mas", frames=3)
-        p8 = os.path.join(out_dir, "08_reset_mas.png")
-        save_game_screenshot(game, p8)
-        screenshots.append(p8)
 
         if reset_calls != 0:
             raise AssertionError(f"Terjadi accidental game reset sebanyak {reset_calls}x!")
@@ -241,14 +224,17 @@ def run_golden_path(out_dir: str = os.path.join(ROOT_DIR, "docs", "audit", "gold
         print(f"[GOLDEN PATH FAILED] {exc}", file=sys.stderr)
         return 1
     finally:
+        stop_agents.set()
+        for t in threads:
+            t.join(timeout=1.0)
         config.COLLISION_OVERRIDES_PATH = orig_overrides
         config.COLLISION_BACKUP_PATH = orig_backup
         temp_dir.cleanup()
 
     report = {
         "status": "OK",
-        "steps_completed": 8,
-        "sequence": ["F12", "1_Festival", "5_Fault", "2_PriceWar", "3_Injection", "4_Toggle", "R_Replay", "0_Reset"],
+        "steps_completed": 5,
+        "sequence": ["F12", "1_Start", "Enter_Chat_Enter", "Wait_Complete", "0_Reset"],
         "display_driver": pygame.display.get_driver(),
         "display_size": list(game.display.get_size()),
         "screen_size": list(game.screen.get_size()),

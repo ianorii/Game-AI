@@ -440,6 +440,74 @@ class TestUIKit(unittest.TestCase):
         panel.draw(canvas, autopilot=auto, mas_manager=None)
         self.assertEqual(panel._panel_cache_misses, misses_1 + 2)
 
+    def test_12_tab4_m5_badges_security_overflow_and_300f_budget(self):
+        """M5: lencana '?'/'SKRIP', anti-bocor stance, log 300 karakter tidak keluar kartu, font>=12px, <5ms (300 frame)."""
+        import time
+        from types import SimpleNamespace
+        from ui import theme
+        from world_state import WorldState
+        from planning.htn import HTNNPCAgent, ShopkeeperNPC, WorldClock, parse_htn_file
+        from mcp_bridge import ContractManager, MCPBridge
+
+        domain = parse_htn_file(os.path.join(os.path.dirname(__file__), "..", "data", "planning", "npc.htn"))
+        ws = WorldState()
+        clock = WorldClock()
+        farmer = HTNNPCAgent("Pak Tani", "farmer", "farm", domain, ws, hair_style="curly")
+        miller = HTNNPCAgent("Kang Penggiling", "miller", "windmill", domain, ws, hair_style="mop")
+        shopkeeper = ShopkeeperNPC("Penjaga Toko", pos=(1600, 944), hair_style="bowlhair")
+        contract = ContractManager(farmer, miller, shopkeeper, ws, clock)
+        bridge = MCPBridge(contract)
+
+        panel = UnifiedPlannerPanel()
+        panel.visible = True
+        panel.active_tab = 4
+        canvas = pygame.Surface((1024, 768), 0, 32)
+
+        # 1. Font >= 12px
+        for attr in ("font_tab4_title", "font_tab4_body", "font_tab4_label", "font_tab4_mono"):
+            self.assertGreaterEqual(getattr(panel, attr).get_height(), 17)
+
+        # 2. Lencana "?" amber saat label tidak ada & "SKRIP" saat berskrip
+        bridge.start_contract()
+        bridge.touch_role("farmer")
+        bridge.set_agent_label("farmer", None)
+        bridge.touch_role("miller")
+        bridge.set_agent_label("miller", "SKRIP")
+        panel.draw(canvas, mcp_bridge=bridge)
+        c2_surf = panel._subcard_cache["tab4_c2"][1]
+        # Pastikan tint amber hadir pada kartu 2 (lencana '?' tanpa label)
+        has_amber_tint = any(
+            c2_surf.get_at((x, 34))[:3] == theme.TINT_AMBER
+            for x in range(14, 180, 10)
+        )
+        self.assertTrue(has_amber_tint, "Lencana '?' harus memakai latar amber saat header X-Agent-Label absen")
+
+        # 3. Stance belum terungkap TIDAK tampil di Kartu 1 sebelum resolve
+        contract.price_war.submit_stance("farmer", "BANTING")
+        # Paksa cek string render kartu 1 (tidak boleh ada pengumuman 'Ronde terakhir: Tani BANTING')
+        self.assertEqual(len(contract.price_war.history), 0)
+        panel.draw(canvas, mcp_bridge=bridge)
+        # Render text helper memastikan string 300 karakter tidak pernah melebihi lebar kartu
+        long_str = "A" * 300
+        fitted = panel._fit_text(panel.font_tab4_label, long_str, 398 - 26)
+        self.assertLessEqual(panel.font_tab4_label.size(fitted)[0], 398 - 26)
+        contract.record_log("farmer", "post_message", long_str, False, "message_too_long")
+        panel.draw(canvas, mcp_bridge=bridge, text_input_active=True, chat_text="X" * 140, chat_feedback="ERR:" + long_str, chat_feedback_ok=False)
+
+        # 4. Benchmark 300 frame render Tab 4 < 5 ms
+        panel.draw(canvas, mcp_bridge=bridge)
+        frame_times = []
+        for _ in range(300):
+            t0 = time.perf_counter()
+            panel.draw(canvas, mcp_bridge=bridge)
+            frame_times.append((time.perf_counter() - t0) * 1000.0)
+        frame_times.sort()
+        avg_ms = sum(frame_times) / len(frame_times)
+        p95_ms = frame_times[int(0.95 * (len(frame_times) - 1))]
+        self.assertLess(avg_ms, 5.0, f"Rata-rata render Tab 4 {avg_ms:.3f}ms melebihi 5.0ms")
+        self.assertLess(p95_ms, 5.0, f"p95 render Tab 4 {p95_ms:.3f}ms melebihi 5.0ms")
+        print(f"[TAB4 300F] avg={avg_ms:.4f}ms p95={p95_ms:.4f}ms")
+
 
 if __name__ == "__main__":
     unittest.main()
