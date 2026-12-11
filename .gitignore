@@ -40,5 +40,6 @@ Thumbs.db
 logs/
 *.pyc
 docs/audit/
+agents/memory_*.json
 
 
