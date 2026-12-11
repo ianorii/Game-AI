@@ -1,0 +1,187 @@
+"""
+tools/run_demo.py - Peluncur terpadu Sunnyside Isle (--mcp-server) + dua host MCP (farmer & miller).
+
+Mode provider:
+  - `--provider auto` (default): pakai `llm` jika `LLM_API_KEY`, `LLM_OPENAI_URL`, dan `LLM_MODEL`
+    terpasang; jika tidak, otomatis pindah ke `scripted` dengan pesan jelas.
+  - `--provider llm`: paksa mode LLM (gagal cepat kode 2 jika env belum lengkap).
+  - `--provider scripted`: paksa host berskrip deterministik (`X-Agent-Label: SKRIP`).
+
+Ctrl+C (SIGINT/SIGTERM) atau penutupan jendela game menghentikan semua subproses dengan bersih.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from typing import Dict, List, Mapping, Optional, Tuple
+
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+def resolve_provider(requested: str, env: Optional[Mapping[str, str]] = None) -> Tuple[str, str]:
+    """
+    Tentukan provider aktual ('llm' atau 'scripted') beserta pesan penjelas.
+    Menaikkan ValueError bila `--provider llm` dipilih tetapi env belum lengkap.
+    """
+    env_map = env if env is not None else os.environ
+    has_key = bool(str(env_map.get("LLM_API_KEY", "")).strip())
+    has_url = bool(str(env_map.get("LLM_OPENAI_URL", "")).strip())
+    has_model = bool(str(env_map.get("LLM_MODEL", "")).strip())
+    missing = [
+        k for k, ok in (("LLM_OPENAI_URL", has_url), ("LLM_API_KEY", has_key), ("LLM_MODEL", has_model))
+        if not ok
+    ]
+
+    if requested == "scripted":
+        return "scripted", "Mode 'scripted' dipilih (dua agen berskrip deterministik berlabel SKRIP)."
+    if requested == "llm":
+        if missing:
+            raise ValueError(f"--provider llm membutuhkan env var: {', '.join(missing)}")
+        return "llm", f"Mode 'llm' aktif (model={str(env_map.get('LLM_MODEL')).strip()})."
+
+    # auto
+    if not missing:
+        return "llm", f"LLM_API_KEY & env lengkap terdeteksi -> mode 'llm' aktif (model={str(env_map.get('LLM_MODEL')).strip()})."
+    return (
+        "scripted",
+        f"Mode fallback 'scripted' aktif (berlabel SKRIP) karena env LLM belum lengkap ({', '.join(missing)}).",
+    )
+
+
+def wait_for_tcp_port(host: str, port: int, timeout_sec: float = 15.0) -> bool:
+    """Tunggu hingga port MCP server mulai menerima koneksi TCP."""
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.4):
+                return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+def build_host_commands(
+    python_exe: str,
+    provider: str,
+    port: int,
+    env: Optional[Mapping[str, str]] = None,
+) -> List[List[str]]:
+    """Bangun perintah CLI untuk subproses host `farmer` dan `miller`."""
+    env_map = env if env is not None else os.environ
+    cmds: List[List[str]] = []
+    for role in ("farmer", "miller"):
+        url = f"http://127.0.0.1:{port}/{role}"
+        if provider == "llm":
+            label = str(env_map.get("LLM_MODEL", "")).strip() or "LLM"
+            cmds.append([
+                python_exe,
+                os.path.join(ROOT_DIR, "agents", "host.py"),
+                "--role", role,
+                "--url", url,
+                "--label", label,
+            ])
+        else:
+            cmds.append([
+                python_exe,
+                os.path.join(ROOT_DIR, "agents", "scripted_host.py"),
+                "--role", role,
+                "--url", url,
+                "--max-sec", "3600",
+            ])
+    return cmds
+
+
+def _terminate_procs(procs: List[subprocess.Popen]) -> None:
+    """Hentikan semua subproses anak dengan bersih tanpa meninggalkan proses yatim."""
+    for p in procs:
+        if p.poll() is None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+    deadline = time.monotonic() + 3.0
+    for p in procs:
+        while p.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if p.poll() is None:
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+
+def run_demo(
+    provider_arg: str = "auto",
+    port: int = 8765,
+    extra_game_args: Optional[List[str]] = None,
+) -> int:
+    try:
+        provider, banner = resolve_provider(provider_arg)
+    except ValueError as exc:
+        print(f"[RUN_DEMO ERROR] {exc}", file=sys.stderr)
+        return 2
+
+    print(f"[RUN_DEMO] {banner}")
+    py = sys.executable
+    child_env = dict(os.environ)
+    child_env["MCP_PORT"] = str(int(port))
+
+    game_cmd = [py, os.path.join(ROOT_DIR, "src", "main.py"), "--mcp-server"]
+    if extra_game_args:
+        game_cmd.extend(extra_game_args)
+
+    procs: List[subprocess.Popen] = []
+    stop_requested = False
+
+    def _on_sig(signum, frame):
+        nonlocal stop_requested
+        stop_requested = True
+
+    old_int = signal.signal(signal.SIGINT, _on_sig)
+    old_term = signal.signal(signal.SIGTERM, _on_sig)
+
+    try:
+        print(f"[RUN_DEMO] Memulai game + MCP server di 127.0.0.1:{port}...")
+        game_proc = subprocess.Popen(game_cmd, cwd=ROOT_DIR, env=child_env)
+        procs.append(game_proc)
+
+        if not wait_for_tcp_port("127.0.0.1", port, timeout_sec=20.0):
+            if game_proc.poll() is not None:
+                return int(game_proc.returncode or 1)
+            print(f"[RUN_DEMO ERROR] Port MCP {port} tidak siap dalam 20 detik.", file=sys.stderr)
+            return 1
+
+        for cmd in build_host_commands(py, provider, port, env=child_env):
+            print(f"[RUN_DEMO] Menjalankan host: {' '.join(cmd[1:])}")
+            procs.append(subprocess.Popen(cmd, cwd=ROOT_DIR, env=child_env))
+
+        print("[RUN_DEMO] Semua proses aktif. Di game tekan [F12] -> [1] Mulai Kontrak. Ctrl+C untuk berhenti.")
+        while not stop_requested:
+            if game_proc.poll() is not None:
+                break
+            time.sleep(0.2)
+    finally:
+        signal.signal(signal.SIGINT, old_int)
+        signal.signal(signal.SIGTERM, old_term)
+        _terminate_procs(procs)
+        print("[RUN_DEMO] Semua proses dihentikan dengan bersih.")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Jalankan game + 2 host MCP secara terpadu.")
+    parser.add_argument("--provider", choices=("auto", "llm", "scripted"), default="auto")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("MCP_PORT", "8765")))
+    args = parser.parse_args(argv)
+    return run_demo(provider_arg=args.provider, port=args.port)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
