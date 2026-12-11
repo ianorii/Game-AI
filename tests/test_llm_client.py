@@ -4,6 +4,7 @@ tests/test_llm_client.py - Uji unit M3 Bagian 1 (agents/llm_client.py & system p
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sys
@@ -13,7 +14,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from agents.llm_client import LLMConfig, OpenAICompatClient, load_llm_config_from_env
+HAS_HTTPX = importlib.util.find_spec("httpx") is not None
+if HAS_HTTPX:
+    from agents.llm_client import LLMConfig, OpenAICompatClient, load_llm_config_from_env
 
 
 class _StrictExtraFieldServer:
@@ -117,6 +120,7 @@ class _StrictExtraFieldServer:
 
 
 class TestLLMClientM3(unittest.TestCase):
+    @unittest.skipUnless(HAS_HTTPX, "paket `httpx` tidak terpasang; test llm_client dilewati")
     def test_01_env_requires_model_and_optional_reasoning_effort(self):
         keys = ("LLM_OPENAI_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_MAX_TOKENS", "LLM_REASONING_EFFORT")
         old = {k: os.environ.get(k) for k in keys}
@@ -143,6 +147,7 @@ class TestLLMClientM3(unittest.TestCase):
                 else:
                     os.environ[k] = v
 
+    @unittest.skipUnless(HAS_HTTPX, "paket `httpx` tidak terpasang; test llm_client dilewati")
     def test_02_raw_message_preserved_verbatim_and_server_rejects_400_if_stripped(self):
         tools = [{"type": "function", "function": {"name": "get_state", "description": "s", "parameters": {"type": "object", "properties": {}}}}]
         with _StrictExtraFieldServer("strict_extra") as srv:
@@ -180,6 +185,7 @@ class TestLLMClientM3(unittest.TestCase):
             finally:
                 client.close()
 
+    @unittest.skipUnless(HAS_HTTPX, "paket `httpx` tidak terpasang; test llm_client dilewati")
     def test_03_error_classes_and_reasoning_effort_header(self):
         for scen, exp in (("auth_403", "auth"), ("rate_429", "rate_limit"), ("truncated", "truncated"), ("invalid_args", "invalid_args"), ("no_tool_call", "no_tool_call")):
             with _StrictExtraFieldServer(scen) as srv:
@@ -208,3 +214,4 @@ class TestLLMClientM3(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
