@@ -56,7 +56,7 @@ from entities import Goblin, VisualEffect, SlashArcEffect  # noqa: E402
 from core.debug_overlay import DebugOverlay  # noqa: E402
 from core.movement import MoveController, draw_move_markers  # noqa: E402
 from core.battle_ui import BattleUI  # noqa: E402
-from battle.csp_loadout import LoadoutCSPSolver, check_constraints, apply_loadout  # noqa: E402
+from battle.csp_loadout import LoadoutCSPSolver, apply_loadout  # noqa: E402
 from battle.local_search import (  # noqa: E402
     OpponentModel,
     HillClimbingTuner,
@@ -73,22 +73,6 @@ from ai.planning import PlanMonitor  # noqa: E402
 
 TILE = config.TILE_SIZE
 
-# --- BATTLE MODE -------------------------------------------------------------
-# Tombol aksi Battle Mode: 1=Attack, 2=Potion, 3=Defend (Hanya 3 aksi)
-BATTLE_MENU_KEYS = {
-    pygame.K_1: 0,
-    pygame.K_2: 1,
-    pygame.K_3: 2,
-    pygame.K_KP1: 0,
-    pygame.K_KP2: 1,
-    pygame.K_KP3: 2,
-}
-BATTLE_ARROW_KEYS = {
-    pygame.K_LEFT: 0,
-    pygame.K_UP: 0,
-    pygame.K_RIGHT: 1,
-    pygame.K_DOWN: 2,
-}
 TOOL_KEYS = {
     pygame.K_1: "fire_trap",
     pygame.K_2: "ice_trap",
@@ -96,15 +80,6 @@ TOOL_KEYS = {
 }
 
 # --- PLAYER CONTROLLER -------------------------------------------------------
-#: tombol keyboard (pygame) -> arah gerak hero (mode manual).
-#: Padanan konstanta pygame dari config.MOVE_KEYS (nama tombol -> arah).
-#: Urutan dict = prioritas (vertikal lebih dulu dari horizontal).
-KEY_DIRECTION = {
-    pygame.K_w: "up", pygame.K_UP: "up",
-    pygame.K_s: "down", pygame.K_DOWN: "down",
-    pygame.K_a: "left", pygame.K_LEFT: "left",
-    pygame.K_d: "right", pygame.K_RIGHT: "right",
-}
 #: tombol pengalih mode kontrol (manual <-> auto-pilot)
 #: TAB untuk toggle mode kontrol; SPACE dialokasikan untuk serangan real-time.
 TOGGLE_CONTROL_KEYS = (pygame.K_TAB,)
@@ -268,7 +243,7 @@ class Game:
         self.planner_mode = "OFF"  # "OFF", "ADVISOR", "AUTO"
 
         # ---- Sistem Perencanaan Klasik & Otonom Sub-fase 2B, 2C, 2D ----
-        from planning.autopilot import AutopilotController, PlannerMode
+        from planning.autopilot import AutopilotController
         from planning.planner_ui import ExpeditionPlanPanel, HTNPlanPanel, UnifiedPlannerPanel
         from planning.htn import parse_htn_file, HTNNPCAgent, ShopkeeperNPC, WorldClock
         from multiagent.coordinator import VillageMASManager
@@ -333,16 +308,11 @@ class Game:
             self.hero.combat_model = self.combat_risk_model
 
         # Gerbang dihilangkan sesuai permintaan pemain (open-world tanpa barrier gerbang fisik)
-        # Dynamic obstacle gerbang tidak dimasukkan ke game_map agar jalur ke timur bebas diakses
-        if self.game_map:
-            pass
-
         # ---- kamera open-world (mengikuti Hero dengan smoothing) ---------
         self.cam_x = 0.0
         self.cam_y = 0.0
         self._snap_camera()
         self.current_zone = None
-        self.zone_banner = 0.0
         self.zone_name = ""
 
         # ---- mode kontrol pemain (MANUAL default / AI AUTO-PILOT) --------
@@ -518,15 +488,6 @@ class Game:
             self.hero.set_path([])          # hentikan jalur otomatis
             self.log("MODE: MANUAL (WASD / tombol panah)", config.CYAN)
         return self.control_mode
-
-    def _manual_direction(self):
-        """Arah tombol yang sedang ditahan (prioritas vertikal > horizontal)."""
-        keys = self.keys_held
-        # urutan KEY_DIRECTION: atas, bawah, kiri, kanan (vertikal diprioritaskan)
-        for key, name in KEY_DIRECTION.items():
-            if key in keys:
-                return name
-        return None
 
     # ------------------------------------------------------------- pembuatan
     def _spawn_monsters(self):
@@ -1675,18 +1636,6 @@ class Game:
         elif key == pygame.K_o:
             self.start_sa()
 
-    def _battle_menu_action(self, index):
-        """Menu Battle Mode [1] Physical Attack / [2] Cast Magic / [3] Use Item."""
-        if self.battle is None:
-            return
-        item = config.BATTLE_MENU[index]
-        action = item["action"]
-        alt = item.get("alt")
-        acts = adv.hero_actions(self.battle["state"])
-        if action not in acts and alt and alt in acts:
-            action = alt          # mis. "Cast Magic / Shield" -> Shield bila mana habis
-        self.battle_action(action)
-
     # ================================================================ UPDATE
     def update(self, dt):
         if self.paused or getattr(self, "presenter_paused", False):
@@ -2007,10 +1956,7 @@ class Game:
         if name != self.current_zone:
             self.current_zone = name
             if name:
-                self.zone_banner = 3.4
                 self.log(f"Memasuki {name}", zone.color if zone else config.CYAN)
-        if self.zone_banner > 0:
-            self.zone_banner = max(0.0, self.zone_banner - dt)
 
     def _on_hero_arrive(self):
         hero = self.hero
@@ -3265,35 +3211,6 @@ class Game:
         s_surf = self.font_xs.render(sub_txt, True, TEXT_LIGHT)
         screen.blit(s_surf, (bx + 9, by + 20))
 
-    def _draw_zone_banner(self, screen):
-        """Nama wilayah muncul sebentar saat Hero memasukinya."""
-        if not self.current_zone:
-            return
-        zone = next((z for z in self.tile_map.zones
-                     if z.name == self.current_zone), None)
-        t = self.zone_banner
-        alpha = int(230 * min(1.0, t / 0.5, (3.4 - t) / 0.7))
-        if alpha <= 0:
-            return
-        color = tuple(zone.color) if zone else config.CYAN
-        title = self.font_title.render(self.current_zone, True, color).copy()
-        sub = self.font_s.render(zone.subtitle if zone else "", True,
-                                 (235, 235, 240)).copy()
-        title.set_alpha(alpha)
-        sub.set_alpha(alpha)
-        panel = pygame.Surface((max(title.get_width(), sub.get_width()) + 36, 62),
-                               pygame.SRCALPHA)
-        panel.fill((8, 10, 16, int(alpha * 0.62)))
-        pygame.draw.line(panel, color + (alpha,), (0, 0), (panel.get_width(), 0), 1)
-        pygame.draw.line(panel, color + (alpha,), (0, panel.get_height() - 1),
-                         (panel.get_width(), panel.get_height() - 1), 1)
-        panel.blit(title, title.get_rect(center=(panel.get_width() // 2, 22)))
-        panel.blit(sub, sub.get_rect(center=(panel.get_width() // 2, 45)))
-        # Tengah-bawah: bebas dari log (kiri-atas), legenda (kanan-atas), dan
-        # ringkasan A* (bawah-tengah). Hanya muncul singkat saat ganti wilayah.
-        screen.blit(panel, (config.MAP_PIXEL_W // 2 - panel.get_width() // 2,
-                            config.MAP_PIXEL_H - 156))
-
     def _draw_messages(self, screen):
         # Sembunyikan log pesan awal (ELDORIA...) setelah 5 detik atau saat mode planner dipakai (ADVISOR / AUTO)
         if getattr(self, "planner_mode", "OFF") in ("ADVISOR", "AUTO"):
@@ -3357,7 +3274,6 @@ class Game:
             ACCENT_GREEN,
             TEXT_GOLD_ON_DARK,
             TEXT_LIGHT,
-            TEXT_MINT_ON_DARK,
             TEXT_MUTED_DARK,
             TEXT_PRIMARY,
         )
@@ -3451,11 +3367,6 @@ class Game:
         self.tile_map.draw_minimap(screen, (854, y0 + 3, 160, 122),
                                    self.camera, self.hero, self.monsters, self.boss)
 
-    @staticmethod
-    def _nx():
-        from ai import pathfinding
-        return pathfinding.HAS_NETWORKX
-
 
 # ==============================================================================
 # BENCHMARK SUITE (CLI --benchmark-ai)
@@ -3477,14 +3388,14 @@ def run_ai_benchmarks(seed=config.LEVEL_SEED_DEFAULT):
     import math
     import random
     from ai.adversarial import (
-        BattleState, MinimaxBattleAI, apply_action, boss_actions, hero_actions,
-        is_terminal, pure_minimax_root, pure_minimax_search
+        BattleState, MinimaxBattleAI, apply_action,
+        is_terminal, pure_minimax_root
     )
     from battle.csp_loadout import LoadoutCSPSolver, get_default_constraints, apply_loadout
     from battle.local_search import (
         OpponentModel, HillClimbingTuner, SimulatedAnnealingTuner,
         BossRotationPlanner, analyze_weight_landscape, describe_adaptation,
-        measure_weight_sensitivity, run_held_out_validation, calculate_wilson_ci
+        measure_weight_sensitivity, run_held_out_validation
     )
 
     print("\n" + "=" * 90)

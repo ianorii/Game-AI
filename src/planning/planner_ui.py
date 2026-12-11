@@ -31,9 +31,8 @@ logger = logging.getLogger(__name__)
 import config
 from asset_catalog import get_asset_catalog
 from planning.strips import GroundAction
-from planning.monitor import PlanMonitor
 from planning.autopilot import AutopilotController, PlannerMode
-from planning.htn import HTNNPCAgent, HTNDecompositionNode, WorldClock
+from planning.htn import HTNNPCAgent, WorldClock
 
 
 # ==============================================================================
@@ -161,7 +160,7 @@ class ExpeditionPlanPanel:
     def __init__(self, rect: Optional[pygame.Rect] = None):
         self.rect = rect or pygame.Rect(660, 60, 350, 320)
         self.catalog = get_asset_catalog()
-        from ui.theme import get_theme_fonts, warm_up_theme_fonts
+        from ui.theme import warm_up_theme_fonts
         tf = warm_up_theme_fonts()
         self.font_title = tf["panel_title"]
         self.font_body = tf["body"]
@@ -317,7 +316,7 @@ class HTNPlanPanel:
     def __init__(self, rect: Optional[pygame.Rect] = None):
         self.rect = rect or pygame.Rect(660, 390, 350, 320)
         self.catalog = get_asset_catalog()
-        from ui.theme import get_theme_fonts, warm_up_theme_fonts
+        from ui.theme import warm_up_theme_fonts
         tf = warm_up_theme_fonts()
         self.font_title = tf["panel_title"]
         self.font_body = tf["body"]
@@ -480,7 +479,7 @@ class UnifiedPlannerPanel:
         self.visible: bool = False
         self.catalog = get_asset_catalog()
 
-        from ui.theme import get_theme_fonts, warm_up_theme_fonts
+        from ui.theme import warm_up_theme_fonts
         tf = warm_up_theme_fonts()
         # Hierarki font tunggal dari src/ui/theme.py (>= 12px di seluruh Tab 0..4)
         self.font_header = tf["label_bold"]
@@ -1353,21 +1352,6 @@ class UnifiedPlannerPanel:
             surf = font.render(text, True, color)
             self._text_surf_cache[key] = surf
         return surf
-
-    @staticmethod
-    def _summarize_board_line(msg: Any, max_chars: int = 44) -> str:
-        """Ringkas pesan MessageBoard tanpa memotong kata penting di tengah."""
-        s = f"{msg.sender}->{msg.recipient}: {msg.content}"
-        if "Pesanan Festival" in msg.content:
-            return f"Board: {msg.sender} buka Pesanan Festival T1-T4"
-        if len(s) <= max_chars - 7:
-            return f"Board: {s}"
-        # Ringkas pada batas kata dengan awalan Board:
-        raw = f"Board: {msg.sender}: {msg.content}"
-        if len(raw) <= max_chars:
-            return raw
-        cut = raw[: max_chars - 1].rsplit(" ", 1)[0]
-        return (cut if len(cut) >= 18 else raw[: max_chars - 1]) + "."
 
     def _fit_text_tail(self, font: pygame.font.Font, text: str, max_width: int) -> str:
         """Memotong awal teks bila melebihi lebar kotak agar kursor input teks selalu terlihat."""
