@@ -61,7 +61,23 @@ def _build_headless_env():
 class TestMCPBridgeM1(unittest.TestCase):
     def test_mcp_package_not_imported(self):
         """M1 berjalan sepenuhnya tanpa mengimpor paket eksternal `mcp`."""
-        self.assertNotIn("mcp", sys.modules)
+        import subprocess
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import os, sys; sys.path.insert(0, 'src'); "
+                    "os.environ['SDL_VIDEODRIVER']='dummy'; os.environ['SDL_AUDIODRIVER']='dummy'; "
+                    "import mcp_bridge, main; assert 'mcp' not in sys.modules, 'mcp loaded!'"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
     def test_a_permission_matrix_each_tool_each_role(self):
         ws, clock, farmer, miller, shopkeeper, contract, bridge = _build_headless_env()
