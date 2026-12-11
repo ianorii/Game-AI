@@ -1425,21 +1425,45 @@ class UnifiedPlannerPanel:
             s.blit(surf, (12, 3))
 
         if mcp_bridge is None:
+            pw_mas = getattr(mas_manager, "price_war", None) if mas_manager is not None else None
+            last_mas = pw_mas.history[-1] if (pw_mas is not None and getattr(pw_mas, "history", None)) else None
+            if pw_mas is not None:
+                if last_mas is not None:
+                    f_a = last_mas.actions.get("farmer", "-")
+                    m_a = last_mas.actions.get("miller", "-")
+                    if last_mas.betrayals:
+                        b_who = " & ".join("Tani" if b == "farmer" else "Kang" for b in last_mas.betrayals)
+                        mas_last_txt = f"Ronde terakhir: Tani {f_a} | Kang {m_a} ({b_who} ingkar)"
+                    else:
+                        mas_last_txt = f"Ronde terakhir: Tani {f_a} | Kang {m_a}"
+                else:
+                    mas_last_txt = "Ronde terakhir: belum ada ronde selesai"
+            else:
+                mas_last_txt = ""
+
+            c1_mas_key = (
+                "no_bridge", c1_rect.size, bool(pw_mas), mas_last_txt,
+            )
+
             def _paint_empty_c1(s: pygame.Surface, lr: pygame.Rect):
                 self._draw_white_card(
                     s, lr, "1. KONTRAK & HARGA",
-                    right_text="NONAKTIF",
-                    right_col=theme.TEXT_MUTED_DARK,
-                    stripe_col=theme.BORDER_SLATE,
+                    right_text="DEMO MAS" if pw_mas is not None else "NONAKTIF",
+                    right_col=theme.TEXT_GOLD_ON_DARK if pw_mas is not None else theme.TEXT_MUTED_DARK,
+                    stripe_col=ink_navy if pw_mas is not None else theme.BORDER_SLATE,
                 )
-                msg = "Jalankan game dengan --mcp-server"
+                msg = "Mode --demo-mas aktif (tanpa --mcp-server)" if pw_mas is not None else "Jalankan game dengan --mcp-server"
                 msg_surf = self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, msg, lr.w - 28), ink_dark)
-                s.blit(msg_surf, ((lr.w - msg_surf.get_width()) // 2, lr.h // 2 - 4))
+                s.blit(msg_surf, ((lr.w - msg_surf.get_width()) // 2, lr.h // 2 - (10 if mas_last_txt else 4)))
+                if mas_last_txt:
+                    l_col = ink_red if (last_mas and last_mas.betrayals) else ink_sub
+                    l_surf = self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, mas_last_txt, lr.w - 28), l_col)
+                    s.blit(l_surf, (14, lr.h - 26))
 
             def _paint_empty_c2(s: pygame.Surface, lr: pygame.Rect):
                 self._draw_white_card(s, lr, "2. AGEN & LOG", stripe_col=theme.BORDER_SLATE)
 
-            self._blit_cached_card(screen, "tab4_c1", c1_rect, ("no_bridge", c1_rect.size), _paint_empty_c1)
+            self._blit_cached_card(screen, "tab4_c1", c1_rect, c1_mas_key, _paint_empty_c1)
             self._blit_cached_card(screen, "tab4_c2", c2_rect, ("no_bridge", c2_rect.size), _paint_empty_c2)
             self._blit_cached_card(screen, "tab4_foot", foot_rect, (foot_rect.size,), _paint_foot)
             return
@@ -1785,7 +1809,15 @@ class UnifiedPlannerPanel:
             )
         if tab == 4:
             if mcp_bridge is None:
-                return (common, None)
+                pw_mas = getattr(mas_manager, "price_war", None) if mas_manager is not None else None
+                hist_mas = getattr(pw_mas, "history", None) if pw_mas is not None else None
+                last_m = hist_mas[-1] if hist_mas else None
+                return (
+                    common,
+                    bool(pw_mas is not None),
+                    len(hist_mas) if hist_mas else 0,
+                    (last_m.round_num, last_m.actions.get("farmer"), last_m.actions.get("miller"), tuple(last_m.betrayals or ())) if last_m else None,
+                )
             c = mcp_bridge.contract
             logs = c.get_logs()
             last_log = logs[-1] if logs else None
