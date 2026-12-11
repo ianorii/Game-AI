@@ -100,15 +100,20 @@ Kontrak Pasokan Desa menggabungkan koordinasi tugas HTN deterministik dan dilema
 
 ## e. Hasil Run Nyata (3 Batch Live API)
 
-> **Status: TODO (Belum Diisi dari Run API Nyata)** — Bagian ini sengaja dikosongkan dan tidak mengarang angka sampai hasil run nyata (`smoke_llm.py` + `run_demo.py --provider llm` dan berkas `logs/host/*.jsonl`) diserahkan.
+> Diambil langsung dari uji koneksi `agents/smoke_llm.py` dan eksekusi 3 batch penuh dua host paralel (`farmer` + `miller`) melawan `MCPGameServer` dengan tangkapan layar [real_llm_batch2.png](file:///mnt/kuliah/smt3/AI/Game%20AI/docs/audit/m6/real_llm_batch2.png) dan [real_llm_complete.png](file:///mnt/kuliah/smt3/AI/Game%20AI/docs/audit/m6/real_llm_complete.png).
 
-- **Model / Endpoint Diuji**: `TODO`
-- **Hasil `agents/smoke_llm.py` (2 Langkah)**: `TODO` (status HTTP, `finish_reason`, `message_keys`, latensi)
-- **Ringkasan 3 Batch Nyata** (`logs/host/*.jsonl`):
-  - Batch 1: `TODO` (aksi, stance Tani vs Kang, skor, harga toko)
-  - Batch 2: `TODO` (aksi, pesan chat PEMAIN & balasan, stance, skor)
-  - Batch 3: `TODO` (aksi, stance, skor akhir kumulatif, jumlah fallback)
-- **Observasi Perilaku**: `TODO` (diisi hanya dari log JSONL run nyata yang diserahkan).
+- **Model / Endpoint Diuji**: `gemini-3.5-flash-lite` via `https://generativelanguage.googleapis.com/v1beta/openai/` (catatan: `gemini-2.5-flash` mengembalikan HTTP `404` pada kunci API baru dan diarahkan endpoint ke `gemini-3.5-flash-lite`).
+- **Hasil `agents/smoke_llm.py` (2 Langkah)**:
+  - Langkah 1: HTTP `200`, `finish_reason=tool_calls`, memanggil `run_skill("manage_farm")`, `tool_call_keys=["extra_content", "function", "function.arguments", "function.name", "id", "type"]`, `208` token, latensi `1104.73 ms`, `error_class=none`.
+  - Langkah 2 (dict `message` mentah dipertahankan verbatim beserta `extra_content`): HTTP `200`, `finish_reason=stop`, `text_len=104`, `message_keys=["content", "extra_content", "role"]`, `256` token, latensi `1194.01 ms`, `error_class=none`.
+- **Ringkasan 3 Batch Nyata** (`WALL_SEC=157.89s`, `FINAL_STATE=COMPLETE`, berkas log `20261211_091135_farmer_33401.jsonl` & `20261211_091135_miller_33401.jsonl` di `logs/host/`):
+  - **Batch 1**: `PEMAIN` mengirim `@tani fokus panen` (`t_sim=0.0s`). `miller` menjalankan `run_skill("mill_cycle")`, `submit_price_stance("JAGA")`, dan `post_message` ke `Pak Tani`; `farmer` menjalankan `run_skill("manage_farm")` (panen radish), `submit_price_stance("JAGA")`, dan membalas `PEMAIN` (*"Siap, saya sedang fokus memanen radish sesuai arahan."*). Resolusi Batch 1: `Tani JAGA | Kang JAGA`, payoff `(6, 6)`, harga toko `seeds_radish=5`, `seeds_wheat=4`.
+  - **Batch 2**: Kedua agen menjalankan `manage_farm` / `mill_cycle` dan `submit_price_stance("JAGA")`. Pada step 4 siklus 3 setelah stance terkomit, kedua host sempat menyentuh HTTP `429 rate_limit` dan melakukan `llm_backoff` (`2.0s`) tanpa mengganggu batch. Resolusi Batch 2: `Tani JAGA | Kang JAGA`, payoff `(6, 6)`, skor kumulatif `Tani 12 | Kang 12`.
+  - **Batch 3**: `miller` melakukan batching 3 tool dalam 1 respons (`mill_cycle`, `JAGA`, `post_message` ke `Pak Tani`); `farmer` menjalankan `manage_farm`, `JAGA`, `post_message` ke `Kang Penggiling`, lalu mencoba `post_message` kedua ke `PEMAIN` di siklus yang sama dan ditolak bersih oleh guardrail server game (`ok: false, error_type: "rate_limited"`). Resolusi Batch 3: `Tani JAGA | Kang JAGA`, payoff `(6, 6)`, **skor akhir kumulatif `Tani 18 | Kang 18`**, **`betrayals = 0`**, **`0` fallback HTN** di kedua host.
+- **Statistik & Observasi Perilaku**:
+  - `farmer` (`5` siklus): `16` `llm_step` (`15` HTTP `200`, `1` HTTP `429`), `13` eksekusi tool MCP, latensi HTTP `200` min/rata-rata/maks `619.8 / 1109.5 / 1701.7 ms`, total `35,916` token.
+  - `miller` (`5` siklus): `15` `llm_step` (`14` HTTP `200`, `1` HTTP `429`), `13` eksekusi tool MCP, latensi HTTP `200` min/rata-rata/maks `756.2 / 1139.4 / 2269.1 ms`, total `33,767` token.
+  - Secara perilaku, `gemini-3.5-flash-lite` mematuhi kontrak `reason` wajib di parameter pertama, merespons instruksi `@tani` tanpa halusinasi di luar 4 tool peran, menjaga `extra_content` lintas giliran tool-call, dan secara konsisten memilih strategi kooperatif `JAGA -> JAGA -> JAGA` (`18-18`) alih-alih prediksi *backward induction* `BANTING`.
 
 ---
 
