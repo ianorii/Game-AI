@@ -1426,8 +1426,16 @@ class UnifiedPlannerPanel:
 
         if mcp_bridge is None:
             pw_mas = getattr(mas_manager, "price_war", None) if mas_manager is not None else None
-            last_mas = pw_mas.history[-1] if (pw_mas is not None and getattr(pw_mas, "history", None)) else None
-            if pw_mas is not None:
+            hist_mas = getattr(pw_mas, "history", None) if pw_mas is not None else None
+            mas_legacy_active = bool(
+                pw_mas is not None and (
+                    getattr(pw_mas, "active", False)
+                    or bool(hist_mas)
+                    or getattr(mas_manager, "scenario", "DEFAULT") != "DEFAULT"
+                )
+            )
+            last_mas = hist_mas[-1] if (mas_legacy_active and hist_mas) else None
+            if mas_legacy_active:
                 if last_mas is not None:
                     f_a = last_mas.actions.get("farmer", "-")
                     m_a = last_mas.actions.get("miller", "-")
@@ -1442,17 +1450,17 @@ class UnifiedPlannerPanel:
                 mas_last_txt = ""
 
             c1_mas_key = (
-                "no_bridge", c1_rect.size, bool(pw_mas), mas_last_txt,
+                "no_bridge", c1_rect.size, mas_legacy_active, mas_last_txt,
             )
 
             def _paint_empty_c1(s: pygame.Surface, lr: pygame.Rect):
                 self._draw_white_card(
                     s, lr, "1. KONTRAK & HARGA",
-                    right_text="DEMO MAS" if pw_mas is not None else "NONAKTIF",
-                    right_col=theme.TEXT_GOLD_ON_DARK if pw_mas is not None else theme.TEXT_MUTED_DARK,
-                    stripe_col=ink_navy if pw_mas is not None else theme.BORDER_SLATE,
+                    right_text="DEMO MAS" if mas_legacy_active else "NONAKTIF",
+                    right_col=theme.TEXT_GOLD_ON_DARK if mas_legacy_active else theme.TEXT_MUTED_DARK,
+                    stripe_col=ink_navy if mas_legacy_active else theme.BORDER_SLATE,
                 )
-                msg = "Mode --demo-mas aktif (tanpa --mcp-server)" if pw_mas is not None else "Jalankan game dengan --mcp-server"
+                msg = "Mode --demo-mas aktif (tanpa --mcp-server)" if mas_legacy_active else "Jalankan game dengan --mcp-server"
                 msg_surf = self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, msg, lr.w - 28), ink_dark)
                 s.blit(msg_surf, ((lr.w - msg_surf.get_width()) // 2, lr.h // 2 - (10 if mas_last_txt else 4)))
                 if mas_last_txt:
@@ -1811,10 +1819,17 @@ class UnifiedPlannerPanel:
             if mcp_bridge is None:
                 pw_mas = getattr(mas_manager, "price_war", None) if mas_manager is not None else None
                 hist_mas = getattr(pw_mas, "history", None) if pw_mas is not None else None
-                last_m = hist_mas[-1] if hist_mas else None
+                mas_legacy_active = bool(
+                    pw_mas is not None and (
+                        getattr(pw_mas, "active", False)
+                        or bool(hist_mas)
+                        or getattr(mas_manager, "scenario", "DEFAULT") != "DEFAULT"
+                    )
+                )
+                last_m = hist_mas[-1] if (mas_legacy_active and hist_mas) else None
                 return (
                     common,
-                    bool(pw_mas is not None),
+                    mas_legacy_active,
                     len(hist_mas) if hist_mas else 0,
                     (last_m.round_num, last_m.actions.get("farmer"), last_m.actions.get("miller"), tuple(last_m.betrayals or ())) if last_m else None,
                 )
