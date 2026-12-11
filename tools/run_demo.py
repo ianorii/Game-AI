@@ -40,18 +40,18 @@ def resolve_provider(requested: str, env: Optional[Mapping[str, str]] = None) ->
     ]
 
     if requested == "scripted":
-        return "scripted", "Mode 'scripted' dipilih (dua agen berskrip deterministik berlabel SKRIP)."
+        return "scripted", "MODE SKRIP (tanpa LLM): dipilih via --provider scripted (agen berlabel SKRIP)."
     if requested == "llm":
         if missing:
             raise ValueError(f"--provider llm membutuhkan env var: {', '.join(missing)}")
-        return "llm", f"Mode 'llm' aktif (model={str(env_map.get('LLM_MODEL')).strip()})."
+        return "llm", f"MODE LLM (model={str(env_map.get('LLM_MODEL')).strip()}): agen MCP terhubung ke API."
 
     # auto
     if not missing:
-        return "llm", f"LLM_API_KEY & env lengkap terdeteksi -> mode 'llm' aktif (model={str(env_map.get('LLM_MODEL')).strip()})."
+        return "llm", f"MODE LLM (model={str(env_map.get('LLM_MODEL')).strip()}): env lengkap terdeteksi."
     return (
         "scripted",
-        f"Mode fallback 'scripted' aktif (berlabel SKRIP) karena env LLM belum lengkap ({', '.join(missing)}).",
+        f"MODE SKRIP (tanpa LLM): {', '.join(missing)} belum terpasang -> agen berskrip berlabel SKRIP.",
     )
 
 
@@ -185,3 +185,4 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

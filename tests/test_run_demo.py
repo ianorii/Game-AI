@@ -16,14 +16,16 @@ class TestRunDemoAndSetupM3(unittest.TestCase):
     def test_01_provider_auto_fallback_and_explicit_llm_guard(self):
         prov, msg = run_demo.resolve_provider("auto", env={})
         self.assertEqual(prov, "scripted")
+        self.assertIn("MODE SKRIP (tanpa LLM)", msg)
         self.assertIn("SKRIP", msg)
 
         prov2, msg2 = run_demo.resolve_provider(
             "auto",
-            env={"LLM_OPENAI_URL": "http://x", "LLM_API_KEY": "k", "LLM_MODEL": "m"},
+            env={"LLM_OPENAI_URL": "http://x", "LLM_API_KEY": "secret-should-not-appear", "LLM_MODEL": "m"},
         )
         self.assertEqual(prov2, "llm")
         self.assertIn("m", msg2)
+        self.assertNotIn("secret-should-not-appear", msg2)
 
         with self.assertRaises(ValueError):
             run_demo.resolve_provider("llm", env={"LLM_OPENAI_URL": "http://x"})
@@ -56,3 +58,4 @@ class TestRunDemoAndSetupM3(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
