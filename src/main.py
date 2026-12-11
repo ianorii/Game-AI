@@ -141,7 +141,8 @@ def create_display(fullscreen=False):
 class Game:
     """Kelas induk: state, input, update AI, dan rendering."""
 
-    def __init__(self, screen, assets, seed=config.LEVEL_SEED_DEFAULT, collision_override_path=None):
+    def __init__(self, screen, assets, seed=config.LEVEL_SEED_DEFAULT, collision_override_path=None,
+                 enable_mcp_bridge=False):
         self.display = screen
         self._offscreen = False
         self.fullscreen = bool(screen.get_flags() & pygame.FULLSCREEN)
@@ -150,6 +151,9 @@ class Game:
         self.overlay = DebugOverlay()
         self.battle_ui = BattleUI()
         self.running = True
+        self.enable_mcp_bridge = bool(enable_mcp_bridge)
+        self.contract = None
+        self.mcp_bridge = None
         from ui.theme import get_theme_fonts
 
         theme_fonts = get_theme_fonts()
@@ -285,6 +289,22 @@ class Game:
             on_log=self.log,
         )
         self.unified_panel.warm_up(mas_manager=self.mas_manager)
+        if getattr(self, "enable_mcp_bridge", False):
+            from mcp_bridge import ContractManager, MCPBridge, set_active_bridge
+
+            self.contract = ContractManager(
+                self.farmer_npc,
+                self.miller_npc,
+                self.shopkeeper_npc,
+                self.world_state,
+                self.world_clock,
+                on_log=self.log,
+            )
+            self.mcp_bridge = MCPBridge(self.contract)
+            set_active_bridge(self.mcp_bridge)
+        else:
+            self.contract = None
+            self.mcp_bridge = None
 
         # ---- Sistem Ketidakpastian & Bayesian Weather (Putaran 3) ----
         from decision.weather_manager import WeatherManager
@@ -1580,7 +1600,9 @@ class Game:
         if hasattr(self, "npcs") and self.npcs:
             for npc in self.npcs:
                 npc.update(dt, clock=self.world_clock, hero=self.hero, game_map=self.game_map)
-        if hasattr(self, "mas_manager") and self.mas_manager:
+        if getattr(self, "enable_mcp_bridge", False) and getattr(self, "mcp_bridge", None) is not None:
+            self.mcp_bridge.step(dt)
+        elif hasattr(self, "mas_manager") and self.mas_manager:
             self.mas_manager.update(dt)
         if hasattr(self, "weather_manager") and self.weather_manager:
             w_msg = self.weather_manager.update(dt)
@@ -3602,6 +3624,8 @@ def main(argv=None):
                         help="buka Tab 4 LLM/MAS dan mulai skenario Festival Panen deterministik")
     parser.add_argument("--demo-ready", action="store_true",
                         help="siapkan modal presentasi (150 koin + 2 potion) untuk alur Toko -> CSP -> Boss")
+    parser.add_argument("--mcp-bridge", action="store_true",
+                        help="aktifkan ContractManager & jembatan thread-safe MCP (M1)")
     args = parser.parse_args(argv)
 
     if args.demo_mdp:
@@ -3656,7 +3680,12 @@ def main(argv=None):
     screen = create_display()
     pygame.display.set_caption(config.TITLE)
     assets = AssetManager()            # memuat aset + fallback otomatis
-    game = Game(screen, assets, seed=args.seed)
+    game = Game(
+        screen,
+        assets,
+        seed=args.seed,
+        enable_mcp_bridge=bool(getattr(args, "mcp_bridge", False)),
+    )
     if args.demo_weather == "berita":
         game.weather_manager.forced_evidence = "air mulai naik"
         game.weather_manager.is_flooded = True

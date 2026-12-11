@@ -18,6 +18,8 @@ from mcp_bridge.contract import ContractManager
 from mcp_bridge.bridge import Command, CommandQueue, Executor, MCPBridge, SnapshotPublisher
 from mcp_bridge.tools import (
     call_tool,
+    get_active_bridge,
+    set_active_bridge,
     tool_get_state,
     tool_post_message,
     tool_run_skill,
@@ -39,6 +41,8 @@ __all__ = [
     "SnapshotPublisher",
     "MCPBridge",
     "call_tool",
+    "get_active_bridge",
+    "set_active_bridge",
     "tool_get_state",
     "tool_run_skill",
     "tool_post_message",
