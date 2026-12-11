@@ -516,6 +516,29 @@ class TestUIKit(unittest.TestCase):
         self.assertLess(p95_ms, 5.0, f"p95 render Tab 4 {p95_ms:.3f}ms melebihi 5.0ms")
         print(f"[TAB4 300F] avg={avg_ms:.4f}ms p95={p95_ms:.4f}ms")
 
+    def test_13_m5c_npc_speech_bubbles_stack_and_clamp_left_of_tab4(self):
+        """M5c: dua NPC di tile yang sama menyusun balon vertikal tanpa tumpang tindih & <= max_right."""
+        from planning.htn import HTNNPCAgent, ShopkeeperNPC, WorldClock, compute_npc_speech_layout, parse_htn_file
+        from world_state import WorldState
+
+        domain = parse_htn_file(os.path.join(os.path.dirname(__file__), "..", "data", "planning", "npc.htn"))
+        ws = WorldState()
+        miller = HTNNPCAgent("Kang Penggiling", "miller", "shop", domain, ws)
+        shop = ShopkeeperNPC("Penjaga Toko", pos=(1600, 944))
+        miller.px, miller.py = 1600.0, 944.0
+        miller.say("Batch 2 ikut banting", duration=4.0)
+        shop.say("Batch 2 dibuka! Harga siap", duration=4.0)
+
+        surf = pygame.Surface((1024, 768), 0, 32)
+        cam = (1150, 680)
+        max_r = 592
+        layout = compute_npc_speech_layout([miller, shop], surf, cam, max_right=max_r)
+        self.assertEqual(len(layout), 2)
+        rects = list(layout.values())
+        self.assertFalse(rects[0].colliderect(rects[1]), f"Balon saling menimpa: {rects}")
+        for r in rects:
+            self.assertLessEqual(r.right, max_r, f"Balon keluar ke kanan panel Tab 4: {r}")
+
 
 if __name__ == "__main__":
     unittest.main()

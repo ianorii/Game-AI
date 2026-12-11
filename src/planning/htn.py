@@ -406,7 +406,9 @@ def _get_bubble_font() -> Any:
 
 def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
                        font: Optional[Any] = None, max_width: int = 208,
-                       max_right: Optional[int] = None) -> Optional[Any]:
+                       max_right: Optional[int] = None,
+                       avoid_rects: Optional[List[Any]] = None,
+                       rect_only: bool = False) -> Optional[Any]:
     """Menggambar balon percakapan ringkas (maks. 2 baris) di atas kepala NPC memakai 9-slice Sunnyside (surface cached)."""
     import pygame
     if not text or screen is None:
@@ -494,8 +496,146 @@ def draw_speech_bubble(screen: Any, text: str, anchor_x: int, anchor_y: int,
     by = int(anchor_y - box_h)
     bx = max(4, min(right_edge - box_w, bx))
     by = max(4, min(sh - box_h - 4, by))
-    screen.blit(surf, (bx, by))
-    return pygame.Rect(bx, by, box_w, box_h)
+    cand = pygame.Rect(bx, by, box_w, box_h)
+    if avoid_rects:
+        for _ in range(8):
+            hits = [r for r in avoid_rects if cand.colliderect(r)]
+            if not hits:
+                break
+            next_y = min(r.y - box_h - 4 for r in hits)
+            if next_y < 4:
+                shifted_left = max(4, min(r.x - box_w - 4 for r in hits))
+                if shifted_left != cand.x and shifted_left + box_w <= right_edge:
+                    cand.x = shifted_left
+                cand.y = 4
+                break
+            cand.y = next_y
+    if not rect_only:
+        screen.blit(surf, cand.topleft)
+    return cand
+
+
+def compute_npc_speech_layout(
+    npcs: List[Any],
+    screen: Any,
+    render_cam: Tuple[int, int],
+    max_right: Optional[int] = None,
+) -> Dict[int, Any]:
+    """Hitung rect balon NPC tersusun (tanpa tumpang tindih, ter-clamp kiri `max_right`)."""
+    cam_x, cam_y = render_cam
+    placed: List[Any] = []
+    layout: Dict[int, Any] = {}
+    ordered = sorted(npcs or (), key=lambda o: getattr(o, "py", 0), reverse=True)
+    for npc in ordered:
+        text = getattr(npc, "speech_text", None)
+        if not text:
+            continue
+        draw_x = int(npc.px - cam_x - 24)
+        draw_y = int(npc.py - cam_y - 42)
+        rect = draw_speech_bubble(
+            screen,
+            text,
+            draw_x + 24,
+            draw_y - 24,
+            max_right=max_right,
+            avoid_rects=placed,
+            rect_only=True,
+        )
+        if rect is not None:
+            layout[id(npc)] = rect
+            placed.append(rect)
+    return layout
+
+
+def draw_npc_speech_layout(
+    npcs: List[Any],
+    screen: Any,
+    render_cam: Tuple[int, int],
+    max_right: Optional[int] = None,
+) -> Dict[int, Any]:
+    """Gambar seluruh balon ucapan NPC dengan tumpukan vertikal anti-tumpang-tindih."""
+    cam_x, cam_y = render_cam
+    placed: List[Any] = []
+    layout: Dict[int, Any] = {}
+    ordered = sorted(npcs or (), key=lambda o: getattr(o, "py", 0), reverse=True)
+    for npc in ordered:
+        text = getattr(npc, "speech_text", None)
+        if not text:
+            continue
+        draw_x = int(npc.px - cam_x - 24)
+        draw_y = int(npc.py - cam_y - 42)
+        rect = draw_speech_bubble(
+            screen,
+            text,
+            draw_x + 24,
+            draw_y - 24,
+            max_right=max_right,
+            avoid_rects=placed,
+            rect_only=False,
+        )
+        if rect is not None:
+            layout[id(npc)] = rect
+            placed.append(rect)
+    return layout
+
+
+def _draw_npc_sprite_and_overlays(
+    npc: Any,
+    screen: Any,
+    render_cam: Tuple[int, int],
+    time: float,
+    name_color: Tuple[int, int, int],
+    hair_color: Optional[Tuple[int, int, int]] = None,
+    max_right: Optional[int] = None,
+    defer_speech: bool = False,
+    occupied_rects: Optional[List[Any]] = None,
+) -> None:
+    """Gambar sprite NPC, nama (tersembunyi bila tertutup balon), dan ekspresi/balon."""
+    import pygame
+    from hero_sprite import HeroSpriteManager
+    hsm = HeroSpriteManager.get_instance()
+    if hair_color is not None:
+        frames = hsm.get_npc_world_frames("idle", hair_style=npc.hair_style, hair_color=hair_color)
+    else:
+        frames = hsm.get_npc_world_frames("idle", hair_style=npc.hair_style)
+    if not frames:
+        return
+
+    cam_x, cam_y = render_cam
+    f_idx = int(time * 6.0) % len(frames)
+    frame_surf = frames[f_idx]
+    draw_x = int(npc.px - cam_x - 24)
+    draw_y = int(npc.py - cam_y - 42)
+
+    screen.blit(_get_npc_shadow_surf(), (draw_x + 10, draw_y + 36))
+    screen.blit(frame_surf, (draw_x, draw_y))
+
+    name_surf = _get_npc_name_surf(npc.name, name_color)
+    name_rect = pygame.Rect(
+        draw_x + 24 - name_surf.get_width() // 2,
+        draw_y - 12,
+        name_surf.get_width(),
+        name_surf.get_height(),
+    )
+    if not (occupied_rects and any(name_rect.colliderect(r) for r in occupied_rects)):
+        screen.blit(name_surf, name_rect.topleft)
+
+    if getattr(npc, "speech_text", None):
+        if not defer_speech:
+            draw_speech_bubble(screen, npc.speech_text, draw_x + 24, draw_y - 24, max_right=max_right)
+    elif getattr(npc, "expression", None) and npc.expression != "idle":
+        from asset_catalog import get_asset_catalog
+        cat = get_asset_catalog()
+        expr_surf = cat.get_image(f"UI/expression_{npc.expression}.png")
+        if expr_surf is not None:
+            ex_rect = pygame.Rect(
+                draw_x + 24 - expr_surf.get_width() // 2,
+                draw_y - 28,
+                expr_surf.get_width(),
+                expr_surf.get_height(),
+            )
+            if not (occupied_rects and any(ex_rect.colliderect(r) for r in occupied_rects)):
+                screen.blit(expr_surf, ex_rect.topleft)
 
 
 def _npc_clear_speech(npc: Any):
@@ -598,33 +738,20 @@ class ShopkeeperNPC:
         _npc_advance_speech(self, dt, clock=clock)
 
     def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0,
-             max_right: Optional[int] = None):
-        import pygame
-        from hero_sprite import HeroSpriteManager
-        hsm = HeroSpriteManager.get_instance()
-        frames = hsm.get_npc_world_frames("idle", hair_style=self.hair_style, hair_color=(90, 65, 50))
-        if not frames:
-            return
-        cam_x, cam_y = render_cam
-        f_idx = int(time * 6.0) % len(frames)
-        frame_surf = frames[f_idx]
-        draw_x = int(self.px - cam_x - 24)
-        draw_y = int(self.py - cam_y - 42)
-
-        screen.blit(_get_npc_shadow_surf(), (draw_x + 10, draw_y + 36))
-        screen.blit(frame_surf, (draw_x, draw_y))
-
-        name_surf = _get_npc_name_surf(self.name, (185, 235, 255))
-        screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
-
-        if self.speech_text:
-            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, max_right=max_right)
-        elif getattr(self, "expression", None) and self.expression != "idle":
-            from asset_catalog import get_asset_catalog
-            cat = get_asset_catalog()
-            expr_surf = cat.get_image(f"UI/expression_{self.expression}.png")
-            if expr_surf is not None:
-                screen.blit(expr_surf, (draw_x + 24 - expr_surf.get_width() // 2, draw_y - 28))
+             max_right: Optional[int] = None,
+             defer_speech: bool = False,
+             occupied_rects: Optional[List[Any]] = None):
+        _draw_npc_sprite_and_overlays(
+            self,
+            screen,
+            render_cam,
+            time,
+            name_color=(185, 235, 255),
+            hair_color=(90, 65, 50),
+            max_right=max_right,
+            defer_speech=defer_speech,
+            occupied_rects=occupied_rects,
+        )
 
 
 class HTNNPCAgent:
@@ -1080,41 +1207,21 @@ class HTNNPCAgent:
                     logger.warning("HTN callback on_task_complete untuk '%s' gagal: %s", self.name, exc)
 
     def draw(self, screen: Any, render_cam: Tuple[int, int], time: float = 0.0,
-             max_right: Optional[int] = None):
+             max_right: Optional[int] = None,
+             defer_speech: bool = False,
+             occupied_rects: Optional[List[Any]] = None):
         """Menggambar sprite NPC desa dengan layer Sunnyside, bayangan, nama, dan ikon ekspresi."""
-        import pygame
-        from hero_sprite import HeroSpriteManager
-        hsm = HeroSpriteManager.get_instance()
-        frames = hsm.get_npc_world_frames("idle", hair_style=self.hair_style)
-        if not frames:
-            return
-
-        cam_x, cam_y = render_cam
-        f_idx = int(time * 6.0) % len(frames)
-        frame_surf = frames[f_idx]
-
-        draw_x = int(self.px - cam_x - 24)
-        draw_y = int(self.py - cam_y - 42)
-
-        # Bayangan kaki (cached)
-        screen.blit(_get_npc_shadow_surf(), (draw_x + 10, draw_y + 36))
-
-        screen.blit(frame_surf, (draw_x, draw_y))
-
-        # Label nama NPC (cached)
-        name_surf = _get_npc_name_surf(self.name, (240, 235, 180))
-        screen.blit(name_surf, (draw_x + 24 - name_surf.get_width() // 2, draw_y - 12))
-
-        # Balon ucapan (prioritas di atas ikon ekspresi bila sedang berbicara)
-        if getattr(self, "speech_text", None):
-            draw_speech_bubble(screen, self.speech_text, draw_x + 24, draw_y - 24, max_right=max_right)
-        elif getattr(self, "expression", None) and self.expression != "idle":
-            from asset_catalog import get_asset_catalog
-            cat = get_asset_catalog()
-            icon_key = f"UI/expression_{self.expression}.png"
-            expr_surf = cat.get_image(icon_key)
-            if expr_surf is not None:
-                screen.blit(expr_surf, (draw_x + 24 - expr_surf.get_width() // 2, draw_y - 28))
+        _draw_npc_sprite_and_overlays(
+            self,
+            screen,
+            render_cam,
+            time,
+            name_color=(240, 235, 180),
+            hair_color=None,
+            max_right=max_right,
+            defer_speech=defer_speech,
+            occupied_rects=occupied_rects,
+        )
 
 
 # ==============================================================================

@@ -2220,12 +2220,24 @@ class Game:
             if (hasattr(self, "unified_panel") and self.unified_panel.visible)
             else None
         )
+        npc_bubble_rects: List[Any] = []
+        if hasattr(self, "npcs") and self.npcs:
+            from planning.htn import compute_npc_speech_layout, draw_npc_speech_layout
+            npc_layout = compute_npc_speech_layout(self.npcs, screen, render_cam, max_right=bubble_max_right)
+            npc_bubble_rects = list(npc_layout.values())
         for obj in sorted(drawables, key=_depth_key):
             if hasattr(obj, "is_open"):
                 # LockedGate
                 obj.draw(screen, render_cam, (self.hero.px, self.hero.py))
             elif hasattr(obj, "speech_text"):
-                obj.draw(screen, render_cam, self.time, max_right=bubble_max_right)
+                obj.draw(
+                    screen,
+                    render_cam,
+                    self.time,
+                    max_right=bubble_max_right,
+                    defer_speech=True,
+                    occupied_rects=npc_bubble_rects,
+                )
             elif hasattr(obj, "image") or hasattr(obj, "hair_style"):
                 obj.draw(screen, render_cam, self.time)
             else:
@@ -2236,6 +2248,9 @@ class Game:
                         obj.draw(screen, render_cam, (self.hero.px, self.hero.py))
                     except TypeError:
                         obj.draw(screen, render_cam)
+
+        if hasattr(self, "npcs") and self.npcs:
+            draw_npc_speech_layout(self.npcs, screen, render_cam, max_right=bubble_max_right)
 
         # Render indikator Click-to-Move ala Dota di atas tile peta
         if self.state == config.STATE_EXPLORATION and hasattr(self, "move_controller"):

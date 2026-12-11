@@ -6,12 +6,14 @@
 
 ## Eksplorasi
 - `WASD` / `Arrow Keys`: Gerak Hero manual (nonaktif otomatis saat `text_input_active` di Tab 4).
-- `Klik Kiri / Kanan`: Click-to-Move A*, serang goblin, atau interaksi target dekat.
+- `Klik Kiri (tanah) / Klik Kanan (RMB)`: Click-to-Move A* ke tile tujuan.
+- `Klik Kiri di Musuh (LMB Musuh)`: Serang goblin terdekat.
 - `Space`: Serang goblin terdekat.
 - `E`: Interaksi dengan objek / NPC terdekat (Toko, Bengkel, Ladang, Kandang, Kincir, Memancing).
 - `Tab`: Toggle Manual <-> Autopilot Hero.
 - `1`, `2`, `3`: Pilih tool build mode (`fire_trap`, `ice_trap`, `ice_monster`) saat Tab 4 tidak aktif.
-- `B` / `I`: Toggle Build Mode / Inventori.
+- `V`: Siklus tingkat detail overlay Pathfinding F1 (`L1`..`L4`).
+- `T` / `B` / `I`: Toggle Build Mode (`T`/`B`) / Inventori (`I`).
 - `R`: Reset game (hanya saat Tab 4 tertutup; pada Tab 4 tombol `R` dikonsumsi tanpa efek).
 
 ## Panel Inspeksi AI & Debug Overlay
