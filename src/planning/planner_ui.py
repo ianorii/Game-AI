@@ -1385,6 +1385,43 @@ class UnifiedPlannerPanel:
                 lo = mid + 1
         return best
 
+    def _wrap_words_ellipsis(
+        self,
+        font: pygame.font.Font,
+        text: str,
+        max_width: int,
+        max_lines: int = 2,
+    ) -> List[str]:
+        """Membungkus teks ke maksimal `max_lines` baris dengan ellipsis rapi di batas kata."""
+        words = str(text or "").strip().split()
+        if not words or max_lines <= 0:
+            return []
+        lines: List[str] = []
+        idx = 0
+        while idx < len(words) and len(lines) < max_lines:
+            curr: List[str] = []
+            while idx < len(words):
+                cand = " ".join(curr + [words[idx]])
+                if font.size(cand)[0] <= max_width:
+                    curr.append(words[idx])
+                    idx += 1
+                elif not curr:
+                    curr.append(self._fit_text(font, words[idx], max_width))
+                    idx += 1
+                    break
+                else:
+                    break
+            lines.append(" ".join(curr))
+        if idx < len(words) and lines:
+            last_words = lines[-1].split()
+            while last_words and font.size(" ".join(last_words) + "...")[0] > max_width:
+                last_words.pop()
+            if last_words:
+                lines[-1] = " ".join(last_words) + "..."
+            else:
+                lines[-1] = self._fit_text(font, lines[-1], max_width)
+        return lines
+
     def _draw_llm_mas_tab(
         self,
         screen: pygame.Surface,
@@ -1560,7 +1597,7 @@ class UnifiedPlannerPanel:
             s.blit(self._render_cached(self.font_tab4_label, "Tani (baris) / Kang (kolom)", ink_sub), (m_x, m_y))
             for hl, hx in (("JAGA", m_x + 68), ("BANTING", m_x + 68 + cell_w)):
                 s.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 4, m_y + 13))
-            for r_i, (r_lbl, v1, v2, is_ne_row) in enumerate((("JAGA", "6, 6", "2, 9", False), ("BANT", "9, 2", "4,4 NE", True))):
+            for r_i, (r_lbl, v1, v2, is_ne_row) in enumerate((("JAGA", "6, 6", "2, 9", False), ("BANTING", "9, 2", "4,4 NE", True))):
                 ry_cell = m_y + 27 + r_i * (cell_h + 2)
                 s.blit(self._render_cached(self.font_tab4_label, r_lbl, ink_sub), (m_x, ry_cell))
                 for c_i, val in enumerate((v1, v2)):
@@ -1647,34 +1684,63 @@ class UnifiedPlannerPanel:
                 b_fit = self._fit_text(self.font_tab4_label, badge_s, pr.w - 18)
                 s.blit(self._render_cached(self.font_tab4_label, b_fit, txt_c), (pr.x + 15, pr.y + 1))
 
-            # Log 7 baris terakhir (terbaru di bawah)
-            ly = 48
+            # Log 4 entri terakhir: tool-call 2 baris (status + reason #475569 maks 2 baris ellipsis batas kata), PEMAIN 1 baris
+            ly = 47
+            max_log_y = lr.h - 50
+            reason_sec_col = (71, 85, 105)  # #475569
             if not logs:
                 s.blit(self._render_cached(self.font_tab4_label, "Belum ada tool-call. Tekan [1] Mulai.", ink_sub), (14, ly + 8))
             else:
-                for entry in logs[-7:]:
+                recent_entries = logs[-4:]
+                rendered_blocks = []
+                for entry in recent_entries:
                     d_txt = entry.get("display_text")
-                    if d_txt:
-                        row_str = str(d_txt)
-                    else:
-                        r_name = entry.get("role", "")
-                        short_r = "Tani" if r_name == "farmer" else ("Kang" if r_name == "miller" else ("Pemain" if r_name == "player" else r_name))
-                        reason_s = self._fit_text(self.font_tab4_label, str(entry.get("reason", "")), 115)
-                        res_tok = "ok" if entry.get("ok") else f"ERR:{entry.get('error_type') or 'err'}"
-                        t_val = int(float(entry.get("t_sim", 0.0)))
-                        row_str = f"{t_val}s {short_r} {entry.get('tool', '')} {reason_s} {res_tok}"
+                    if d_txt or entry.get("source") == "player":
+                        row1 = self._fit_text(self.font_tab4_label, str(d_txt or entry.get("reason", "")), lr.w - 26)
+                        col1 = ink_red if not entry.get("ok") else ink_navy
+                        rendered_blocks.append((row1, col1, []))
+                        continue
 
+                    r_name = entry.get("role", "")
+                    short_r = "Tani" if r_name == "farmer" else ("Kang" if r_name == "miller" else ("Pemain" if r_name == "player" else str(r_name)))
+                    tool_nm = str(entry.get("tool", ""))
+                    src = entry.get("source", "agent")
+                    src_tag = f" [{src}]" if src in ("fallback", "auto") else ""
+                    res_tok = "ok" if entry.get("ok") else f"ERR:{entry.get('error_type') or 'err'}"
+                    header_str = self._fit_text(self.font_tab4_label, f"{short_r} {tool_nm}{src_tag} {res_tok}", lr.w - 26)
                     if not entry.get("ok"):
-                        r_col = ink_red
-                    elif entry.get("source") in ("fallback", "auto"):
-                        r_col = ink_amber
-                    elif entry.get("display_text") or entry.get("source") == "player":
-                        r_col = ink_navy
+                        col1 = ink_red
+                    elif src in ("fallback", "auto"):
+                        col1 = ink_amber
                     else:
-                        r_col = ink_dark
-                    row_fit = self._fit_text(self.font_tab4_label, row_str, lr.w - 26)
-                    s.blit(self._render_cached(self.font_tab4_label, row_fit, r_col), (14, ly))
-                    ly += 16
+                        col1 = ink_dark
+                    reason_raw = str(entry.get("reason", "") or "").strip()
+                    r_lines = self._wrap_words_ellipsis(self.font_tab4_label, reason_raw, lr.w - 32, max_lines=2) if reason_raw else []
+                    rendered_blocks.append((header_str, col1, r_lines))
+
+                # Pastikan blok terbaru (maks 4) selalu muat sebelum kotak chat tanpa meluap
+                selected = []
+                used_h = 0
+                for blk in reversed(rendered_blocks):
+                    _, _, r_lines = blk
+                    blk_h = 15 + (13 * len(r_lines) if r_lines else 0) + 2
+                    if selected and (used_h + blk_h) > (max_log_y - ly):
+                        break
+                    selected.append((blk, blk_h))
+                    used_h += blk_h
+                selected.reverse()
+
+                for (h_str, h_col, r_lines), _bh in selected:
+                    if ly + 14 > max_log_y:
+                        break
+                    s.blit(self._render_cached(self.font_tab4_label, h_str, h_col), (14, ly))
+                    ly += 14
+                    for r_ln in r_lines:
+                        if ly + 13 > max_log_y:
+                            break
+                        s.blit(self._render_cached(self.font_tab4_label, r_ln, reason_sec_col), (20, ly))
+                        ly += 13
+                    ly += 2
 
             # Kotak input 1 baris di bagian bawah kartu + baris feedback
             box_r = pygame.Rect(10, lr.h - 48, lr.w - 20, 24)

@@ -487,11 +487,19 @@ class TestUIKit(unittest.TestCase):
         # Paksa cek string render kartu 1 (tidak boleh ada pengumuman 'Ronde terakhir: Tani BANTING')
         self.assertEqual(len(contract.price_war.history), 0)
         panel.draw(canvas, mcp_bridge=bridge)
-        # Render text helper memastikan string 300 karakter tidak pernah melebihi lebar kartu
+        # Render text helper memastikan string 300 karakter (berkata maupun tanpa spasi) tidak melebihi lebar kartu
         long_str = "A" * 300
         fitted = panel._fit_text(panel.font_tab4_label, long_str, 398 - 26)
         self.assertLessEqual(panel.font_tab4_label.size(fitted)[0], 398 - 26)
-        contract.record_log("farmer", "post_message", long_str, False, "message_too_long")
+        spaced_300 = " ".join(["panen"] * 50)
+        self.assertGreaterEqual(len(spaced_300), 299)
+        wrapped = panel._wrap_words_ellipsis(panel.font_tab4_label, spaced_300, 398 - 32, max_lines=2)
+        self.assertEqual(len(wrapped), 2)
+        self.assertTrue(wrapped[-1].endswith("..."))
+        for ln in wrapped:
+            self.assertLessEqual(panel.font_tab4_label.size(ln)[0], 398 - 32)
+        contract.record_log("farmer", "run_skill", "Jaga stok dan panen tepat waktu", True, None, source="fallback")
+        contract.record_log("farmer", "post_message", spaced_300, False, "message_too_long")
         panel.draw(canvas, mcp_bridge=bridge, text_input_active=True, chat_text="X" * 140, chat_feedback="ERR:" + long_str, chat_feedback_ok=False)
 
         # 4. Benchmark 300 frame render Tab 4 < 5 ms
