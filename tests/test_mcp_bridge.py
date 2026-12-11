@@ -379,7 +379,6 @@ class TestMCPBridgeM1(unittest.TestCase):
         self.assertFalse(game_off.enable_mcp_bridge)
         self.assertIsNone(game_off.contract)
         self.assertIsNone(game_off.mcp_bridge)
-        self.assertIsNotNone(game_off.mas_manager)
 
     def test_m1b_player_chat_routing_limits_seq_and_reply(self):
         import threading

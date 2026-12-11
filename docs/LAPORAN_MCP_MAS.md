@@ -1,6 +1,6 @@
 # Laporan Arsitektur MCP, LLM & Multi-Agent System: Eldoria Sunnyside Isle
 
-> Dokumen ini menjelaskan arsitektur aktif demo sidang untuk **Skenario Tunggal "Kontrak Pasokan Desa"** (`--mcp-server` + dua proses host eksternal via Model Context Protocol `mcp==2.3.0`). Modul lama (`src/llm/` dan `src/multiagent/coordinator.py` `VillageMASManager`) dipertahankan hanya untuk kompatibilitas `--demo-mas` dan unit test lama; demo sidang memakai jalur terisolasi `src/mcp_bridge/` + `src/mcp_server/` + `agents/`.
+> Dokumen ini menjelaskan arsitektur aktif demo sidang untuk **Kontrak Pasokan Desa & Asisten Pemain** (`--mcp-server` + proses host eksternal via Model Context Protocol `mcp==2.3.0` di jalur `src/mcp_bridge/` + `src/mcp_server/` + `agents/`).
 
 ---
 
@@ -126,6 +126,6 @@ Kontrak Pasokan Desa menggabungkan koordinasi tugas HTN deterministik dan dilema
 5. **Label Sumber Agen Deklaratif (`X-Agent-Label`)**: Lencana di Tab 4 (`SKRIP`, nama model, atau `?`) dibaca oleh `_RoleHeaderASGIWrapper` dari header HTTP yang dikirim oleh klien itu sendiri; lencana ini bersifat **deklaratif** untuk kejujuran tampilan demo lokal, bukan autentikasi kriptografis.
 6. **Memori Sederhana**: Memori agen hanya menyimpan riwayat ringkas (`<= 8` giliran terakhir tanpa state lama) serta daftar catatan FIFO (`<= 20` entri maks 200 karakter di `agents/memory_<role>.json`), **tanpa RAG vektor** dan **tanpa refleksi otomatis** di luar panggilan `remember`.
 7. **Ketahanan Prompt Injection Ditutup Secara Struktural**: Serangan injeksi lintas-NPC atau perintah ilegal pengguna tidak mengandalkan kepatuhan prompt semata, melainkan diblokir oleh desain (whitelist enum `tools`, validasi argumen & peran di `src/mcp_bridge/tools.py`, endpoint terisolasi `/farmer` & `/miller`) dan diverifikasi di unit test.
-8. **Pemisahan dari Eksperimen Arsitektur Lama**: Metrik C0–C2 atau catatan eksperimen pada modul `src/llm/` dan `VillageMASManager` berasal dari arsitektur sebelumnya dan **tidak disajikan** sebagai bukti performa sistem MCP ini.
+8. **Evaluasi Terfokus pada Jalur MCP Aktif**: Pengukuran demo sidang berfokus pada eksekusi host eksternal via server MCP (`src/mcp_bridge/`, `src/mcp_server/`, `agents/`) dan tidak mencampurkannya dengan eksperimen in-game lama yang telah dihapus.
 9. **MCP Nyata Lokal Tanpa Autentikasi**: Server menggunakan SDK resmi `mcp==2.3.0` (*StreamableHTTP*) yang mengikat `127.0.0.1` saja untuk demo lokal sehingga tidak menyertakan lapisan OAuth/JWT maupun TLS eksternal.
 10. **Mekanisme Fallback Otomatis**: Kontrak tetap dapat selesai hingga `COMPLETE` meskipun sebagian atau seluruh agen eksternal tidak aktif melalui HTN fallback internal (`[fallback]`/`[auto]`), dan setiap eksekusi fallback selalu dicatat eksplisit pada log serta UI.

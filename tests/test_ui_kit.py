@@ -63,11 +63,11 @@ class TestUIKit(unittest.TestCase):
         panel.visible = True
         panel.active_tab = 4
         canvas = pygame.Surface((1024, 768), 0, 32)
-        # Uji render fallback (mas_manager=None) dengan warm-up + ukur frame time
-        panel.draw(canvas, mas_manager=None)
+        # Uji render fallback (mcp_bridge=None) dengan warm-up + ukur frame time
+        panel.draw(canvas)
         t0 = time.perf_counter()
         for _ in range(20):
-            panel.draw(canvas, mas_manager=None)
+            panel.draw(canvas)
         avg_ms = (time.perf_counter() - t0) * 1000.0 / 20.0
         self.assertLess(avg_ms, 5.0, f"Draw Tab 4 terlalu lambat: {avg_ms:.2f} ms")
         self.assertGreaterEqual(panel.font_tab4_body.get_height(), 13)
@@ -79,7 +79,7 @@ class TestUIKit(unittest.TestCase):
         kit.warm_up()
         self.assertGreater(len(kit._scaled_cache), 10)
         panel = UnifiedPlannerPanel()
-        panel.warm_up(mas_manager=None)
+        panel.warm_up()
         self.assertFalse(panel.visible)
 
     def test_06_all_tabs_liteui_render_fast_and_checkbox_helper(self):
@@ -94,14 +94,14 @@ class TestUIKit(unittest.TestCase):
         self.assertEqual(cb_on.size, (14, 14))
 
         panel = UnifiedPlannerPanel()
-        panel.warm_up(mas_manager=None)
+        panel.warm_up()
         panel.visible = True
         for tab_idx in (0, 1, 2, 3, 4):
             panel.active_tab = tab_idx
-            panel.draw(canvas, mas_manager=None)
+            panel.draw(canvas)
             t0 = time.perf_counter()
             for _ in range(15):
-                panel.draw(canvas, mas_manager=None)
+                panel.draw(canvas)
             avg_ms = (time.perf_counter() - t0) * 1000.0 / 15.0
             self.assertLess(avg_ms, 5.0, f"Tab {tab_idx} terlalu lambat: {avg_ms:.2f} ms")
 
@@ -329,40 +329,11 @@ class TestUIKit(unittest.TestCase):
                 {"eu_engage": 6.8, "eu_evade": -1.5, "eu_heal": -3.0, "p_win": 0.99},
             ),
         )
-        fake_trace = SimpleNamespace(
-            status="OK", latency_ms=12.3, error_count=0,
-            thought=long300, action=long300, args={"k": long300}, observation=long300,
-        )
-        fake_agent = SimpleNamespace(
-            mode_label="LLM", status="OK", error_count=0, traces=[fake_trace],
-            total_error_count=lambda: 0,
-            memory=SimpleNamespace(
-                short_term=SimpleNamespace(estimate_tokens=lambda: 120),
-                episodic=SimpleNamespace(events=[long300], lessons=[long300]),
-            ),
-        )
-        fake_task = SimpleNamespace(task_id="T1", title=long300, owner=long300, status="CLAIMED")
-        fake_msg = SimpleNamespace(sender="Pak Tani", recipient="Kang", content=long300, trusted=True)
-        fake_pw = SimpleNamespace(
-            round=1, max_rounds=5, active=True, history=[], betrayal_count=0,
-            cumulative_payoffs={"farmer": 6, "miller": 6},
-        )
-        fake_mas = SimpleNamespace(
-            selected_agent_name="Pak Tani",
-            agents={"Pak Tani": fake_agent},
-            guardrails=SimpleNamespace(blocked_count=0),
-            semantic_rag=SimpleNamespace(last_hits=[(long300, 0.99)]),
-            ledger=SimpleNamespace(locks={long300: "Pak Tani"}, tasks={"T1": fake_task}),
-            board=SimpleNamespace(recent_messages=lambda n=1: [fake_msg]),
-            price_war=fake_pw,
-            world_state=None,
-        )
-
         for tab_idx in (0, 1, 2, 3, 4):
             panel.active_tab = tab_idx
             panel.draw(
                 canvas, autopilot=fake_auto, farmer=fake_npc, miller=fake_npc,
-                combat_model=fake_cm, mas_manager=fake_mas,
+                combat_model=fake_cm,
             )
         self.assertGreater(len(rendered_widths), 20)
 
@@ -437,7 +408,7 @@ class TestUIKit(unittest.TestCase):
 
         # Pindah tab -> wajib invalidate
         panel.active_tab = 4
-        panel.draw(canvas, autopilot=auto, mas_manager=None)
+        panel.draw(canvas, autopilot=auto)
         self.assertEqual(panel._panel_cache_misses, misses_1 + 2)
 
     def test_12_tab4_m5_badges_security_overflow_and_300f_budget(self):

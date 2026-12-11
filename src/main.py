@@ -247,7 +247,6 @@ class Game:
         from planning.planner_ui import ExpeditionPlanPanel, HTNPlanPanel, UnifiedPlannerPanel
         from planning.htn import parse_htn_file, HTNNPCAgent, ShopkeeperNPC, WorldClock
         from planning.companion import CompanionNPC
-        from multiagent.coordinator import VillageMASManager
 
         self.autopilot_controller = AutopilotController(self.world_state, hero=self.hero, game_map=self.game_map, game=self)
         self.expedition_panel = ExpeditionPlanPanel()
@@ -273,16 +272,7 @@ class Game:
         self.assistant_npc.ensure_walkable(self.game_map)
         self.npcs = [self.farmer_npc, self.miller_npc, self.shopkeeper_npc, self.assistant_npc]
 
-        # ---- Sistem LLM Agent & Multi-Agent (Materi 10 & 11) ----
-        self.mas_manager = VillageMASManager(
-            self.farmer_npc,
-            self.miller_npc,
-            self.shopkeeper_npc,
-            self.world_state,
-            self.world_clock,
-            autopilot_controller=self.autopilot_controller,
-            on_log=self.log,
-        )
+        # ---- Sistem LLM Agent & Multi-Agent MCP (Materi 10 & 11) ----
         self._set_text_input_active(False)
         self._tab4_chat_text = ""
         self._tab4_chat_feedback = ""
@@ -304,7 +294,7 @@ class Game:
         else:
             self.contract = None
             self.mcp_bridge = None
-        self.unified_panel.warm_up(mas_manager=self.mas_manager, mcp_bridge=self.mcp_bridge)
+        self.unified_panel.warm_up(mcp_bridge=self.mcp_bridge)
 
         # ---- Sistem Ketidakpastian & Bayesian Weather (Putaran 3) ----
         from decision.weather_manager import WeatherManager
@@ -1409,8 +1399,6 @@ class Game:
                         else:
                             if obs not in self.game_map.dynamic_obstacles:
                                 self.game_map.dynamic_obstacles.append(obs)
-                    if hasattr(self, "mas_manager") and self.mas_manager:
-                        self.mas_manager.on_world_loaded()
                     self.log("Game berhasil dimuat dari data/savegame.json!", config.GREEN)
                 else:
                     self.log("Gagal memuat savegame!", config.RED)
@@ -1676,8 +1664,6 @@ class Game:
                     npc.update(dt, clock=self.world_clock, hero=self.hero, game_map=self.game_map)
         if getattr(self, "enable_mcp_bridge", False) and getattr(self, "mcp_bridge", None) is not None:
             self.mcp_bridge.step(dt)
-        elif hasattr(self, "mas_manager") and self.mas_manager:
-            self.mas_manager.update(dt)
         if hasattr(self, "weather_manager") and self.weather_manager:
             w_msg = self.weather_manager.update(dt)
             if w_msg:
@@ -2314,7 +2300,6 @@ class Game:
                     combat_model=getattr(self, "combat_risk_model", None),
                     goblins=getattr(self, "goblins", None),
                     world_state=getattr(self, "world_state", None),
-                    mas_manager=getattr(self, "mas_manager", None),
                     mcp_bridge=getattr(self, "mcp_bridge", None),
                     text_input_active=getattr(self, "text_input_active", False),
                     chat_text=getattr(self, "_tab4_chat_text", ""),
@@ -3684,8 +3669,6 @@ def main(argv=None):
                         help="tentukan status berita cuaca untuk demo deterministik (berita/cerah)")
     parser.add_argument("--demo-replan", action="store_true",
                         help="picu replan STRIPS deterministik untuk demonstrasi sidang")
-    parser.add_argument("--demo-mas", action="store_true",
-                        help="buka Tab 4 LLM/MAS dan mulai skenario Festival Panen deterministik")
     parser.add_argument("--demo-ready", action="store_true",
                         help="siapkan modal presentasi (150 koin + 2 potion) untuk alur Toko -> CSP -> Boss")
     parser.add_argument("--mcp-bridge", action="store_true",
@@ -3791,13 +3774,6 @@ def main(argv=None):
             game.world_state.inventory.add_item("potion_red", 2 - game.world_state.inventory.get_item_count("potion_red"))
         game.log("[DEMO READY] Mode presentasi aktif: 150 Koin & 2 Health Potion siap di tas!", config.GOLD)
 
-    if getattr(args, "demo_mas", False):
-        if hasattr(game, "unified_panel"):
-            game.unified_panel.visible = True
-            game.unified_panel.active_tab = 4
-        if hasattr(game, "mas_manager") and game.mas_manager:
-            game.mas_manager.start_festival_scenario()
-            game.log("[DEMO MAS] Tab 4 LLM/MAS & Skenario Festival Panen dimulai!", config.GOLD)
     mcp_srv = None
     if getattr(args, "mcp_server", False) and getattr(game, "mcp_bridge", None) is not None:
         from mcp_server import MCPGameServer

@@ -518,11 +518,7 @@ class UnifiedPlannerPanel:
         )
         self._load_icons()
 
-    def warm_up(
-        self,
-        mas_manager: Optional[Any] = None,
-        mcp_bridge: Optional[Any] = None,
-    ):
+    def warm_up(self, mcp_bridge: Optional[Any] = None):
         """Memanaskan cache UIKit 9-slice, font tema, bubble NPC, dan seluruh tab 0..4 saat startup."""
         from ui.kit import get_ui_kit
         from ui.theme import warm_up_theme_fonts
@@ -541,7 +537,7 @@ class UnifiedPlannerPanel:
                 self.active_tab = tab_idx
                 self.draw(dummy_surf)
             self.active_tab = 4
-            self.draw(dummy_surf, mas_manager=mas_manager, mcp_bridge=mcp_bridge)
+            self.draw(dummy_surf, mcp_bridge=mcp_bridge)
         finally:
             self.visible = prev_vis
             self.active_tab = prev_tab
@@ -1409,7 +1405,6 @@ class UnifiedPlannerPanel:
     def _draw_llm_mas_tab(
         self,
         screen: pygame.Surface,
-        mas_manager: Optional[Any] = None,
         mcp_bridge: Optional[Any] = None,
         text_input_active: bool = False,
         chat_text: str = "",
@@ -1446,48 +1441,18 @@ class UnifiedPlannerPanel:
             s.blit(surf, (12, 3))
 
         if mcp_bridge is None:
-            pw_mas = getattr(mas_manager, "price_war", None) if mas_manager is not None else None
-            hist_mas = getattr(pw_mas, "history", None) if pw_mas is not None else None
-            mas_legacy_active = bool(
-                pw_mas is not None and (
-                    getattr(pw_mas, "active", False)
-                    or bool(hist_mas)
-                    or getattr(mas_manager, "scenario", "DEFAULT") != "DEFAULT"
-                )
-            )
-            last_mas = hist_mas[-1] if (mas_legacy_active and hist_mas) else None
-            if mas_legacy_active:
-                if last_mas is not None:
-                    f_a = last_mas.actions.get("farmer", "-")
-                    m_a = last_mas.actions.get("miller", "-")
-                    if last_mas.betrayals:
-                        b_who = " & ".join("Tani" if b == "farmer" else "Kang" for b in last_mas.betrayals)
-                        mas_last_txt = f"Ronde terakhir: Tani {f_a} | Kang {m_a} ({b_who} ingkar)"
-                    else:
-                        mas_last_txt = f"Ronde terakhir: Tani {f_a} | Kang {m_a}"
-                else:
-                    mas_last_txt = "Ronde terakhir: belum ada ronde selesai"
-            else:
-                mas_last_txt = ""
-
-            c1_mas_key = (
-                "no_bridge", c1_rect.size, mas_legacy_active, mas_last_txt,
-            )
+            c1_mas_key = ("no_bridge", c1_rect.size)
 
             def _paint_empty_c1(s: pygame.Surface, lr: pygame.Rect):
                 self._draw_white_card(
                     s, lr, "1. KONTRAK & HARGA",
-                    right_text="DEMO MAS" if mas_legacy_active else "NONAKTIF",
-                    right_col=theme.TEXT_GOLD_ON_DARK if mas_legacy_active else theme.TEXT_MUTED_DARK,
-                    stripe_col=ink_navy if mas_legacy_active else theme.BORDER_SLATE,
+                    right_text="NONAKTIF",
+                    right_col=theme.TEXT_MUTED_DARK,
+                    stripe_col=theme.BORDER_SLATE,
                 )
-                msg = "Mode --demo-mas aktif (tanpa --mcp-server)" if mas_legacy_active else "Jalankan game dengan --mcp-server"
+                msg = "Jalankan game dengan --mcp-server"
                 msg_surf = self._render_cached(self.font_tab4_body, self._fit_text(self.font_tab4_body, msg, lr.w - 28), ink_dark)
-                s.blit(msg_surf, ((lr.w - msg_surf.get_width()) // 2, lr.h // 2 - (10 if mas_last_txt else 4)))
-                if mas_last_txt:
-                    l_col = ink_red if (last_mas and last_mas.betrayals) else ink_sub
-                    l_surf = self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, mas_last_txt, lr.w - 28), l_col)
-                    s.blit(l_surf, (14, lr.h - 26))
+                s.blit(msg_surf, ((lr.w - msg_surf.get_width()) // 2, lr.h // 2 - 4))
 
             def _paint_empty_c2(s: pygame.Surface, lr: pygame.Rect):
                 self._draw_white_card(s, lr, "2. AGEN & LOG", stripe_col=theme.BORDER_SLATE)
@@ -1804,7 +1769,6 @@ class UnifiedPlannerPanel:
         combat_model: Optional[Any],
         goblins: Optional[List[Any]],
         world_state: Optional[Any],
-        mas_manager: Optional[Any],
         mcp_bridge: Optional[Any] = None,
         text_input_active: bool = False,
         chat_text: str = "",
@@ -1882,22 +1846,7 @@ class UnifiedPlannerPanel:
             )
         if tab == 4:
             if mcp_bridge is None:
-                pw_mas = getattr(mas_manager, "price_war", None) if mas_manager is not None else None
-                hist_mas = getattr(pw_mas, "history", None) if pw_mas is not None else None
-                mas_legacy_active = bool(
-                    pw_mas is not None and (
-                        getattr(pw_mas, "active", False)
-                        or bool(hist_mas)
-                        or getattr(mas_manager, "scenario", "DEFAULT") != "DEFAULT"
-                    )
-                )
-                last_m = hist_mas[-1] if (mas_legacy_active and hist_mas) else None
-                return (
-                    common,
-                    mas_legacy_active,
-                    len(hist_mas) if hist_mas else 0,
-                    (last_m.round_num, last_m.actions.get("farmer"), last_m.actions.get("miller"), tuple(last_m.betrayals or ())) if last_m else None,
-                )
+                return (common, "no_bridge")
             c = mcp_bridge.contract
             logs = c.get_logs()
             last_log = logs[-1] if logs else None
@@ -1934,7 +1883,7 @@ class UnifiedPlannerPanel:
              clock: Optional[WorldClock] = None, weather_mgr: Optional[Any] = None,
              camera: Optional[Tuple[int, int]] = None, hero: Optional[Any] = None,
              combat_model: Optional[Any] = None, goblins: Optional[List[Any]] = None,
-             world_state: Optional[Any] = None, mas_manager: Optional[Any] = None,
+             world_state: Optional[Any] = None,
              mcp_bridge: Optional[Any] = None, text_input_active: bool = False,
              chat_text: str = "", chat_feedback: str = "", chat_feedback_ok: bool = True):
         """Menggambar panel terpadu satu jendela dengan surface cache berbasis invalidasi data."""
@@ -1952,7 +1901,7 @@ class UnifiedPlannerPanel:
 
         state_key = self._compute_panel_cache_key(
             autopilot, farmer, miller, clock, weather_mgr, hero,
-            combat_model, goblins, world_state, mas_manager,
+            combat_model, goblins, world_state,
             mcp_bridge=mcp_bridge,
             text_input_active=text_input_active,
             chat_text=chat_text,
@@ -2019,7 +1968,6 @@ class UnifiedPlannerPanel:
             elif self.active_tab == 4:
                 self._draw_llm_mas_tab(
                     buf,
-                    mas_manager=mas_manager,
                     mcp_bridge=mcp_bridge,
                     text_input_active=text_input_active,
                     chat_text=chat_text,
