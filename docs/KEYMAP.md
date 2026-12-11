@@ -33,4 +33,6 @@
     - `Backspace`: Hapus satu karakter.
     - Tombol lain (termasuk `WASD`, `1`, `0`, `R`) dikonsumsi agar Hero tidak bergerak dan kontrak tidak terpicu.
 - `2`, `3`, `4`, `5`, `R`, `C`: Dikonsumsi tanpa efek saat Tab 4 aktif (mencegah bocor ke hotkey/gameplay lain).
+- **Lencana Agen (`2. AGEN & LOG`)**: Menampilkan status koneksi & sumber agen (`Tani: ...`, `Kang: ...`). Label sumber (`SKRIP` atau label klien lain) bersifat **deklaratif** (dikirim sendiri oleh klien melalui HTTP header `X-Agent-Label`); jika klien terhubung tanpa mengirim header tersebut, lencana amber `?` ditampilkan.
+
 
