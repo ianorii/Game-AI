@@ -1,0 +1,53 @@
+"""
+src/mcp_bridge/config.py - Konstanta tunggal dan tabel izin peran untuk MCP Bridge M1.
+"""
+
+from typing import Any, Dict, FrozenSet, Tuple
+
+
+BRIDGE_CONFIG: Dict[str, Any] = {
+    "BATCHES": 3,
+    "FALLBACK_AFTER": 20.0,       # sim-s: jalankan skill fallback jika task masih OPEN & NPC IDLE
+    "BATCH_HARD_DEADLINE": 90.0,  # sim-s: eskalasi & tutup batch bila melewati batas ini
+    "STANCE_DEADLINE": 30.0,      # sim-s: auto-commit JAGA bila belum submit stance
+    "BATCH_GAP": 3.0,             # sim-s: jeda antar batch sebelum batch berikutnya dibuka
+    "MAX_MSG_PER_BATCH": 2,       # kuota post_message per peran per batch
+    "MSG_MAX_CHARS": 140,         # panjang maksimal content post_message
+    "REASON_MAX_WORDS": 25,       # batas potong kata argumen reason pada tool tulis
+    "CMD_TIMEOUT": 3.0,           # wall-s: batas tunggu future Executor -> error game_busy
+    "MAX_CMDS_PER_FRAME": 8,      # maksimal perintah dipompa dari queue per frame
+    "SNAPSHOT_INTERVAL": 0.25,    # sim-s: interval publikasi snapshot immutable
+    "LOG_RING": 50,               # kapasitas ring buffer log tool-call
+}
+
+ROLE_DISPLAY_NAMES: Dict[str, str] = {
+    "farmer": "Pak Tani",
+    "miller": "Kang Penggiling",
+    "shopkeeper": "Penjaga Toko",
+}
+
+ROLE_TOOLS: Dict[str, Tuple[str, ...]] = {
+    "farmer": ("get_state", "run_skill", "post_message", "submit_price_stance"),
+    "miller": ("get_state", "run_skill", "post_message", "submit_price_stance"),
+    "shopkeeper": ("get_state",),
+}
+
+ROLE_SKILLS: Dict[str, Tuple[str, ...]] = {
+    "farmer": ("manage_farm", "care_animals"),
+    "miller": ("mill_cycle",),
+    "shopkeeper": (),
+}
+
+VALID_STANCES: FrozenSet[str] = frozenset({"JAGA", "BANTING"})
+ALLOWED_RECIPIENTS: FrozenSet[str] = frozenset({"Pak Tani", "Kang Penggiling", "Penjaga Toko", "ALL"})
+
+
+def format_permissions_table() -> str:
+    """Cetak tabel izin tool dan skill per peran langsung dari konfigurasi kode."""
+    lines = ["role       | tools                                                        | skills"]
+    lines.append("-" * 92)
+    for role in ("farmer", "miller", "shopkeeper"):
+        tools_str = ", ".join(ROLE_TOOLS[role])
+        skills_str = ", ".join(ROLE_SKILLS[role]) or "-"
+        lines.append(f"{role:<10} | {tools_str:<60} | {skills_str}")
+    return "\n".join(lines)
