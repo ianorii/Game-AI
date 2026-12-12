@@ -438,12 +438,23 @@ class TestUIKit(unittest.TestCase):
         for attr in ("font_tab4_title", "font_tab4_body", "font_tab4_label", "font_tab4_mono"):
             self.assertGreaterEqual(getattr(panel, attr).get_height(), 17)
 
-        # 2. Lencana "?" amber saat label tidak ada & "SKRIP" saat berskrip
+        # 2. Lencana "?" amber saat label tidak ada, "SKRIP" hijau, "LLM" biru (tanpa nama model gemini-...)
         bridge.start_contract()
         bridge.touch_role("farmer")
         bridge.set_agent_label("farmer", None)
         bridge.touch_role("miller")
         bridge.set_agent_label("miller", "SKRIP")
+        bridge.touch_role("assistant")
+        bridge.set_agent_label("assistant", "gemini-3.5-flash-lite")
+
+        rendered_strings = []
+        orig_render_cached = panel._render_cached
+
+        def _cap_render(font, text, color):
+            rendered_strings.append(str(text))
+            return orig_render_cached(font, text, color)
+
+        panel._render_cached = _cap_render
         panel.draw(canvas, mcp_bridge=bridge)
         c2_surf = panel._subcard_cache["tab4_c2"][1]
         # Pastikan tint amber hadir pada kartu 2 (lencana '?' tanpa label)
@@ -452,6 +463,10 @@ class TestUIKit(unittest.TestCase):
             for x in range(14, 180, 10)
         )
         self.assertTrue(has_amber_tint, "Lencana '?' harus memakai latar amber saat header X-Agent-Label absen")
+        self.assertIn("Tani · ?", rendered_strings)
+        self.assertIn("Kang · SKRIP", rendered_strings)
+        self.assertIn("Asisten · LLM", rendered_strings)
+        self.assertFalse(any("gemini" in s.lower() for s in rendered_strings), f"Nama model tidak boleh tampil: {rendered_strings}")
 
         # 3. Stance belum terungkap TIDAK tampil di Kartu 1 sebelum resolve
         contract.price_war.submit_stance("farmer", "BANTING")
@@ -471,7 +486,26 @@ class TestUIKit(unittest.TestCase):
             self.assertLessEqual(panel.font_tab4_label.size(ln)[0], 398 - 32)
         contract.record_log("farmer", "run_skill", "Jaga stok dan panen tepat waktu", True, None, source="fallback")
         contract.record_log("farmer", "post_message", spaced_300, False, "message_too_long")
+        contract.board.post("PEMAIN", "Asisten", "PLAYER_ORDER", "tolong buru goblin terdekat", sim_time=10.0)
+        contract.board.post("Asisten", "PEMAIN", "INFO", "Siap memburu goblin terdekat sekarang!", sim_time=11.0)
+        rendered_strings.clear()
         panel.draw(canvas, mcp_bridge=bridge, text_input_active=True, chat_text="X" * 140, chat_feedback="ERR:" + long_str, chat_feedback_ok=False)
+        self.assertTrue(
+            any("Siap memburu goblin" in s for s in rendered_strings),
+            f"Feed Chat Tab 4 harus merender isi balasan post_message asli: {rendered_strings}",
+        )
+
+        # Toggle ke mode Log via klik mouse pada pill [Log], lalu kembali ke Chat
+        log_btn = panel.tab4_mode_rects.get("log")
+        self.assertIsNotNone(log_btn)
+        self.assertTrue(panel.handle_click(log_btn.center))
+        self.assertEqual(panel.tab4_view_mode, "log")
+        rendered_strings.clear()
+        panel.draw(canvas, mcp_bridge=bridge)
+        self.assertTrue(any("FALLBACK" in s for s in rendered_strings), f"Mode Log harus menampilkan tag FALLBACK: {rendered_strings}")
+        self.assertEqual(panel.toggle_tab4_view_mode(), "chat")
+
+        panel._render_cached = orig_render_cached
 
         # 4. Benchmark 300 frame render Tab 4 < 5 ms
         panel.draw(canvas, mcp_bridge=bridge)

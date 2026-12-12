@@ -1133,6 +1133,10 @@ class Game:
     def _submit_tab4_chat(self):
         import time as _t
         raw = getattr(self, "_tab4_chat_text", "")
+        if not str(raw or "").strip():
+            # Enter pada teks kosong menutup mode ketik tanpa galat atau baris log
+            self._tab4_chat_text = ""
+            return
         if getattr(self, "contract", None) is None:
             self._tab4_chat_feedback = "Jalankan game dengan --mcp-server"
             self._tab4_chat_feedback_ok = False
@@ -1140,6 +1144,7 @@ class Game:
             return
         res = self.contract.player_say(raw)
         if res.get("ok"):
+            self._last_tab4_chat_sent = str(raw).strip()[:140]
             self._tab4_chat_text = ""
             self._tab4_chat_feedback = f"Terkirim -> {res.get('target')}"
             self._tab4_chat_feedback_ok = True
@@ -1180,6 +1185,10 @@ class Game:
                     return
                 if event.key == pygame.K_BACKSPACE:
                     self._tab4_chat_text = self._tab4_chat_text[:-1]
+                    return
+                if event.key == pygame.K_UP:
+                    if not self._tab4_chat_text and getattr(self, "_last_tab4_chat_sent", ""):
+                        self._tab4_chat_text = self._last_tab4_chat_sent
                     return
                 if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     self._submit_tab4_chat()
@@ -1376,6 +1385,9 @@ class Game:
                     self.contract.reset_all()
                 return
             if key in (pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_r, pygame.K_c):
+                return
+            if key == pygame.K_l:
+                self.unified_panel.toggle_tab4_view_mode()
                 return
             if key in (pygame.K_RETURN, pygame.K_KP_ENTER) and self._can_enter_tab4_chat():
                 self._set_text_input_active(True)

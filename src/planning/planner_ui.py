@@ -19,11 +19,13 @@ Batas Layout:
   - Ukuran font minimal 14 px.
 """
 
+from collections import OrderedDict
 from typing import Dict, List, Optional, Tuple, Any
 import logging
 import pygame
 import math
 import os
+import re
 
 
 logger = logging.getLogger(__name__)
@@ -513,8 +515,11 @@ class UnifiedPlannerPanel:
         self._panel_surf_key: Optional[Any] = None
         self._panel_cache_hits: int = 0
         self._panel_cache_misses: int = 0
+        self.tab4_view_mode: str = "chat"
+        self.tab4_mode_rects: Dict[str, pygame.Rect] = {}
+        self._tab4_bubble_cache: "OrderedDict[Any, pygame.Surface]" = OrderedDict()
         self.chat_box_rect: pygame.Rect = pygame.Rect(
-            self.rect.x + 20, self.rect.y + 445, self.rect.width - 40, 24
+            self.rect.x + 20, self.rect.y + 452, self.rect.width - 40, 28
         )
         self._load_icons()
 
@@ -599,8 +604,14 @@ class UnifiedPlannerPanel:
         else:
             self.visible = not self.visible
 
+    def toggle_tab4_view_mode(self) -> str:
+        """Tukar tampilan Kartu 2 Tab 4 antara feed percakapan (`chat`) dan log tool (`log`)."""
+        self.tab4_view_mode = "log" if getattr(self, "tab4_view_mode", "chat") == "chat" else "chat"
+        self.invalidate_cache()
+        return self.tab4_view_mode
+
     def handle_click(self, pos: Tuple[int, int]) -> bool:
-        """Menangani klik mouse pada header tab untuk beralih tab."""
+        """Menangani klik mouse pada header tab dan toggle [Chat | Log] Tab 4."""
         if not self.visible or not self.rect.collidepoint(pos):
             return False
         rx, ry = self.rect.x, self.rect.y
@@ -631,6 +642,19 @@ class UnifiedPlannerPanel:
         if tab4_rect.collidepoint(pos):
             self.active_tab = 4
             return True
+        if self.active_tab == 4 and self.tab4_mode_rects:
+            chat_r = self.tab4_mode_rects.get("chat")
+            log_r = self.tab4_mode_rects.get("log")
+            if chat_r and chat_r.collidepoint(pos):
+                if self.tab4_view_mode != "chat":
+                    self.tab4_view_mode = "chat"
+                    self.invalidate_cache()
+                return True
+            if log_r and log_r.collidepoint(pos):
+                if self.tab4_view_mode != "log":
+                    self.tab4_view_mode = "log"
+                    self.invalidate_cache()
+                return True
         return False
 
     def _draw_white_card(self, screen: pygame.Surface, rect: pygame.Rect, title: str,
@@ -809,15 +833,11 @@ class UnifiedPlannerPanel:
         cur_y = ry + 57
 
         if self.active_tab == 4:
-            b_rect = pygame.Rect(rx + 10, cur_y, 174, 20)
-            self._draw_badge(screen, b_rect, "[MAS] 3 Agen + Coord.", theme.TEXT_PRIMARY, theme.CARD_HEADER_BG, theme.BORDER_SLATE)
-            div_x, sub_x = rx + 188, rx + 196
-            sub_txt = "Kooperatif & Kompetitif"
-        else:
-            b_rect = pygame.Rect(rx + 10, cur_y, 174, 20)
-            self._draw_badge(screen, b_rect, "[DUU] Minion Combat", theme.TEXT_PRIMARY, theme.CARD_HEADER_BG, theme.BORDER_SLATE)
-            div_x, sub_x = rx + 188, rx + 196
-            sub_txt = "Live Minion Risk Policy" if self.active_tab == 0 else "STRIPS WA* Planner"
+            return
+        b_rect = pygame.Rect(rx + 10, cur_y, 174, 20)
+        self._draw_badge(screen, b_rect, "[DUU] Minion Combat", theme.TEXT_PRIMARY, theme.CARD_HEADER_BG, theme.BORDER_SLATE)
+        div_x, sub_x = rx + 188, rx + 196
+        sub_txt = "Live Minion Risk Policy" if self.active_tab == 0 else "STRIPS WA* Planner"
 
         div_surf = self._render_cached(self.font_badge, "|", theme.BORDER_SLATE)
         screen.blit(div_surf, (div_x, cur_y + 2))
@@ -1417,7 +1437,7 @@ class UnifiedPlannerPanel:
 
         kit = get_ui_kit()
         rx, ry, rw = self.rect.x, self.rect.y, self.rect.width
-        cur_y = ry + 83
+        cur_y = ry + 57
 
         ink_dark = theme.TEXT_PRIMARY
         ink_sub = theme.TEXT_SECONDARY
@@ -1427,20 +1447,21 @@ class UnifiedPlannerPanel:
         ink_amber = (180, 83, 9)
         ink_light = theme.TEXT_LIGHT
 
-        # Layout vertikal tepat dalam area 398 x 440 px
-        c1_rect = pygame.Rect(rx + 10, cur_y, rw - 20, 194)
-        c2_y = cur_y + 198
-        c2_rect = pygame.Rect(rx + 10, c2_y, rw - 20, 214)
-        foot_y = c2_y + 218
+        # Layout vertikal lega: Kartu 1 ringkas (174 px), Kartu 2 fokus Chat & Log (264 px)
+        c1_rect = pygame.Rect(rx + 10, cur_y, rw - 20, 174)
+        c2_y = cur_y + 179
+        c2_rect = pygame.Rect(rx + 10, c2_y, rw - 20, 264)
+        foot_y = c2_y + 268
         foot_rect = pygame.Rect(rx + 10, foot_y, rw - 20, 22)
 
         def _paint_foot(s: pygame.Surface, lr: pygame.Rect):
             pygame.draw.rect(s, theme.DARK_HEADER_BG, lr, border_radius=5)
-            f_txt = "[1] Mulai   [0] Reset   [Enter] Chat   [F12] Tutup"
-            surf = self._render_cached(self.font_tab4_label, f_txt, ink_light)
-            s.blit(surf, (12, 3))
+            f_txt = "[1] Mulai   [0] Reset   [Enter] Chat   [L] Log   [F12] Tutup"
+            surf = self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f_txt, lr.w - 20), ink_light)
+            s.blit(surf, (10, 3))
 
         if mcp_bridge is None:
+            self.tab4_mode_rects = {}
             c1_mas_key = ("no_bridge", c1_rect.size)
 
             def _paint_empty_c1(s: pygame.Surface, lr: pygame.Rect):
@@ -1455,7 +1476,7 @@ class UnifiedPlannerPanel:
                 s.blit(msg_surf, ((lr.w - msg_surf.get_width()) // 2, lr.h // 2 - 4))
 
             def _paint_empty_c2(s: pygame.Surface, lr: pygame.Rect):
-                self._draw_white_card(s, lr, "2. AGEN & LOG", stripe_col=theme.BORDER_SLATE)
+                self._draw_white_card(s, lr, "2. AGEN & CHAT", stripe_col=theme.BORDER_SLATE)
 
             self._blit_cached_card(screen, "tab4_c1", c1_rect, c1_mas_key, _paint_empty_c1)
             self._blit_cached_card(screen, "tab4_c2", c2_rect, ("no_bridge", c2_rect.size), _paint_empty_c2)
@@ -1498,15 +1519,19 @@ class UnifiedPlannerPanel:
                 stripe_col=stripe,
             )
 
-            # Baris progress batch tipis + label state tebal
-            bar_bg = pygame.Rect(14, 26, lr.w - 28, 5)
+            # Baris progress batch tipis
+            bar_bg = pygame.Rect(14, 25, lr.w - 28, 4)
             pygame.draw.rect(s, theme.BORDER_SUBTLE, bar_bg, border_radius=2)
             frac = 1.0 if c_state == "COMPLETE" else (max(0.0, min(1.0, b_num / max(1, max_batches))) if c_state == "RUNNING" else 0.0)
             if frac > 0.0:
-                pygame.draw.rect(s, stripe, pygame.Rect(14, 26, max(6, int(bar_bg.w * frac)), 5), border_radius=2)
+                pygame.draw.rect(s, stripe, pygame.Rect(14, 25, max(6, int(bar_bg.w * frac)), 4), border_radius=2)
 
-            # Tiga baris tugas A1, A2, A3 + ikon radish_05 / wheat_05 / coin + status TEKS
-            ty = 34
+            # Tiga baris tugas A1, A2, A3 + status Lock loket di kanan baris A3
+            lock_txt = f"Lock: {lock_holder}" if lock_holder else "Lock: bebas"
+            lock_col = ink_navy if lock_holder else ink_sub
+            lock_surf = self._render_cached(self.font_tab4_label, lock_txt, lock_col)
+
+            ty = 33
             default_rows = (
                 ("A1", "Pak Tani", "IDLE", "radish"),
                 ("A2", "Kang Penggiling", "IDLE", "wheat"),
@@ -1515,8 +1540,7 @@ class UnifiedPlannerPanel:
             if tasks:
                 for t in tasks[:3]:
                     ico_key = "radish" if t.task_id == "A1" else ("wheat" if t.task_id == "A2" else "coin")
-                    ico = self.icons.get(ico_key)
-                    draw_slot(s, pygame.Rect(14, ty, 16, 16), icon=ico, scale=1, kit=kit)
+                    draw_slot(s, pygame.Rect(14, ty, 16, 16), icon=self.icons.get(ico_key), scale=1, kit=kit)
                     src_tag = task_sources.get(t.task_id)
                     src_sfx = f" [{src_tag}]" if src_tag in ("fallback", "auto") else ""
                     col_t = (
@@ -1525,38 +1549,39 @@ class UnifiedPlannerPanel:
                               else (ink_red if t.status in ("FAILED", "ESCALATED")
                                     else (ink_navy if t.status in ("CLAIMED", "IN_PROGRESS") else ink_dark)))
                     )
-                    line = self._fit_text(self.font_tab4_label, f"{t.task_id} {t.owner or '-'}: {t.status}{src_sfx}", lr.w - 44)
+                    max_row_w = (lr.w - 44 - lock_surf.get_width() - 8) if t.task_id == "A3" else (lr.w - 44)
+                    line = self._fit_text(self.font_tab4_label, f"{t.task_id} {t.owner or '-'}: {t.status}{src_sfx}", max_row_w)
                     s.blit(self._render_cached(self.font_tab4_label, line, col_t), (34, ty))
+                    if t.task_id == "A3":
+                        s.blit(lock_surf, (lr.w - lock_surf.get_width() - 12, ty))
                     ty += 17
             else:
                 for tid, own, st_lbl, ico_key in default_rows:
                     draw_slot(s, pygame.Rect(14, ty, 16, 16), icon=self.icons.get(ico_key), scale=1, kit=kit)
-                    line = self._fit_text(self.font_tab4_label, f"{tid} {own}: {st_lbl}", lr.w - 44)
+                    max_row_w = (lr.w - 44 - lock_surf.get_width() - 8) if tid == "A3" else (lr.w - 44)
+                    line = self._fit_text(self.font_tab4_label, f"{tid} {own}: {st_lbl}", max_row_w)
                     s.blit(self._render_cached(self.font_tab4_label, line, ink_sub), (34, ty))
+                    if tid == "A3":
+                        s.blit(lock_surf, (lr.w - lock_surf.get_width() - 12, ty))
                     ty += 17
 
-            # Satu baris Lock loket
-            lock_txt = f"Lock loket: dipegang {lock_holder}" if lock_holder else "Lock loket: bebas"
-            lock_col = ink_navy if lock_holder else ink_sub
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, lock_txt, lr.w - 28), lock_col), (14, 86))
-
-            # Matriks PD 2x2 + skor + harga toko (kiri matriks, kanan metrik)
-            m_x, m_y = 14, 102
-            cell_w, cell_h = 66, 17
-            s.blit(self._render_cached(self.font_tab4_label, "Tani (baris) / Kang (kolom)", ink_sub), (m_x, m_y))
+            # Matriks PD 2x2 padat (sumbu di pojok kiri) + skor & harga di kanan
+            m_x, m_y = 14, 88
+            cell_w, cell_h = 64, 16
+            s.blit(self._render_cached(self.font_tab4_label, "T \\ K", ink_sub), (m_x + 4, m_y))
             for hl, hx in (("JAGA", m_x + 68), ("BANTING", m_x + 68 + cell_w)):
-                s.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 4, m_y + 13))
+                s.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 4, m_y))
             for r_i, (r_lbl, v1, v2, is_ne_row) in enumerate((("JAGA", "6, 6", "2, 9", False), ("BANTING", "9, 2", "4,4 NE", True))):
-                ry_cell = m_y + 27 + r_i * (cell_h + 2)
+                ry_cell = m_y + 16 + r_i * (cell_h + 2)
                 s.blit(self._render_cached(self.font_tab4_label, r_lbl, ink_sub), (m_x, ry_cell))
                 for c_i, val in enumerate((v1, v2)):
                     cr = pygame.Rect(m_x + 68 + c_i * cell_w, ry_cell, cell_w - 4, cell_h)
                     is_ne = is_ne_row and c_i == 1
                     pygame.draw.rect(s, theme.TINT_AMBER if is_ne else theme.CANVAS_BG, cr, border_radius=3)
                     pygame.draw.rect(s, (180, 130, 30) if is_ne else theme.BORDER_SLATE, cr, 1, border_radius=3)
-                    s.blit(self._render_cached(self.font_tab4_mono, val, ink_dark), (cr.x + 6, cr.y))
+                    s.blit(self._render_cached(self.font_tab4_mono, val, ink_dark), (cr.x + 5, cr.y - 1))
 
-            info_x = m_x + 206
+            info_x = m_x + 204
             info_w = max(70, lr.w - info_x - 10)
             pf_s = pw.cumulative_payoffs.get("farmer", 0)
             pm_s = pw.cumulative_payoffs.get("miller", 0)
@@ -1564,10 +1589,11 @@ class UnifiedPlannerPanel:
             dw = sw_p - 4
             dr_s = f"({dr:+d}g)" if dr != 0 else "(=)"
             dw_s = f"({dw:+d}g)" if dw != 0 else "(=)"
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Skor: Tani {pf_s} | Kang {pm_s}", info_w), ink_dark), (info_x, m_y + 13))
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Radish: {sr_p}g {dr_s}", info_w), ink_navy if dr < 0 else ink_dark), (info_x, m_y + 29))
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Wheat : {sw_p}g {dw_s}", info_w), ink_navy if dw < 0 else ink_dark), (info_x, m_y + 45))
+            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Skor: Tani {pf_s} | Kang {pm_s}", info_w), ink_dark), (info_x, m_y))
+            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Radish: {sr_p}g {dr_s}", info_w), ink_navy if dr < 0 else ink_dark), (info_x, m_y + 17))
+            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Wheat : {sw_p}g {dw_s}", info_w), ink_navy if dw < 0 else ink_dark), (info_x, m_y + 34))
 
+            pygame.draw.line(s, theme.BORDER_SUBTLE, (12, 144), (lr.w - 12, 144), 1)
             # Baris ronde terakhir HANYA setelah resolve (tidak pernah membocorkan stance belum terungkap)
             if last_o is not None:
                 f_act = last_o.actions.get("farmer", "-")
@@ -1578,38 +1604,140 @@ class UnifiedPlannerPanel:
             else:
                 last_txt = "Ronde terakhir: (menunggu resolusi batch)"
                 last_col = ink_sub
-            pygame.draw.rect(s, last_col, (10, 173, 4, 14), border_radius=1)
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, last_txt, lr.w - 28), last_col), (18, 171))
+            pygame.draw.rect(s, last_col, (10, 150, 4, 14), border_radius=1)
+            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, last_txt, lr.w - 28), last_col), (18, 148))
 
         self._blit_cached_card(screen, "tab4_c1", c1_rect, c1_key, _paint_card1)
 
-        # ---- KARTU 2: AGEN & LOG ----
+        # ---- KARTU 2: AGEN & CHAT / LOG ----
+        view_mode = getattr(self, "tab4_view_mode", "chat")
         conn = mcp_bridge.connection_status() if hasattr(mcp_bridge, "connection_status") else {"farmer": False, "miller": False}
         labels = mcp_bridge.agent_labels() if hasattr(mcp_bridge, "agent_labels") else {"farmer": None, "miller": None}
-        logs = contract.get_logs()[-7:]
+        board_msgs = list(getattr(getattr(contract, "board", None), "messages", ()) or ())[-8:]
+        board_sig = tuple(
+            (m.msg_id, m.sender, m.recipient, m.msg_type, m.content)
+            for m in board_msgs
+        )
+        logs = contract.get_logs()[-8:]
         logs_sig = tuple(
             (e.get("t_sim"), e.get("role"), e.get("tool"), e.get("reason"), e.get("ok"), e.get("error_type"), e.get("source"), e.get("display_text"))
             for e in logs
         )
         c2_key = (
             c2_rect.size,
+            view_mode,
             bool(conn.get("farmer")),
             bool(conn.get("miller")),
             bool(conn.get("assistant")),
             labels.get("farmer"),
             labels.get("miller"),
             labels.get("assistant"),
-            logs_sig,
+            board_sig if view_mode == "chat" else (),
+            logs_sig if view_mode == "log" else (),
             bool(text_input_active),
             chat_text,
             chat_feedback,
             bool(chat_feedback_ok),
         )
 
-        def _paint_card2(s: pygame.Surface, lr: pygame.Rect):
-            self._draw_white_card(s, lr, "2. AGEN & LOG", stripe_col=ink_navy)
+        # Simpan bounds tombol segment [Chat | Log] di koordinat layar absolut
+        abs_ox, abs_oy = getattr(self, "_draw_screen_origin", (rx, ry))
+        c2_sx = abs_ox + (c2_rect.x - rx)
+        c2_sy = abs_oy + (c2_rect.y - ry)
+        seg_x_local = c2_rect.w - 92
+        seg_w_half = 41
+        self.tab4_mode_rects = {
+            "chat": pygame.Rect(c2_sx + seg_x_local, c2_sy + 2, seg_w_half, 18),
+            "log": pygame.Rect(c2_sx + seg_x_local + seg_w_half + 2, c2_sy + 2, seg_w_half, 18),
+        }
 
-            # Baris status koneksi + lencana label 3 agen (y=25..44)
+        def _get_chat_bubble(m_sender: str, m_to: str, m_content: str, m_sim_t: float, m_intent: Optional[str], max_bw: int) -> pygame.Surface:
+            clean_txt = re.sub(r"[\x00-\x1f\x7f]+", " ", str(m_content or "")).strip()
+            short_sender = {
+                "Pak Tani": "Tani",
+                "Kang Penggiling": "Kang",
+                "Asisten": "Asisten",
+                "PEMAIN": "PEMAIN",
+            }.get(m_sender, str(m_sender))
+            short_to = {
+                "Pak Tani": "Tani",
+                "Kang Penggiling": "Kang",
+                "Penjaga Toko": "Toko",
+                "Asisten": "Asisten",
+                "ALL": "Semua",
+                "PEMAIN": "PEMAIN",
+            }.get(m_to, str(m_to))
+            intent_str = f" · niat {m_intent}" if m_intent in ("JAGA", "BANTING") else ""
+            hdr_txt = f"{short_sender} -> {short_to} · {int(round(m_sim_t))}s{intent_str}"
+            b_key = (m_sender, hdr_txt, clean_txt, max_bw, id(self.font_tab4_label))
+            cached_b = self._tab4_bubble_cache.get(b_key)
+            if cached_b is not None:
+                self._tab4_bubble_cache.move_to_end(b_key)
+                return cached_b
+
+            is_player = (m_sender == "PEMAIN")
+            if is_player:
+                bg_b = (53, 53, 64)
+                bd_b = (71, 85, 105)
+                hdr_col = (203, 213, 225)
+                body_col = (248, 244, 232)
+                stripe_c = None
+                pad_l = 8
+            else:
+                if m_sender == "Pak Tani":
+                    bg_b, bd_b, stripe_c = theme.TINT_MINT, (167, 243, 208), ink_green
+                elif m_sender == "Kang Penggiling":
+                    bg_b, bd_b, stripe_c = theme.TINT_AMBER, (253, 230, 138), ink_amber
+                else:
+                    bg_b, bd_b, stripe_c = theme.TINT_BLUE, (191, 219, 254), ink_navy
+                hdr_col = (71, 85, 105)
+                body_col = ink_dark
+                pad_l = 10
+
+            inner_max = max(80, max_bw - pad_l - 8)
+            hdr_fit = self._fit_text(self.font_tab4_label, hdr_txt, inner_max)
+            hdr_surf = self._render_cached(self.font_tab4_label, hdr_fit, hdr_col)
+            body_lines = self._wrap_words_ellipsis(self.font_tab4_label, clean_txt, inner_max, max_lines=2) if clean_txt else []
+            body_surfs = [self._render_cached(self.font_tab4_label, ln, body_col) for ln in body_lines]
+
+            content_w = max([hdr_surf.get_width()] + [bs.get_width() for bs in body_surfs])
+            bw = min(max_bw, content_w + pad_l + 8)
+            bh = 4 + 14 + (len(body_surfs) * 15) + 4
+            b_surf = pygame.Surface((bw, bh), pygame.SRCALPHA)
+            pygame.draw.rect(b_surf, bg_b, pygame.Rect(0, 0, bw, bh), border_radius=6)
+            pygame.draw.rect(b_surf, bd_b, pygame.Rect(0, 0, bw, bh), 1, border_radius=6)
+            if stripe_c is not None:
+                pygame.draw.rect(b_surf, stripe_c, pygame.Rect(1, 3, 3, bh - 6), border_radius=2)
+            b_surf.blit(hdr_surf, (pad_l, 3))
+            yy = 17
+            for bs in body_surfs:
+                b_surf.blit(bs, (pad_l, yy))
+                yy += 15
+
+            self._tab4_bubble_cache[b_key] = b_surf
+            while len(self._tab4_bubble_cache) > 64:
+                self._tab4_bubble_cache.popitem(last=False)
+            return b_surf
+
+        def _paint_card2(s: pygame.Surface, lr: pygame.Rect):
+            card_title = "2. AGEN & CHAT" if view_mode == "chat" else "2. AGEN & LOG"
+            self._draw_white_card(s, lr, card_title, stripe_col=ink_navy)
+
+            # Segmented pill toggle [Chat | Log] di sisi kanan strip judul kartu 2
+            seg_bg = pygame.Rect(seg_x_local - 1, 2, seg_w_half * 2 + 4, 18)
+            pygame.draw.rect(s, (30, 41, 59), seg_bg, border_radius=4)
+            for m_key, m_lbl, mx in (("chat", "Chat", seg_x_local), ("log", "Log", seg_x_local + seg_w_half + 2)):
+                mr = pygame.Rect(mx, 3, seg_w_half, 16)
+                is_m = (view_mode == m_key)
+                if is_m:
+                    pygame.draw.rect(s, theme.CARD_BG, mr, border_radius=3)
+                    t_c = ink_navy
+                else:
+                    t_c = (203, 213, 225)
+                ms = self._render_cached(self.font_tab4_label, m_lbl, t_c)
+                s.blit(ms, (mr.x + (mr.w - ms.get_width()) // 2, mr.y - 1))
+
+            # Baris status koneksi + jenis agen ringkas (TANPA nama model gemini-...) pada y=26..44
             bx = 12
             gap = 5
             pill_w = (lr.w - 24 - 2 * gap) // 3
@@ -1620,113 +1748,143 @@ class UnifiedPlannerPanel:
                 lbl = labels.get(role_k)
                 if not is_on:
                     bg_p, bd_p, dot_c, txt_c = theme.CANVAS_BG, theme.BORDER_SLATE, (148, 163, 184), ink_sub
-                    badge_s = f"{short_n}: off"
+                    badge_s = f"{short_n} · off"
+                elif lbl == "SKRIP":
+                    bg_p, bd_p, dot_c, txt_c = theme.TINT_MINT, ink_green, (22, 163, 74), ink_green
+                    badge_s = f"{short_n} · SKRIP"
                 elif lbl:
-                    bg_p = theme.TINT_MINT if lbl == "SKRIP" else theme.TINT_BLUE
-                    bd_p = ink_green if lbl == "SKRIP" else ink_navy
-                    dot_c = (22, 163, 74)
-                    txt_c = ink_green if lbl == "SKRIP" else ink_navy
-                    badge_s = f"{short_n}: {lbl}"
+                    bg_p, bd_p, dot_c, txt_c = theme.TINT_BLUE, ink_navy, (22, 163, 74), ink_navy
+                    badge_s = f"{short_n} · LLM"
                 else:
                     bg_p, bd_p, dot_c, txt_c = theme.TINT_AMBER, (180, 130, 30), (22, 163, 74), ink_amber
-                    badge_s = f"{short_n}: ?"
+                    badge_s = f"{short_n} · ?"
                 pygame.draw.rect(s, bg_p, pr, border_radius=4)
                 pygame.draw.rect(s, bd_p, pr, 1, border_radius=4)
                 pygame.draw.circle(s, dot_c, (pr.x + 8, pr.centery), 3)
                 b_fit = self._fit_text(self.font_tab4_label, badge_s, pr.w - 18)
                 s.blit(self._render_cached(self.font_tab4_label, b_fit, txt_c), (pr.x + 15, pr.y + 1))
 
-            # Log 4 entri terakhir: tool-call 2 baris (status + reason #475569 maks 2 baris ellipsis batas kata), PEMAIN 1 baris
-            ly = 47
-            max_log_y = lr.h - 50
-            reason_sec_col = (71, 85, 105)  # #475569
-            if not logs:
-                s.blit(self._render_cached(self.font_tab4_label, "Belum ada tool-call. Tekan [1] Mulai.", ink_sub), (14, ly + 8))
-            else:
-                recent_entries = logs[-4:]
-                rendered_blocks = []
-                for entry in recent_entries:
-                    d_txt = entry.get("display_text")
-                    if d_txt or entry.get("source") == "player":
-                        if d_txt:
-                            raw_p = str(d_txt)
-                        elif not entry.get("ok"):
-                            err_p = entry.get("error_type") or "err"
-                            raw_p = f"PEMAIN player_say ERR:{err_p}"
+            # Area feed terpadu (y=48 .. lr.h-52)
+            feed_r = pygame.Rect(8, 48, lr.w - 16, lr.h - 100)
+            pygame.draw.rect(s, theme.CANVAS_BG, feed_r, border_radius=5)
+            pygame.draw.rect(s, theme.BORDER_SLATE, feed_r, 1, border_radius=5)
+
+            if view_mode == "chat":
+                if not board_msgs:
+                    empty_s = self._render_cached(
+                        self.font_tab4_label,
+                        self._fit_text(self.font_tab4_label, "Belum ada pesan. Tekan [Enter] untuk chat.", feed_r.w - 16),
+                        ink_sub,
+                    )
+                    s.blit(empty_s, (feed_r.x + 10, feed_r.y + 12))
+                else:
+                    max_bw = int((feed_r.w - 16) * 0.88)
+                    msg_intents = getattr(contract, "_msg_intents", {})
+                    items_to_draw = []
+                    used_h = 0
+                    avail_h = feed_r.h - 10
+                    for bm in reversed(board_msgs):
+                        if bm.sender == "Penjaga Toko":
+                            ann_txt = re.sub(r"[\x00-\x1f\x7f]+", " ", str(bm.content or "")).strip()
+                            ann_fit = self._fit_text(self.font_tab4_label, ann_txt, feed_r.w - 20)
+                            ann_surf = self._render_cached(self.font_tab4_label, ann_fit, ink_sub)
+                            item_h = ann_surf.get_height() + 5
+                            if items_to_draw and (used_h + item_h) > avail_h:
+                                break
+                            items_to_draw.append(("announce", ann_surf, item_h))
+                            used_h += item_h
                         else:
-                            raw_p = str(entry.get("reason", ""))
-                        row1 = self._fit_text(self.font_tab4_label, raw_p, lr.w - 26)
-                        col1 = ink_red if not entry.get("ok") else ink_navy
-                        rendered_blocks.append((row1, col1, []))
-                        continue
-
-                    r_name = entry.get("role", "")
-                    short_r = {
-                        "farmer": "Tani",
-                        "miller": "Kang",
-                        "assistant": "Asisten",
-                        "player": "Pemain",
-                    }.get(r_name, str(r_name))
-                    tool_nm = str(entry.get("tool", ""))
-                    src = entry.get("source", "agent")
-                    src_tag = f" [{src}]" if src in ("fallback", "auto") else ""
-                    res_tok = "ok" if entry.get("ok") else f"ERR:{entry.get('error_type') or 'err'}"
-                    header_str = self._fit_text(self.font_tab4_label, f"{short_r} {tool_nm}{src_tag} {res_tok}", lr.w - 26)
-                    if not entry.get("ok"):
-                        col1 = ink_red
-                    elif src in ("fallback", "auto"):
-                        col1 = ink_amber
-                    else:
-                        col1 = ink_dark
-                    reason_raw = str(entry.get("reason", "") or "").strip()
-                    r_lines = self._wrap_words_ellipsis(self.font_tab4_label, reason_raw, lr.w - 32, max_lines=2) if reason_raw else []
-                    rendered_blocks.append((header_str, col1, r_lines))
-
-                # Pastikan blok terbaru (maks 4) selalu muat sebelum kotak chat tanpa meluap
-                selected = []
-                used_h = 0
-                for blk in reversed(rendered_blocks):
-                    _, _, r_lines = blk
-                    blk_h = 15 + (13 * len(r_lines) if r_lines else 0) + 2
-                    if selected and (used_h + blk_h) > (max_log_y - ly):
-                        break
-                    selected.append((blk, blk_h))
-                    used_h += blk_h
-                selected.reverse()
-
-                for (h_str, h_col, r_lines), _bh in selected:
-                    if ly + 14 > max_log_y:
-                        break
-                    s.blit(self._render_cached(self.font_tab4_label, h_str, h_col), (14, ly))
-                    ly += 14
-                    for r_ln in r_lines:
-                        if ly + 13 > max_log_y:
+                            m_intent = msg_intents.get(bm.msg_id) if bm.msg_type == "PROMISE" else None
+                            bsurf = _get_chat_bubble(bm.sender, bm.recipient, bm.content, bm.sim_time, m_intent, max_bw)
+                            item_h = bsurf.get_height() + 5
+                            if items_to_draw and (used_h + item_h) > avail_h:
+                                break
+                            items_to_draw.append(("right" if bm.sender == "PEMAIN" else "left", bsurf, item_h))
+                            used_h += item_h
+                    items_to_draw.reverse()
+                    cy_f = feed_r.y + 6
+                    for kind, surf_item, ih in items_to_draw:
+                        if cy_f + ih - 5 > feed_r.bottom - 3:
                             break
-                        s.blit(self._render_cached(self.font_tab4_label, r_ln, reason_sec_col), (20, ly))
-                        ly += 13
-                    ly += 2
-
-            # Kotak input 1 baris di bagian bawah kartu + baris feedback
-            box_r = pygame.Rect(10, lr.h - 48, lr.w - 20, 24)
-            if text_input_active:
-                pygame.draw.rect(s, theme.CARD_BG, box_r, border_radius=4)
-                pygame.draw.rect(s, ink_navy, box_r, 2, border_radius=4)
-                rem = max(0, 140 - len(chat_text))
-                rem_surf = self._render_cached(self.font_tab4_label, str(rem), ink_red if rem <= 15 else ink_sub)
-                s.blit(rem_surf, (box_r.right - rem_surf.get_width() - 6, box_r.y + 4))
-                shown = self._fit_text_tail(self.font_tab4_label, f"{chat_text}|", box_r.w - rem_surf.get_width() - 18)
-                s.blit(self._render_cached(self.font_tab4_label, shown, ink_dark), (box_r.x + 6, box_r.y + 4))
+                        if kind == "announce":
+                            s.blit(surf_item, (feed_r.x + (feed_r.w - surf_item.get_width()) // 2, cy_f))
+                        elif kind == "right":
+                            s.blit(surf_item, (feed_r.right - surf_item.get_width() - 8, cy_f))
+                        else:
+                            s.blit(surf_item, (feed_r.x + 8, cy_f))
+                        cy_f += ih
             else:
-                pygame.draw.rect(s, theme.CANVAS_BG, box_r, border_radius=4)
-                pygame.draw.rect(s, theme.BORDER_SLATE, box_r, 1, border_radius=4)
-                ph = chat_text if chat_text else "Enter: chat (@tani @kang @asisten)"
-                ph_fit = self._fit_text(self.font_tab4_label, ph, box_r.w - 12)
-                s.blit(self._render_cached(self.font_tab4_label, ph_fit, ink_dark if chat_text else ink_sub), (box_r.x + 6, box_r.y + 4))
+                tool_logs = [e for e in logs if not (e.get("source") == "player" and e.get("ok"))]
+                if not tool_logs:
+                    empty_s = self._render_cached(self.font_tab4_label, "Belum ada log tool. Tekan [1] Mulai.", ink_sub)
+                    s.blit(empty_s, (feed_r.x + 10, feed_r.y + 12))
+                else:
+                    reason_sec_col = (71, 85, 105)
+                    rendered_blocks = []
+                    for entry in tool_logs[-4:]:
+                        r_name = entry.get("role", "")
+                        short_r = {"farmer": "Tani", "miller": "Kang", "assistant": "Asisten", "player": "Pemain"}.get(r_name, str(r_name))
+                        tool_nm = str(entry.get("tool", ""))
+                        src = entry.get("source", "agent")
+                        src_tag = f" [{src.upper()}]" if src in ("fallback", "auto") else ""
+                        res_tok = "ok" if entry.get("ok") else f"ERR:{entry.get('error_type') or 'err'}"
+                        t_s = int(round(float(entry.get("t_sim", 0.0))))
+                        hdr_s = self._fit_text(self.font_tab4_label, f"{t_s}s [{short_r}] {tool_nm}{src_tag} {res_tok}", feed_r.w - 18)
+                        if not entry.get("ok"):
+                            col1 = ink_red
+                        elif src in ("fallback", "auto"):
+                            col1 = ink_amber
+                        else:
+                            col1 = ink_dark
+                        reason_raw = re.sub(r"[\x00-\x1f\x7f]+", " ", str(entry.get("reason", "") or "")).strip()
+                        r_lines = self._wrap_words_ellipsis(self.font_tab4_label, reason_raw, feed_r.w - 24, max_lines=2) if reason_raw else []
+                        rendered_blocks.append((hdr_s, col1, r_lines))
+
+                    selected = []
+                    used_h = 0
+                    avail_h = feed_r.h - 10
+                    for blk in reversed(rendered_blocks):
+                        _, _, r_lines = blk
+                        blk_h = 15 + (14 * len(r_lines) if r_lines else 0) + 4
+                        if selected and (used_h + blk_h) > avail_h:
+                            break
+                        selected.append((blk, blk_h))
+                        used_h += blk_h
+                    selected.reverse()
+                    ly = feed_r.y + 6
+                    for (h_str, h_col, r_lines), _bh in selected:
+                        if ly + 15 > feed_r.bottom - 3:
+                            break
+                        s.blit(self._render_cached(self.font_tab4_label, h_str, h_col), (feed_r.x + 8, ly))
+                        ly += 15
+                        for r_ln in r_lines:
+                            if ly + 14 > feed_r.bottom - 3:
+                                break
+                            s.blit(self._render_cached(self.font_tab4_label, r_ln, reason_sec_col), (feed_r.x + 14, ly))
+                            ly += 14
+                        ly += 4
+
+            # Kotak input chat setinggi 28 px + baris umpan balik 16 px teralokasi tetap
+            box_r = pygame.Rect(10, lr.h - 48, lr.w - 20, 28)
+            if text_input_active:
+                pygame.draw.rect(s, theme.CARD_BG, box_r, border_radius=5)
+                pygame.draw.rect(s, ink_navy, box_r, 2, border_radius=5)
+                cnt_txt = f"{len(chat_text)}/140"
+                rem_surf = self._render_cached(self.font_tab4_label, cnt_txt, ink_red if len(chat_text) >= 125 else ink_sub)
+                s.blit(rem_surf, (box_r.right - rem_surf.get_width() - 8, box_r.y + 6))
+                shown = self._fit_text_tail(self.font_tab4_label, f"{chat_text}|", box_r.w - rem_surf.get_width() - 20)
+                s.blit(self._render_cached(self.font_tab4_label, shown, ink_dark), (box_r.x + 8, box_r.y + 6))
+            else:
+                pygame.draw.rect(s, theme.CANVAS_BG, box_r, border_radius=5)
+                pygame.draw.rect(s, theme.BORDER_SLATE, box_r, 1, border_radius=5)
+                ph = chat_text if chat_text else "Enter: chat · @tani @kang @asisten @semua"
+                ph_fit = self._fit_text(self.font_tab4_label, ph, box_r.w - 14)
+                s.blit(self._render_cached(self.font_tab4_label, ph_fit, ink_dark if chat_text else ink_sub), (box_r.x + 8, box_r.y + 6))
 
             if chat_feedback:
                 fb_col = ink_green if chat_feedback_ok else ink_red
                 fb_fit = self._fit_text(self.font_tab4_label, chat_feedback, lr.w - 22)
-                s.blit(self._render_cached(self.font_tab4_label, fb_fit, fb_col), (12, lr.h - 21))
+                s.blit(self._render_cached(self.font_tab4_label, fb_fit, fb_col), (12, lr.h - 19))
 
         self._blit_cached_card(screen, "tab4_c2", c2_rect, c2_key, _paint_card2)
         self._blit_cached_card(screen, "tab4_foot", foot_rect, (foot_rect.size,), _paint_foot)
@@ -1857,8 +2015,11 @@ class UnifiedPlannerPanel:
                 ws_c.shop.get_buy_price("seeds_radish"),
                 ws_c.shop.get_buy_price("seeds_wheat"),
             ) if ws_c and hasattr(ws_c, "shop") else None
+            board_msgs = getattr(getattr(c, "board", None), "messages", None) or ()
+            last_bm = board_msgs[-1] if board_msgs else None
             return (
                 common,
+                getattr(self, "tab4_view_mode", "chat"),
                 c.seq,
                 c.state,
                 c.current_batch,
@@ -1866,10 +2027,14 @@ class UnifiedPlannerPanel:
                 tuple((t.task_id, t.status) for t in c.ledger.tasks.values()),
                 len(logs),
                 (last_log.get("t_sim"), last_log.get("role"), last_log.get("tool"), last_log.get("ok"), last_log.get("error_type"), last_log.get("display_text")) if last_log else None,
+                len(board_msgs),
+                (last_bm.msg_id, last_bm.sender, last_bm.content) if last_bm else None,
                 bool(conn.get("farmer")),
                 bool(conn.get("miller")),
+                bool(conn.get("assistant")),
                 labels.get("farmer"),
                 labels.get("miller"),
+                labels.get("assistant"),
                 shop_sig,
                 bool(text_input_active),
                 chat_text,
@@ -1891,7 +2056,7 @@ class UnifiedPlannerPanel:
             return
 
         rx, ry, rw, rh = self.rect.x, self.rect.y, self.rect.width, self.rect.height
-        self.chat_box_rect = pygame.Rect(rx + 20, ry + 83 + 198 + 214 - 48, rw - 40, 24)
+        self.chat_box_rect = pygame.Rect(rx + 20, ry + 57 + 179 + 264 - 48, rw - 40, 28)
         # Pastikan floating shadow kiri tersedia
         if not hasattr(self, "_shadow_surf") or self._shadow_surf is None or self._shadow_surf.get_height() != rh:
             self._shadow_surf = pygame.Surface((10, rh), pygame.SRCALPHA)
@@ -1952,6 +2117,7 @@ class UnifiedPlannerPanel:
             buf.blit(sh, (0, 0))
 
         orig_rect = self.rect
+        self._draw_screen_origin = (rx, ry)
         self.rect = pygame.Rect(0, 0, rw, rh)
         try:
             # 6. Konten per Tab
