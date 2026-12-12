@@ -1430,8 +1430,10 @@ class UnifiedPlannerPanel:
         chat_text: str = "",
         chat_feedback: str = "",
         chat_feedback_ok: bool = True,
+        farmer: Optional[HTNNPCAgent] = None,
+        miller: Optional[HTNNPCAgent] = None,
     ):
-        """Tab 4 M5: 2 Kartu (Kontrak & Harga + Agen & Log) + Kotak Chat PEMAIN (font >= 12px)."""
+        """Tab 4 M5: 2 Kartu (Kontrak/Order + Agen & Chat/Log) + Kotak Chat PEMAIN (font >= 12px)."""
         from ui.kit import draw_slot, get_ui_kit
         from ui import theme
 
@@ -1454,9 +1456,18 @@ class UnifiedPlannerPanel:
         foot_y = c2_y + 268
         foot_rect = pygame.Rect(rx + 10, foot_y, rw - 20, 22)
 
+        is_comp_mode = bool(
+            mcp_bridge is not None
+            and getattr(getattr(mcp_bridge, "contract", None), "is_companions_mode", False)
+        )
+
         def _paint_foot(s: pygame.Surface, lr: pygame.Rect):
             pygame.draw.rect(s, theme.DARK_HEADER_BG, lr, border_radius=5)
-            f_txt = "[1] Mulai   [0] Reset   [Enter] Chat   [L] Log   [F12] Tutup"
+            f_txt = (
+                "[1] Preset   [0] Reset   [Enter] Chat   [L] Log   [F12] Tutup"
+                if is_comp_mode
+                else "[1] Mulai   [0] Reset   [Enter] Chat   [L] Log   [F12] Tutup"
+            )
             surf = self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f_txt, lr.w - 20), ink_light)
             s.blit(surf, (10, 3))
 
@@ -1484,130 +1495,227 @@ class UnifiedPlannerPanel:
             return
 
         contract = mcp_bridge.contract
-        c_state = contract.state
-        b_num = int(contract.current_batch or 0)
-        pw = contract.price_war
-        max_batches = int(getattr(pw, "max_rounds", 3) or 3)
-        tasks = list(contract.ledger.tasks.values())
-        locks = contract.ledger.locks
-        lock_holder = locks["loket_toko"].holder if "loket_toko" in locks else None
-        task_sources = dict(getattr(contract, "task_sources", {}))
-        ws_c = getattr(contract, "world_state", None)
-        sr_p = ws_c.shop.get_buy_price("seeds_radish") if ws_c and hasattr(ws_c, "shop") else 5
-        sw_p = ws_c.shop.get_buy_price("seeds_wheat") if ws_c and hasattr(ws_c, "shop") else 4
-        last_o = pw.history[-1] if pw.history else None
-
-        c1_key = (
-            c1_rect.size, c_state, b_num, max_batches, lock_holder, sr_p, sw_p,
-            tuple((t.task_id, t.owner, t.status, task_sources.get(t.task_id)) for t in tasks[:3]),
-            (pw.cumulative_payoffs.get("farmer"), pw.cumulative_payoffs.get("miller")),
-            (last_o.round_num, last_o.actions.get("farmer"), last_o.actions.get("miller"), tuple(last_o.betrayals or ())) if last_o else None,
-        )
-
-        def _paint_card1(s: pygame.Surface, lr: pygame.Rect):
-            if c_state == "COMPLETE":
-                st_col, stripe = theme.TEXT_MINT_ON_DARK, ink_green
-            elif c_state == "RUNNING":
-                st_col, stripe = theme.TEXT_GOLD_ON_DARK, ink_navy
-            else:
-                st_col, stripe = theme.TEXT_MUTED_DARK, theme.BORDER_SLATE
-
-            self._draw_white_card(
-                s, lr, "1. KONTRAK & HARGA",
-                right_text=f"Batch {b_num}/{max_batches}  {c_state}",
-                right_col=st_col,
-                stripe_col=stripe,
+        if is_comp_mode:
+            orders_sum = contract.ui_orders_summary(3) if hasattr(contract, "ui_orders_summary") else []
+            locks = contract.ledger.locks
+            lock_items = [(k, v.holder) for k, v in sorted(locks.items())]
+            ws_c = getattr(contract, "world_state", None)
+            coins_val = int(getattr(ws_c, "coins", 0)) if ws_c else 0
+            pot_cnt = int(ws_c.inventory.get_item_count("Potion Ekstra")) if (ws_c and hasattr(ws_c, "inventory")) else 0
+            f_op = str(farmer.active_operator_queue[0].name).lstrip("!") if (farmer and farmer.active_operator_queue) else "otonom"
+            m_op = str(miller.active_operator_queue[0].name).lstrip("!") if (miller and miller.active_operator_queue) else "otonom"
+            c1_key = (
+                "comp",
+                c1_rect.size,
+                tuple((o["id"], o["text"], tuple(sorted(o["status_by_role"].items()))) for o in orders_sum),
+                tuple(lock_items),
+                coins_val,
+                pot_cnt,
+                f_op,
+                m_op,
             )
 
-            # Baris progress batch tipis
-            bar_bg = pygame.Rect(14, 25, lr.w - 28, 4)
-            pygame.draw.rect(s, theme.BORDER_SUBTLE, bar_bg, border_radius=2)
-            frac = 1.0 if c_state == "COMPLETE" else (max(0.0, min(1.0, b_num / max(1, max_batches))) if c_state == "RUNNING" else 0.0)
-            if frac > 0.0:
-                pygame.draw.rect(s, stripe, pygame.Rect(14, 25, max(6, int(bar_bg.w * frac)), 4), border_radius=2)
+            def _paint_card1_comp(s: pygame.Surface, lr: pygame.Rect):
+                has_run = any(
+                    st == "RUNNING"
+                    for o in orders_sum
+                    for st in o["status_by_role"].values()
+                )
+                st_lbl = "AKTIF" if has_run else "SIAP"
+                st_col = theme.TEXT_GOLD_ON_DARK if has_run else theme.TEXT_MINT_ON_DARK
+                stripe = ink_navy if has_run else ink_green
+                self._draw_white_card(
+                    s, lr, "1. ORDER & SUMBER DAYA",
+                    right_text=f"2 ASISTEN · {st_lbl}",
+                    right_col=st_col,
+                    stripe_col=stripe,
+                )
 
-            # Tiga baris tugas A1, A2, A3 + status Lock loket di kanan baris A3
-            lock_txt = f"Lock: {lock_holder}" if lock_holder else "Lock: bebas"
-            lock_col = ink_navy if lock_holder else ink_sub
-            lock_surf = self._render_cached(self.font_tab4_label, lock_txt, lock_col)
-
-            ty = 33
-            default_rows = (
-                ("A1", "Pak Tani", "IDLE", "radish"),
-                ("A2", "Kang Penggiling", "IDLE", "wheat"),
-                ("A3", "Penjaga Toko", "IDLE", "coin"),
-            )
-            if tasks:
-                for t in tasks[:3]:
-                    ico_key = "radish" if t.task_id == "A1" else ("wheat" if t.task_id == "A2" else "coin")
-                    draw_slot(s, pygame.Rect(14, ty, 16, 16), icon=self.icons.get(ico_key), scale=1, kit=kit)
-                    src_tag = task_sources.get(t.task_id)
-                    src_sfx = f" [{src_tag}]" if src_tag in ("fallback", "auto") else ""
-                    col_t = (
-                        ink_green if t.status == "DONE"
-                        else (ink_amber if src_tag in ("fallback", "auto")
-                              else (ink_red if t.status in ("FAILED", "ESCALATED")
-                                    else (ink_navy if t.status in ("CLAIMED", "IN_PROGRESS") else ink_dark)))
+                # 3 baris order terakhir (y=28..97)
+                oy = 28
+                if not orders_sum:
+                    empty_s = self._render_cached(
+                        self.font_tab4_label,
+                        self._fit_text(self.font_tab4_label, "Belum ada order. Ketik @diki/@dipi/@semua atau tekan [1].", lr.w - 24),
+                        ink_sub,
                     )
-                    max_row_w = (lr.w - 44 - lock_surf.get_width() - 8) if t.task_id == "A3" else (lr.w - 44)
-                    line = self._fit_text(self.font_tab4_label, f"{t.task_id} {t.owner or '-'}: {t.status}{src_sfx}", max_row_w)
-                    s.blit(self._render_cached(self.font_tab4_label, line, col_t), (34, ty))
-                    if t.task_id == "A3":
-                        s.blit(lock_surf, (lr.w - lock_surf.get_width() - 12, ty))
-                    ty += 17
-            else:
-                for tid, own, st_lbl, ico_key in default_rows:
-                    draw_slot(s, pygame.Rect(14, ty, 16, 16), icon=self.icons.get(ico_key), scale=1, kit=kit)
-                    max_row_w = (lr.w - 44 - lock_surf.get_width() - 8) if tid == "A3" else (lr.w - 44)
-                    line = self._fit_text(self.font_tab4_label, f"{tid} {own}: {st_lbl}", max_row_w)
-                    s.blit(self._render_cached(self.font_tab4_label, line, ink_sub), (34, ty))
-                    if tid == "A3":
-                        s.blit(lock_surf, (lr.w - lock_surf.get_width() - 12, ty))
-                    ty += 17
+                    s.blit(empty_s, (12, oy + 4))
+                else:
+                    for o in orders_sum:
+                        oid = o["id"]
+                        txt_short = re.sub(r"[\x00-\x1f\x7f]+", " ", str(o["text"] or "")).strip()
+                        if len(txt_short) > 18:
+                            txt_short = txt_short[:17] + "…"
+                        st_map = o["status_by_role"]
+                        d_st = st_map.get("diki", "-")
+                        p_st = st_map.get("dipi", "-")
+                        # Status warna ringkas berdasarkan progres gabungan
+                        vals = set(st_map.values())
+                        if "FAILED" in vals:
+                            row_c = ink_red
+                        elif "BLOCKED" in vals:
+                            row_c = ink_amber
+                        elif "RUNNING" in vals:
+                            row_c = ink_navy
+                        elif vals == {"DONE"}:
+                            row_c = ink_green
+                        else:
+                            row_c = ink_dark
+                        row_txt = f"#{oid} {txt_short} · D:{d_st} | P:{p_st}"
+                        s.blit(
+                            self._render_cached(
+                                self.font_tab4_label,
+                                self._fit_text(self.font_tab4_label, row_txt, lr.w - 24),
+                                row_c,
+                            ),
+                            (12, oy),
+                        )
+                        oy += 22
 
-            # Matriks PD 2x2 padat (sumbu di pojok kiri) + skor & harga di kanan
-            m_x, m_y = 14, 88
-            cell_w, cell_h = 64, 16
-            s.blit(self._render_cached(self.font_tab4_label, "T \\ K", ink_sub), (m_x + 4, m_y))
-            for hl, hx in (("JAGA", m_x + 68), ("BANTING", m_x + 68 + cell_w)):
-                s.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 4, m_y))
-            for r_i, (r_lbl, v1, v2, is_ne_row) in enumerate((("JAGA", "6, 6", "2, 9", False), ("BANTING", "9, 2", "4,4 NE", True))):
-                ry_cell = m_y + 16 + r_i * (cell_h + 2)
-                s.blit(self._render_cached(self.font_tab4_label, r_lbl, ink_sub), (m_x, ry_cell))
-                for c_i, val in enumerate((v1, v2)):
-                    cr = pygame.Rect(m_x + 68 + c_i * cell_w, ry_cell, cell_w - 4, cell_h)
-                    is_ne = is_ne_row and c_i == 1
-                    pygame.draw.rect(s, theme.TINT_AMBER if is_ne else theme.CANVAS_BG, cr, border_radius=3)
-                    pygame.draw.rect(s, (180, 130, 30) if is_ne else theme.BORDER_SLATE, cr, 1, border_radius=3)
-                    s.blit(self._render_cached(self.font_tab4_mono, val, ink_dark), (cr.x + 5, cr.y - 1))
+                pygame.draw.line(s, theme.BORDER_SUBTLE, (12, 98), (lr.w - 12, 98), 1)
+                lock_str = ", ".join(f"{k}={h}" for k, h in lock_items[:2]) if lock_items else "bebas"
+                lock_col = ink_navy if lock_items else ink_sub
+                s.blit(
+                    self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Lock: {lock_str}", lr.w - 24), lock_col),
+                    (12, 104),
+                )
+                res_txt = f"Koin {coins_val}g · Potion Ekstra {pot_cnt}"
+                s.blit(
+                    self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, res_txt, lr.w - 24), ink_dark),
+                    (12, 125),
+                )
+                desa_txt = f"Desa (HTN, 0 LLM): Tani: {f_op} · Kang: {m_op}"
+                s.blit(
+                    self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, desa_txt, lr.w - 24), ink_sub),
+                    (12, 147),
+                )
 
-            info_x = m_x + 204
-            info_w = max(70, lr.w - info_x - 10)
-            pf_s = pw.cumulative_payoffs.get("farmer", 0)
-            pm_s = pw.cumulative_payoffs.get("miller", 0)
-            dr = sr_p - 5
-            dw = sw_p - 4
-            dr_s = f"({dr:+d}g)" if dr != 0 else "(=)"
-            dw_s = f"({dw:+d}g)" if dw != 0 else "(=)"
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Skor: Tani {pf_s} | Kang {pm_s}", info_w), ink_dark), (info_x, m_y))
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Radish: {sr_p}g {dr_s}", info_w), ink_navy if dr < 0 else ink_dark), (info_x, m_y + 17))
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Wheat : {sw_p}g {dw_s}", info_w), ink_navy if dw < 0 else ink_dark), (info_x, m_y + 34))
+            self._blit_cached_card(screen, "tab4_c1", c1_rect, c1_key, _paint_card1_comp)
+        else:
+            c_state = contract.state
+            b_num = int(contract.current_batch or 0)
+            pw = contract.price_war
+            max_batches = int(getattr(pw, "max_rounds", 3) or 3)
+            tasks = list(contract.ledger.tasks.values())
+            locks = contract.ledger.locks
+            lock_holder = locks["loket_toko"].holder if "loket_toko" in locks else None
+            task_sources = dict(getattr(contract, "task_sources", {}))
+            ws_c = getattr(contract, "world_state", None)
+            sr_p = ws_c.shop.get_buy_price("seeds_radish") if ws_c and hasattr(ws_c, "shop") else 5
+            sw_p = ws_c.shop.get_buy_price("seeds_wheat") if ws_c and hasattr(ws_c, "shop") else 4
+            last_o = pw.history[-1] if pw.history else None
 
-            pygame.draw.line(s, theme.BORDER_SUBTLE, (12, 144), (lr.w - 12, 144), 1)
-            # Baris ronde terakhir HANYA setelah resolve (tidak pernah membocorkan stance belum terungkap)
-            if last_o is not None:
-                f_act = last_o.actions.get("farmer", "-")
-                m_act = last_o.actions.get("miller", "-")
-                b_tag = " (ingkar)" if last_o.betrayals else ""
-                last_txt = f"Ronde terakhir: Tani {f_act} | Kang {m_act}{b_tag}"
-                last_col = ink_red if last_o.betrayals else ink_green
-            else:
-                last_txt = "Ronde terakhir: (menunggu resolusi batch)"
-                last_col = ink_sub
-            pygame.draw.rect(s, last_col, (10, 150, 4, 14), border_radius=1)
-            s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, last_txt, lr.w - 28), last_col), (18, 148))
+            c1_key = (
+                c1_rect.size, c_state, b_num, max_batches, lock_holder, sr_p, sw_p,
+                tuple((t.task_id, t.owner, t.status, task_sources.get(t.task_id)) for t in tasks[:3]),
+                (pw.cumulative_payoffs.get("farmer"), pw.cumulative_payoffs.get("miller")),
+                (last_o.round_num, last_o.actions.get("farmer"), last_o.actions.get("miller"), tuple(last_o.betrayals or ())) if last_o else None,
+            )
 
-        self._blit_cached_card(screen, "tab4_c1", c1_rect, c1_key, _paint_card1)
+            def _paint_card1(s: pygame.Surface, lr: pygame.Rect):
+                if c_state == "COMPLETE":
+                    st_col, stripe = theme.TEXT_MINT_ON_DARK, ink_green
+                elif c_state == "RUNNING":
+                    st_col, stripe = theme.TEXT_GOLD_ON_DARK, ink_navy
+                else:
+                    st_col, stripe = theme.TEXT_MUTED_DARK, theme.BORDER_SLATE
+
+                self._draw_white_card(
+                    s, lr, "1. KONTRAK & HARGA",
+                    right_text=f"Batch {b_num}/{max_batches}  {c_state}",
+                    right_col=st_col,
+                    stripe_col=stripe,
+                )
+
+                # Baris progress batch tipis
+                bar_bg = pygame.Rect(14, 25, lr.w - 28, 4)
+                pygame.draw.rect(s, theme.BORDER_SUBTLE, bar_bg, border_radius=2)
+                frac = 1.0 if c_state == "COMPLETE" else (max(0.0, min(1.0, b_num / max(1, max_batches))) if c_state == "RUNNING" else 0.0)
+                if frac > 0.0:
+                    pygame.draw.rect(s, stripe, pygame.Rect(14, 25, max(6, int(bar_bg.w * frac)), 4), border_radius=2)
+
+                # Tiga baris tugas A1, A2, A3 + status Lock loket di kanan baris A3
+                lock_txt = f"Lock: {lock_holder}" if lock_holder else "Lock: bebas"
+                lock_col = ink_navy if lock_holder else ink_sub
+                lock_surf = self._render_cached(self.font_tab4_label, lock_txt, lock_col)
+
+                ty = 33
+                default_rows = (
+                    ("A1", "Pak Tani", "IDLE", "radish"),
+                    ("A2", "Kang Penggiling", "IDLE", "wheat"),
+                    ("A3", "Penjaga Toko", "IDLE", "coin"),
+                )
+                if tasks:
+                    for t in tasks[:3]:
+                        ico_key = "radish" if t.task_id == "A1" else ("wheat" if t.task_id == "A2" else "coin")
+                        draw_slot(s, pygame.Rect(14, ty, 16, 16), icon=self.icons.get(ico_key), scale=1, kit=kit)
+                        src_tag = task_sources.get(t.task_id)
+                        src_sfx = f" [{src_tag}]" if src_tag in ("fallback", "auto") else ""
+                        col_t = (
+                            ink_green if t.status == "DONE"
+                            else (ink_amber if src_tag in ("fallback", "auto")
+                                  else (ink_red if t.status in ("FAILED", "ESCALATED")
+                                        else (ink_navy if t.status in ("CLAIMED", "IN_PROGRESS") else ink_dark)))
+                        )
+                        max_row_w = (lr.w - 44 - lock_surf.get_width() - 8) if t.task_id == "A3" else (lr.w - 44)
+                        line = self._fit_text(self.font_tab4_label, f"{t.task_id} {t.owner or '-'}: {t.status}{src_sfx}", max_row_w)
+                        s.blit(self._render_cached(self.font_tab4_label, line, col_t), (34, ty))
+                        if t.task_id == "A3":
+                            s.blit(lock_surf, (lr.w - lock_surf.get_width() - 12, ty))
+                        ty += 17
+                else:
+                    for tid, own, st_lbl, ico_key in default_rows:
+                        draw_slot(s, pygame.Rect(14, ty, 16, 16), icon=self.icons.get(ico_key), scale=1, kit=kit)
+                        max_row_w = (lr.w - 44 - lock_surf.get_width() - 8) if tid == "A3" else (lr.w - 44)
+                        line = self._fit_text(self.font_tab4_label, f"{tid} {own}: {st_lbl}", max_row_w)
+                        s.blit(self._render_cached(self.font_tab4_label, line, ink_sub), (34, ty))
+                        if tid == "A3":
+                            s.blit(lock_surf, (lr.w - lock_surf.get_width() - 12, ty))
+                        ty += 17
+
+                # Matriks PD 2x2 padat (sumbu di pojok kiri) + skor & harga di kanan
+                m_x, m_y = 14, 88
+                cell_w, cell_h = 64, 16
+                s.blit(self._render_cached(self.font_tab4_label, "T \\ K", ink_sub), (m_x + 4, m_y))
+                for hl, hx in (("JAGA", m_x + 68), ("BANTING", m_x + 68 + cell_w)):
+                    s.blit(self._render_cached(self.font_tab4_label, hl, ink_sub), (hx + 4, m_y))
+                for r_i, (r_lbl, v1, v2, is_ne_row) in enumerate((("JAGA", "6, 6", "2, 9", False), ("BANTING", "9, 2", "4,4 NE", True))):
+                    ry_cell = m_y + 16 + r_i * (cell_h + 2)
+                    s.blit(self._render_cached(self.font_tab4_label, r_lbl, ink_sub), (m_x, ry_cell))
+                    for c_i, val in enumerate((v1, v2)):
+                        cr = pygame.Rect(m_x + 68 + c_i * cell_w, ry_cell, cell_w - 4, cell_h)
+                        is_ne = is_ne_row and c_i == 1
+                        pygame.draw.rect(s, theme.TINT_AMBER if is_ne else theme.CANVAS_BG, cr, border_radius=3)
+                        pygame.draw.rect(s, (180, 130, 30) if is_ne else theme.BORDER_SLATE, cr, 1, border_radius=3)
+                        s.blit(self._render_cached(self.font_tab4_mono, val, ink_dark), (cr.x + 5, cr.y - 1))
+
+                info_x = m_x + 204
+                info_w = max(70, lr.w - info_x - 10)
+                pf_s = pw.cumulative_payoffs.get("farmer", 0)
+                pm_s = pw.cumulative_payoffs.get("miller", 0)
+                dr = sr_p - 5
+                dw = sw_p - 4
+                dr_s = f"({dr:+d}g)" if dr != 0 else "(=)"
+                dw_s = f"({dw:+d}g)" if dw != 0 else "(=)"
+                s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Skor: Tani {pf_s} | Kang {pm_s}", info_w), ink_dark), (info_x, m_y))
+                s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Radish: {sr_p}g {dr_s}", info_w), ink_navy if dr < 0 else ink_dark), (info_x, m_y + 17))
+                s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, f"Wheat : {sw_p}g {dw_s}", info_w), ink_navy if dw < 0 else ink_dark), (info_x, m_y + 34))
+
+                pygame.draw.line(s, theme.BORDER_SUBTLE, (12, 144), (lr.w - 12, 144), 1)
+                # Baris ronde terakhir HANYA setelah resolve (tidak pernah membocorkan stance belum terungkap)
+                if last_o is not None:
+                    f_act = last_o.actions.get("farmer", "-")
+                    m_act = last_o.actions.get("miller", "-")
+                    b_tag = " (ingkar)" if last_o.betrayals else ""
+                    last_txt = f"Ronde terakhir: Tani {f_act} | Kang {m_act}{b_tag}"
+                    last_col = ink_red if last_o.betrayals else ink_green
+                else:
+                    last_txt = "Ronde terakhir: (menunggu resolusi batch)"
+                    last_col = ink_sub
+                pygame.draw.rect(s, last_col, (10, 150, 4, 14), border_radius=1)
+                s.blit(self._render_cached(self.font_tab4_label, self._fit_text(self.font_tab4_label, last_txt, lr.w - 28), last_col), (18, 148))
+
+            self._blit_cached_card(screen, "tab4_c1", c1_rect, c1_key, _paint_card1)
 
         # ---- KARTU 2: AGEN & CHAT / LOG ----
         view_mode = getattr(self, "tab4_view_mode", "chat")
@@ -1624,14 +1732,10 @@ class UnifiedPlannerPanel:
             for e in logs
         )
         c2_key = (
+            is_comp_mode,
             c2_rect.size,
             view_mode,
-            bool(conn.get("farmer")),
-            bool(conn.get("miller")),
-            bool(conn.get("assistant")),
-            labels.get("farmer"),
-            labels.get("miller"),
-            labels.get("assistant"),
+            tuple((rk, bool(conn.get(rk)), labels.get(rk)) for rk in (("diki", "dipi") if is_comp_mode else ("farmer", "miller", "assistant"))),
             board_sig if view_mode == "chat" else (),
             logs_sig if view_mode == "log" else (),
             bool(text_input_active),
@@ -1684,7 +1788,7 @@ class UnifiedPlannerPanel:
                 stripe_c = None
                 pad_l = 8
             else:
-                if m_sender == "Pak Tani":
+                if m_sender in ("Pak Tani", "Diki"):
                     bg_b, bd_b, stripe_c = theme.TINT_MINT, (167, 243, 208), ink_green
                 elif m_sender == "Kang Penggiling":
                     bg_b, bd_b, stripe_c = theme.TINT_AMBER, (253, 230, 138), ink_amber
@@ -1740,8 +1844,9 @@ class UnifiedPlannerPanel:
             # Baris status koneksi + jenis agen ringkas (TANPA nama model gemini-...) pada y=26..44
             bx = 12
             gap = 5
-            pill_w = (lr.w - 24 - 2 * gap) // 3
-            for idx_r, (role_k, short_n) in enumerate((("farmer", "Tani"), ("miller", "Kang"), ("assistant", "Asisten"))):
+            pill_roles = (("diki", "Diki"), ("dipi", "Dipi")) if is_comp_mode else (("farmer", "Tani"), ("miller", "Kang"), ("assistant", "Asisten"))
+            pill_w = (lr.w - 24 - (len(pill_roles) - 1) * gap) // len(pill_roles)
+            for idx_r, (role_k, short_n) in enumerate(pill_roles):
                 px_r = bx + idx_r * (pill_w + gap)
                 pr = pygame.Rect(px_r, 26, pill_w, 18)
                 is_on = bool(conn.get(role_k))
@@ -1816,14 +1921,21 @@ class UnifiedPlannerPanel:
             else:
                 tool_logs = [e for e in logs if not (e.get("source") == "player" and e.get("ok"))]
                 if not tool_logs:
-                    empty_s = self._render_cached(self.font_tab4_label, "Belum ada log tool. Tekan [1] Mulai.", ink_sub)
+                    empty_s = self._render_cached(self.font_tab4_label, "Belum ada log tool.", ink_sub)
                     s.blit(empty_s, (feed_r.x + 10, feed_r.y + 12))
                 else:
                     reason_sec_col = (71, 85, 105)
                     rendered_blocks = []
                     for entry in tool_logs[-4:]:
                         r_name = entry.get("role", "")
-                        short_r = {"farmer": "Tani", "miller": "Kang", "assistant": "Asisten", "player": "Pemain"}.get(r_name, str(r_name))
+                        short_r = {
+                            "farmer": "Tani",
+                            "miller": "Kang",
+                            "assistant": "Asisten",
+                            "diki": "Diki",
+                            "dipi": "Dipi",
+                            "player": "Pemain",
+                        }.get(r_name, str(r_name))
                         tool_nm = str(entry.get("tool", ""))
                         src = entry.get("source", "agent")
                         src_tag = f" [{src.upper()}]" if src in ("fallback", "auto") else ""
@@ -1877,7 +1989,7 @@ class UnifiedPlannerPanel:
             else:
                 pygame.draw.rect(s, theme.CANVAS_BG, box_r, border_radius=5)
                 pygame.draw.rect(s, theme.BORDER_SLATE, box_r, 1, border_radius=5)
-                ph = chat_text if chat_text else "Enter: chat · @tani @kang @asisten @semua"
+                ph = chat_text if chat_text else ("Enter: chat · @diki @dipi @semua" if is_comp_mode else "Enter: chat · @tani @kang @asisten @semua")
                 ph_fit = self._fit_text(self.font_tab4_label, ph, box_r.w - 14)
                 s.blit(self._render_cached(self.font_tab4_label, ph_fit, ink_dark if chat_text else ink_sub), (box_r.x + 8, box_r.y + 6))
 
@@ -2032,9 +2144,16 @@ class UnifiedPlannerPanel:
                 bool(conn.get("farmer")),
                 bool(conn.get("miller")),
                 bool(conn.get("assistant")),
+                bool(conn.get("diki")),
+                bool(conn.get("dipi")),
                 labels.get("farmer"),
                 labels.get("miller"),
                 labels.get("assistant"),
+                labels.get("diki"),
+                labels.get("dipi"),
+                farmer.active_operator_queue[0].name.lstrip("!") if (farmer and farmer.active_operator_queue) else None,
+                miller.active_operator_queue[0].name.lstrip("!") if (miller and miller.active_operator_queue) else None,
+                int(getattr(ws_c, "coins", 0)) if ws_c else 0,
                 shop_sig,
                 bool(text_input_active),
                 chat_text,
@@ -2139,6 +2258,8 @@ class UnifiedPlannerPanel:
                     chat_text=chat_text,
                     chat_feedback=chat_feedback,
                     chat_feedback_ok=chat_feedback_ok,
+                    farmer=farmer,
+                    miller=miller,
                 )
         finally:
             self.rect = orig_rect

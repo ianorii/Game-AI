@@ -20,13 +20,19 @@ BRIDGE_CONFIG: Dict[str, Any] = {
     "LOG_RING": 50,               # kapasitas ring buffer log tool-call
     "PLAYER_CHAT_COOLDOWN": 2.0,  # wall-s: jeda minimal antar pesan PEMAIN
     "PLAYER_CHAT_MAX_UNREAD": 3,  # maks pesan belum dibaca per agen target
+    "MAX_PEER_MSGS_PER_ORDER": 2, # maks pesan antar-asisten per order
+    "OFFLINE_REPLY_DELAY": 3.0,   # wall-s: jeda sebelum balasan templat offline muncul
 }
+
+COMPANION_ROLES: Tuple[str, ...] = ("diki", "dipi")
 
 ROLE_DISPLAY_NAMES: Dict[str, str] = {
     "farmer": "Pak Tani",
     "miller": "Kang Penggiling",
     "shopkeeper": "Penjaga Toko",
     "assistant": "Asisten",
+    "diki": "Diki",
+    "dipi": "Dipi",
 }
 
 ROLE_TOOLS: Dict[str, Tuple[str, ...]] = {
@@ -34,6 +40,8 @@ ROLE_TOOLS: Dict[str, Tuple[str, ...]] = {
     "miller": ("get_state", "run_skill", "post_message", "submit_price_stance"),
     "shopkeeper": ("get_state",),
     "assistant": ("get_state", "run_skill", "post_message"),
+    "diki": ("get_state", "run_skill", "post_message"),
+    "dipi": ("get_state", "run_skill", "post_message"),
 }
 
 ROLE_SKILLS: Dict[str, Tuple[str, ...]] = {
@@ -41,17 +49,23 @@ ROLE_SKILLS: Dict[str, Tuple[str, ...]] = {
     "miller": ("mill_cycle",),
     "shopkeeper": (),
     "assistant": ("follow_player", "buy_item", "hunt_goblin", "harvest_farm"),
+    "diki": ("follow_player", "buy_item", "hunt_goblin", "harvest_farm"),
+    "dipi": ("follow_player", "buy_item", "hunt_goblin", "harvest_farm"),
 }
 
 VALID_STANCES: FrozenSet[str] = frozenset({"JAGA", "BANTING"})
-ALLOWED_RECIPIENTS: FrozenSet[str] = frozenset({"Pak Tani", "Kang Penggiling", "Penjaga Toko", "Asisten", "ALL", "PEMAIN"})
+VALID_COMPANION_INTENTS: FrozenSet[str] = frozenset({"INFO", "REQUEST"})
+ALLOWED_RECIPIENTS: FrozenSet[str] = frozenset({
+    "Pak Tani", "Kang Penggiling", "Penjaga Toko", "Asisten", "Diki", "Dipi", "rekan", "ALL", "PEMAIN",
+})
 
 
-def format_permissions_table() -> str:
+def format_permissions_table(include_companions: bool = False) -> str:
     """Cetak tabel izin tool dan skill per peran langsung dari konfigurasi kode."""
     lines = ["role       | tools                                                        | skills"]
     lines.append("-" * 92)
-    for role in ("farmer", "miller", "shopkeeper", "assistant"):
+    roles = ("diki", "dipi") if include_companions else ("farmer", "miller", "shopkeeper", "assistant")
+    for role in roles:
         tools_str = ", ".join(ROLE_TOOLS[role])
         skills_str = ", ".join(ROLE_SKILLS[role]) or "-"
         lines.append(f"{role:<10} | {tools_str:<60} | {skills_str}")

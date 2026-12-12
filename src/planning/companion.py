@@ -93,6 +93,19 @@ def resolve_shop_item_id(raw_item: Optional[str], catalog: Dict[str, Any]) -> Op
     return None
 
 
+def get_goblin_id(gob: Any, goblins: Optional[List[Any]]) -> str:
+    """Kembalikan ID stabil goblin berbasis indeks daftar goblins (mis. 'g0')."""
+    if gob is None:
+        return ""
+    explicit = getattr(gob, "goblin_id", None)
+    if explicit:
+        return str(explicit)
+    for idx, cand in enumerate(goblins or ()):
+        if cand is gob:
+            return f"g{idx}"
+    return f"g_{id(gob)}"
+
+
 class CompanionNPC:
     """NPC Asisten Pemain dengan navigasi A* dan aksi dunia nyata."""
 
@@ -106,12 +119,22 @@ class CompanionNPC:
         on_log: Optional[Callable[[str, tuple], None]] = None,
         goblins: Optional[List[Any]] = None,
         game_map: Any = None,
+        *,
+        role: str = "assistant",
+        hair_color: Tuple[int, int, int] = COMPANION_HAIR_COLOR,
+        name_color: Tuple[int, int, int] = COMPANION_NAME_COLOR,
+        follow_offset: Tuple[float, float] = (32.0, 0.0),
+        on_task_complete: Optional[Callable[[Any, str, bool, str], None]] = None,
     ):
         self.name = name
-        self.role = "assistant"
+        self.role = role
         self.hero = hero
         self.world_state = world_state
         self.hair_style = hair_style
+        self.hair_color = tuple(hair_color)
+        self.name_color = tuple(name_color)
+        self.follow_offset = (float(follow_offset[0]), float(follow_offset[1]))
+        self.on_task_complete = on_task_complete
         self.on_log = on_log
         self._last_goblins: Optional[List[Any]] = goblins
         self._last_game_map: Any = game_map
@@ -119,7 +142,8 @@ class CompanionNPC:
         if pos is not None:
             sx, sy = float(pos[0]), float(pos[1])
         elif hero is not None and hasattr(hero, "px") and hasattr(hero, "py"):
-            sx, sy = float(hero.px) + 32.0, float(hero.py)
+            sx = float(hero.px) + self.follow_offset[0]
+            sy = float(hero.py) + self.follow_offset[1]
         else:
             shop_pos = getattr(config, "NPC_LOCATIONS", getattr(config, "LOCATIONS", {})).get("shop", (1600, 944))
             sx, sy = float(shop_pos[0]) - 32.0, float(shop_pos[1]) + 32.0
@@ -239,7 +263,13 @@ class CompanionNPC:
             self.say(message[:60], duration=3.5)
         if self.on_log:
             col = config.GREEN if ok else config.YELLOW
-            self.on_log(f"[ASISTEN] {message}", col)
+            tag = self.name.upper() if self.name else "ASISTEN"
+            self.on_log(f"[{tag}] {message}", col)
+        if self.on_task_complete is not None:
+            try:
+                self.on_task_complete(self, skill, bool(ok), str(message))
+            except Exception:
+                pass
 
     def set_goal(
         self,
@@ -262,7 +292,7 @@ class CompanionNPC:
             self._task_elapsed = 0.0
             self.expression = ExpressionIcon.WORKING
             self.expression_timer = 2.0
-            return True, "Asisten menuju posisi Hero."
+            return True, f"{self.name} menuju posisi Hero."
 
         if skill_name == "buy_item":
             shop = getattr(self.world_state, "shop", None)
@@ -273,7 +303,8 @@ class CompanionNPC:
             if not resolved:
                 sample = ", ".join(list(shop.catalog.keys())[:6])
                 return False, f"Item '{raw_item}' tidak ada di toko (contoh: {sample})."
-            count = max(1, min(5, int(payload.get("count") or 1)))
+            raw_count = payload.get("count") if payload.get("count") is not None else payload.get("qty")
+            count = max(1, min(5, int(raw_count or 1)))
             can_ok, reason = shop.can_buy(
                 resolved,
                 count,
@@ -291,19 +322,22 @@ class CompanionNPC:
             self._task_elapsed = 0.0
             self.expression = ExpressionIcon.WORKING
             self.expression_timer = 2.0
-            return True, f"Asisten berangkat membeli {count}x {resolved}."
+            return True, f"{self.name} berangkat membeli {count}x {resolved}."
 
         if skill_name == "hunt_goblin":
             gob = self._pick_goblin(
                 getattr(self, "_last_goblins", None),
                 payload.get("target"),
                 game_map=getattr(self, "_last_game_map", None),
+                target_id=payload.get("target_id"),
+                exclude_ids=payload.get("exclude_goblin_ids"),
             )
             if gob is None:
-                return False, "Tidak ada goblin hidup di peta."
+                return False, "Tidak ada goblin hidup yang bebas di peta."
+            chosen_id = get_goblin_id(gob, getattr(self, "_last_goblins", None))
             self.status = "EXECUTING"
             self.current_skill = "hunt_goblin"
-            self.current_params = {"target": payload.get("target") or "nearest"}
+            self.current_params = {"target": payload.get("target") or "nearest", "target_id": chosen_id}
             self.follow_mode = False
             self._target_goblin = gob
             self.active_operator_queue = ["hunt_goblin"]
@@ -311,18 +345,39 @@ class CompanionNPC:
             self._task_elapsed = 0.0
             self.expression = ExpressionIcon.ATTACK
             self.expression_timer = 2.0
-            return True, f"Asisten mengejar {gob.name}."
+            return True, f"{self.name} mengejar {gob.name} ({chosen_id})."
 
         if skill_name == "harvest_farm":
             plots = getattr(getattr(self.world_state, "farm", None), "plots", [])
-            mature = [p for p in plots if p.is_mature]
-            dry = [p for p in plots if p.crop_type is not None and not p.is_watered and not p.is_mature]
-            if not mature and not dry:
-                return False, "Belum ada tanaman matang atau petak kering untuk diurus."
-            target_plot = mature[0] if mature else dry[0]
+            raw_pid = payload.get("plot_id")
+            explicit_pid: Optional[int] = None
+            if raw_pid is not None:
+                pid_str = str(raw_pid).strip().lower().replace("plot", "")
+                if pid_str.isdigit():
+                    explicit_pid = int(pid_str)
+            excluded_plots = set(int(x) for x in (payload.get("exclude_plot_ids") or ()) if x is not None)
+            mature = [p for p in plots if p.is_mature and p.plot_id not in excluded_plots]
+            dry = [p for p in plots if p.crop_type is not None and not p.is_watered and not p.is_mature and p.plot_id not in excluded_plots]
+            target_plot = None
+            mode = "harvest"
+            if explicit_pid is not None:
+                for p in plots:
+                    if p.plot_id == explicit_pid:
+                        if p.is_mature:
+                            target_plot, mode = p, "harvest"
+                        elif p.crop_type is not None and not p.is_watered:
+                            target_plot, mode = p, "water"
+                        break
+            if target_plot is None:
+                if mature:
+                    target_plot, mode = mature[0], "harvest"
+                elif dry:
+                    target_plot, mode = dry[0], "water"
+            if target_plot is None:
+                return False, "Belum ada tanaman matang atau petak kering yang bebas."
             self.status = "EXECUTING"
             self.current_skill = "harvest_farm"
-            self.current_params = {"mode": "harvest" if mature else "water"}
+            self.current_params = {"mode": mode, "plot_id": target_plot.plot_id}
             self.follow_mode = False
             self._target_plot_id = target_plot.plot_id
             self.active_operator_queue = ["goto_farm", "harvest_farm"]
@@ -330,24 +385,37 @@ class CompanionNPC:
             self._task_elapsed = 0.0
             self.expression = ExpressionIcon.WORKING
             self.expression_timer = 2.0
-            return True, "Asisten menuju ladang."
+            return True, f"{self.name} menuju ladang (petak #{target_plot.plot_id})."
 
-        return False, f"Skill asisten '{skill_name}' tidak dikenal."
+        return False, f"Skill {self.name} '{skill_name}' tidak dikenal."
 
     def _pick_goblin(
         self,
         goblins: Optional[List[Any]],
         target_pref: Optional[str] = None,
         game_map: Any = None,
+        target_id: Optional[str] = None,
+        exclude_ids: Optional[Any] = None,
     ) -> Any:
-        alive_gobs = [g for g in (goblins or ()) if getattr(g, "alive", False) and getattr(g, "state", "") != getattr(g, "STATE_DEAD", "DEAD")]
+        all_gobs = list(goblins or ())
+        alive_gobs = [g for g in all_gobs if getattr(g, "alive", False) and getattr(g, "state", "") != getattr(g, "STATE_DEAD", "DEAD")]
         if not alive_gobs:
             return None
+        excluded = set(str(x) for x in (exclude_ids or ()))
+        if target_id:
+            want = str(target_id).strip()
+            for g in alive_gobs:
+                if get_goblin_id(g, all_gobs) == want:
+                    return g if want not in excluded else None
+            return None
+        free_gobs = [g for g in alive_gobs if get_goblin_id(g, all_gobs) not in excluded]
+        if not free_gobs:
+            return None
         if str(target_pref or "").lower() == "elite":
-            elites = [g for g in alive_gobs if getattr(g, "is_elite", False)]
+            elites = [g for g in free_gobs if getattr(g, "is_elite", False)]
             if elites:
-                alive_gobs = elites
-        ordered = sorted(alive_gobs, key=lambda g: math.hypot(g.x - self.px, g.y - self.py))
+                free_gobs = elites
+        ordered = sorted(free_gobs, key=lambda g: math.hypot(g.x - self.px, g.y - self.py))
         if game_map is not None and hasattr(game_map, "can_stand"):
             for cand in ordered:
                 if self._has_astar_route((float(cand.x), float(cand.y)), game_map):
@@ -579,7 +647,7 @@ class CompanionNPC:
                 if self.hero is None:
                     self._finish_task(True, "Siap mendampingi!", clock)
                 else:
-                    target = (float(self.hero.px) + 32.0, float(self.hero.py))
+                    target = (float(self.hero.px) + self.follow_offset[0], float(self.hero.py) + self.follow_offset[1])
                     dist = self._move_toward(target, dt, game_map, speed=130.0)
                     if dist <= 40.0 or self._task_elapsed >= 8.0:
                         self._finish_task(True, "Siap di samping pemain!", clock)
@@ -591,9 +659,11 @@ class CompanionNPC:
         if self.attack_swing_timer <= 0.0:
             self.anim_state = "idle"
         if self.follow_mode and self.hero is not None and game_map is not None:
-            dist_h = math.hypot(self.hero.px - self.px, self.hero.py - self.py)
-            if dist_h > 120.0:
-                self._move_toward((float(self.hero.px) + 32.0, float(self.hero.py)), dt, game_map, speed=110.0)
+            tx = float(self.hero.px) + self.follow_offset[0]
+            ty = float(self.hero.py) + self.follow_offset[1]
+            dist_h = math.hypot(tx - self.px, ty - self.py)
+            if dist_h > 100.0:
+                self._move_toward((tx, ty), dt, game_map, speed=110.0)
 
     def draw(
         self,
@@ -608,9 +678,9 @@ class CompanionNPC:
 
         hsm = HeroSpriteManager.get_instance()
         act = self.anim_state if self.anim_state in ("idle", "walk", "attack") else "idle"
-        frames = hsm.get_npc_world_frames(act, hair_style=self.hair_style, hair_color=COMPANION_HAIR_COLOR)
+        frames = hsm.get_npc_world_frames(act, hair_style=self.hair_style, hair_color=self.hair_color)
         if not frames:
-            frames = hsm.get_npc_world_frames("idle", hair_style=self.hair_style, hair_color=COMPANION_HAIR_COLOR)
+            frames = hsm.get_npc_world_frames("idle", hair_style=self.hair_style, hair_color=self.hair_color)
         if not frames:
             return
 
@@ -634,7 +704,7 @@ class CompanionNPC:
 
         draw_x = px - 24
         draw_y = py - 42
-        name_surf = _get_npc_name_surf(self.name, COMPANION_NAME_COLOR)
+        name_surf = _get_npc_name_surf(self.name, self.name_color)
         name_rect = pygame.Rect(
             draw_x + 24 - name_surf.get_width() // 2,
             draw_y - 12,

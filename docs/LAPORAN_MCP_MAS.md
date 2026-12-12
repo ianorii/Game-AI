@@ -129,3 +129,14 @@ Kontrak Pasokan Desa menggabungkan koordinasi tugas HTN deterministik dan dilema
 8. **Evaluasi Terfokus pada Jalur MCP Aktif**: Pengukuran demo sidang berfokus pada eksekusi host eksternal via server MCP (`src/mcp_bridge/`, `src/mcp_server/`, `agents/`) dan tidak mencampurkannya dengan eksperimen in-game lama yang telah dihapus.
 9. **MCP Nyata Lokal Tanpa Autentikasi**: Server menggunakan SDK resmi `mcp==2.3.0` (*StreamableHTTP*) yang mengikat `127.0.0.1` saja untuk demo lokal sehingga tidak menyertakan lapisan OAuth/JWT maupun TLS eksternal.
 10. **Mekanisme Fallback Otomatis**: Kontrak tetap dapat selesai hingga `COMPLETE` meskipun sebagian atau seluruh agen eksternal tidak aktif melalui HTN fallback internal (`[fallback]`/`[auto]`), dan setiap eksekusi fallback selalu dicatat eksplisit pada log serta UI.
+
+---
+
+## g. Mode 2 Asisten Pemain (`--companions`: Diki & Dipi, Desa HTN 0 LLM)
+
+- **Kontras Slide 10 (Automated Planning vs LLM Agent)**: Pada mode `--companions` (juga menjadi default peluncur `tools/run_demo.py`), NPC desa (`Pak Tani`, `Kang Penggiling`, `Penjaga Toko`) berjalan **murni secara lokal melalui HTN (`llm_controlled=False`, 0 panggilan API LLM)**, sementara hanya dua asisten pemain—**Diki** (`/diki`, `shorthair`) dan **Dipi** (`/dipi`, `longhair`)—yang dikendalikan agen LLM via server MCP (atau host berskrip `SKRIP`).
+- **Keterlacakan MAS (Slide 11)**:
+  - **Koordinasi & Anti-Dobel (`src/mcp_bridge/companions.py`)**: Perintah `@semua` memakai klaim berbasis `order_id` (`buy:<item>`, `harvest`/`plot:<id>`) serta lock sumber daya di `TaskLedger` (`koin`, `target:<gob_id>`, `plot:<id>`) sehingga `Diki` dan `Dipi` tidak membeli item ganda atau memburu goblin yang sama.
+  - **Komunikasi & Kebijakan Bangun Anti-429 (`agents/host.py`, `agents/prompts/companion.md`)**: `post_message` mendukung `intent=INFO|REQUEST`; hanya `REQUEST` yang membangunkan host LLM rekan (tanpa heartbeat, batas laju ~6 panggilan/menit/host, balasan selesai via templat harness tanpa LLM).
+  - **Fault Tolerance**: Bila salah satu host offline (`> 3` detik) atau terkena batas laju, lock dilepas, asisten kembali ke `follow_player`, rekan mengambil alih `@semua`, dan harness mengirim balasan templat offline ke `PEMAIN`.
+- **Limitasi Jujur Mode 2 Asisten**: Karena `Diki` dan `Dipi` bersifat kooperatif melayani satu `PEMAIN`, **tidak ada mekanik *game theory* / Nash Equilibrium** pada mode ini; unsur konflik yang didemonstrasikan adalah kontensi sumber daya bersama (`koin`, lock loket/target/petak ladang) yang ditangani oleh koordinator `CompanionContractManager`. Mode kontrak desa (`--legacy`, tag `final-mcp`) tetap utuh di repositori sebagai jalur pembanding/cadangan.

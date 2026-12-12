@@ -8,13 +8,16 @@ Tahap M1: ContractManager deterministik + CommandQueue + SnapshotPublisher + 4 t
 from mcp_bridge.config import (
     BRIDGE_CONFIG,
     ALLOWED_RECIPIENTS,
+    COMPANION_ROLES,
     ROLE_DISPLAY_NAMES,
     ROLE_SKILLS,
     ROLE_TOOLS,
+    VALID_COMPANION_INTENTS,
     VALID_STANCES,
     format_permissions_table,
 )
 from mcp_bridge.contract import ContractManager
+from mcp_bridge.companions import CompanionContractManager
 from mcp_bridge.bridge import Command, CommandQueue, Executor, MCPBridge, SnapshotPublisher
 from mcp_bridge.tools import (
     call_tool,
@@ -29,12 +32,15 @@ from mcp_bridge.tools import (
 __all__ = [
     "BRIDGE_CONFIG",
     "ALLOWED_RECIPIENTS",
+    "COMPANION_ROLES",
     "ROLE_DISPLAY_NAMES",
     "ROLE_SKILLS",
     "ROLE_TOOLS",
+    "VALID_COMPANION_INTENTS",
     "VALID_STANCES",
     "format_permissions_table",
     "ContractManager",
+    "CompanionContractManager",
     "Command",
     "CommandQueue",
     "Executor",

@@ -81,11 +81,14 @@ def build_host_commands(
     provider: str,
     port: int,
     env: Optional[Mapping[str, str]] = None,
+    *,
+    companions: bool = False,
 ) -> List[List[str]]:
-    """Bangun perintah CLI untuk subproses host `farmer`, `miller`, dan `assistant`."""
+    """Bangun perintah CLI untuk subproses host (`farmer`/`miller`/`assistant` atau `diki`/`dipi`)."""
     env_map = env if env is not None else os.environ
+    roles = ("diki", "dipi") if companions else ("farmer", "miller", "assistant")
     cmds: List[List[str]] = []
-    for role in ("farmer", "miller", "assistant"):
+    for role in roles:
         url = f"http://127.0.0.1:{port}/{role}"
         if provider == "llm":
             label = str(env_map.get("LLM_MODEL", "")).strip() or "LLM"
@@ -130,6 +133,7 @@ def run_demo(
     provider_arg: str = "auto",
     port: int = 8765,
     extra_game_args: Optional[List[str]] = None,
+    companions: bool = True,
 ) -> int:
     try:
         provider, banner = resolve_provider(provider_arg)
@@ -137,12 +141,15 @@ def run_demo(
         print(f"[RUN_DEMO ERROR] {exc}", file=sys.stderr)
         return 2
 
-    print(f"[RUN_DEMO] {banner}")
+    mode_tag = "2 ASISTEN (Diki & Dipi; Desa HTN 0 LLM)" if companions else "KONTRAK DESA LEGACY (3 agen)"
+    print(f"[RUN_DEMO] {banner} | Mode: {mode_tag}")
     py = sys.executable
     child_env = dict(os.environ)
     child_env["MCP_PORT"] = str(int(port))
 
     game_cmd = [py, os.path.join(ROOT_DIR, "src", "main.py"), "--mcp-server"]
+    if companions:
+        game_cmd.append("--companions")
     if extra_game_args:
         game_cmd.extend(extra_game_args)
 
@@ -167,11 +174,14 @@ def run_demo(
             print(f"[RUN_DEMO ERROR] Port MCP {port} tidak siap dalam 20 detik.", file=sys.stderr)
             return 1
 
-        for cmd in build_host_commands(py, provider, port, env=child_env):
+        for cmd in build_host_commands(py, provider, port, env=child_env, companions=companions):
             print(f"[RUN_DEMO] Menjalankan host: {' '.join(cmd[1:])}")
             procs.append(subprocess.Popen(cmd, cwd=ROOT_DIR, env=child_env))
 
-        print("[RUN_DEMO] Semua proses aktif. Di game tekan [F12] -> [1] Mulai Kontrak. Ctrl+C untuk berhenti.")
+        if companions:
+            print("[RUN_DEMO] Semua proses aktif. Di game tekan [F12] -> [Enter] Chat (@diki @dipi @semua) atau [1] Preset. Ctrl+C untuk berhenti.")
+        else:
+            print("[RUN_DEMO] Semua proses aktif. Di game tekan [F12] -> [1] Mulai Kontrak. Ctrl+C untuk berhenti.")
         while not stop_requested:
             if game_proc.poll() is not None:
                 break
@@ -185,11 +195,15 @@ def run_demo(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Jalankan game + 2 host MCP secara terpadu.")
+    parser = argparse.ArgumentParser(description="Jalankan game + host MCP secara terpadu.")
     parser.add_argument("--provider", choices=("auto", "llm", "scripted"), default="auto")
     parser.add_argument("--port", type=int, default=int(os.environ.get("MCP_PORT", "8765")))
+    parser.add_argument("--companions", dest="companions", action="store_true", default=True,
+                        help="mode 2 asisten (Diki & Dipi LLM, desa HTN 0 LLM) [default]")
+    parser.add_argument("--legacy", dest="companions", action="store_false",
+                        help="pakai mode kontrak desa lama (farmer, miller, assistant)")
     args = parser.parse_args(argv)
-    return run_demo(provider_arg=args.provider, port=args.port)
+    return run_demo(provider_arg=args.provider, port=args.port, companions=args.companions)
 
 
 if __name__ == "__main__":

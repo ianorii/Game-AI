@@ -121,7 +121,7 @@ class Game:
     """Kelas induk: state, input, update AI, dan rendering."""
 
     def __init__(self, screen, assets, seed=config.LEVEL_SEED_DEFAULT, collision_override_path=None,
-                 enable_mcp_bridge=False):
+                 enable_mcp_bridge=False, companions_mode=False):
         self.display = screen
         self._offscreen = False
         self.fullscreen = bool(screen.get_flags() & pygame.FULLSCREEN)
@@ -131,8 +131,10 @@ class Game:
         self.battle_ui = BattleUI()
         self.running = True
         self.enable_mcp_bridge = bool(enable_mcp_bridge)
+        self.companions_mode = bool(companions_mode)
         self.contract = None
         self.mcp_bridge = None
+        self._companion_preset_idx = 0
         self.text_input_active = False
         self._tab4_chat_text = ""
         self._tab4_chat_feedback = ""
@@ -260,17 +262,52 @@ class Game:
         self.farmer_npc = HTNNPCAgent("Pak Tani", "farmer", "farm", self.htn_domain, self.world_state, hair_style="curly")
         self.miller_npc = HTNNPCAgent("Kang Penggiling", "miller", "windmill", self.htn_domain, self.world_state, hair_style="mop")
         self.shopkeeper_npc = ShopkeeperNPC("Penjaga Toko", pos=getattr(config, "INTERACT_SHOP_POS", (1600, 944)), hair_style="bowlhair")
-        self.assistant_npc = CompanionNPC(
-            "Asisten",
-            hero=self.hero,
-            world_state=self.world_state,
-            hair_style="shorthair",
-            on_log=self.log,
-            goblins=self.goblins,
-            game_map=self.game_map,
-        )
-        self.assistant_npc.ensure_walkable(self.game_map)
-        self.npcs = [self.farmer_npc, self.miller_npc, self.shopkeeper_npc, self.assistant_npc]
+
+        self.diki_npc = None
+        self.dipi_npc = None
+        if getattr(self, "companions_mode", False):
+            self.diki_npc = CompanionNPC(
+                "Diki",
+                hero=self.hero,
+                world_state=self.world_state,
+                hair_style="shorthair",
+                on_log=self.log,
+                goblins=self.goblins,
+                game_map=self.game_map,
+                role="diki",
+                hair_color=(34, 197, 94),
+                name_color=(134, 239, 172),
+                follow_offset=(34.0, 0.0),
+            )
+            self.dipi_npc = CompanionNPC(
+                "Dipi",
+                hero=self.hero,
+                world_state=self.world_state,
+                hair_style="longhair",
+                on_log=self.log,
+                goblins=self.goblins,
+                game_map=self.game_map,
+                role="dipi",
+                hair_color=(56, 189, 248),
+                name_color=(125, 211, 252),
+                follow_offset=(-34.0, 0.0),
+            )
+            self.diki_npc.ensure_walkable(self.game_map)
+            self.dipi_npc.ensure_walkable(self.game_map)
+            self.assistant_npc = self.diki_npc
+            self.npcs = [self.farmer_npc, self.miller_npc, self.shopkeeper_npc, self.diki_npc, self.dipi_npc]
+        else:
+            self.assistant_npc = CompanionNPC(
+                "Asisten",
+                hero=self.hero,
+                world_state=self.world_state,
+                hair_style="shorthair",
+                on_log=self.log,
+                goblins=self.goblins,
+                game_map=self.game_map,
+            )
+            self.assistant_npc.ensure_walkable(self.game_map)
+            self.npcs = [self.farmer_npc, self.miller_npc, self.shopkeeper_npc, self.assistant_npc]
 
         # ---- Sistem LLM Agent & Multi-Agent MCP (Materi 10 & 11) ----
         self._set_text_input_active(False)
@@ -278,17 +315,29 @@ class Game:
         self._tab4_chat_feedback = ""
         self._tab4_chat_feedback_until = 0.0
         if getattr(self, "enable_mcp_bridge", False):
-            from mcp_bridge import ContractManager, MCPBridge, set_active_bridge
+            from mcp_bridge import CompanionContractManager, ContractManager, MCPBridge, set_active_bridge
 
-            self.contract = ContractManager(
-                self.farmer_npc,
-                self.miller_npc,
-                self.shopkeeper_npc,
-                self.world_state,
-                self.world_clock,
-                on_log=self.log,
-                assistant_npc=self.assistant_npc,
-            )
+            if getattr(self, "companions_mode", False):
+                self.contract = CompanionContractManager(
+                    self.diki_npc,
+                    self.dipi_npc,
+                    self.world_state,
+                    self.world_clock,
+                    farmer_npc=self.farmer_npc,
+                    miller_npc=self.miller_npc,
+                    shopkeeper_npc=self.shopkeeper_npc,
+                    on_log=self.log,
+                )
+            else:
+                self.contract = ContractManager(
+                    self.farmer_npc,
+                    self.miller_npc,
+                    self.shopkeeper_npc,
+                    self.world_state,
+                    self.world_clock,
+                    on_log=self.log,
+                    assistant_npc=self.assistant_npc,
+                )
             self.mcp_bridge = MCPBridge(self.contract)
             set_active_bridge(self.mcp_bridge)
         else:
@@ -1371,7 +1420,28 @@ class Game:
         ):
             if key == pygame.K_1:
                 if getattr(self, "contract", None) is not None:
-                    if self.contract.state in ("IDLE", "COMPLETE"):
+                    if getattr(self.contract, "is_companions_mode", False):
+                        import time as _t
+                        presets = (
+                            "@semua beli bibit lobak",
+                            "@semua buru goblin",
+                            "@semua panen ladang",
+                        )
+                        idx = getattr(self, "_companion_preset_idx", 0) % len(presets)
+                        cmd_txt = presets[idx]
+                        res = self.contract.player_say(cmd_txt)
+                        if res.get("ok"):
+                            self._companion_preset_idx = (idx + 1) % len(presets)
+                            self._last_tab4_chat_sent = cmd_txt
+                            self._tab4_chat_feedback = f"Preset #{idx + 1}: {cmd_txt}"
+                            self._tab4_chat_feedback_ok = True
+                            self.log(f"[PRESET -> SEMUA] {cmd_txt}", config.CYAN)
+                        else:
+                            err = res.get("error_type") or "error"
+                            self._tab4_chat_feedback = f"Ditolak ({err})"
+                            self._tab4_chat_feedback_ok = False
+                        self._tab4_chat_feedback_until = _t.monotonic() + 3.0
+                    elif self.contract.state in ("IDLE", "COMPLETE"):
                         self.contract.start()
                     else:
                         import time as _t
@@ -1383,6 +1453,7 @@ class Game:
             if key == pygame.K_0:
                 if getattr(self, "contract", None) is not None:
                     self.contract.reset_all()
+                    self._companion_preset_idx = 0
                 return
             if key in (pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_r, pygame.K_c):
                 return
@@ -1663,7 +1734,7 @@ class Game:
             self.world_clock.update(dt)
         if hasattr(self, "npcs") and self.npcs:
             for npc in self.npcs:
-                if getattr(npc, "role", None) == "assistant":
+                if getattr(npc, "role", None) in ("assistant", "diki", "dipi"):
                     npc.update(
                         dt,
                         clock=self.world_clock,
@@ -3695,7 +3766,9 @@ def main(argv=None):
     parser.add_argument("--mcp-bridge", action="store_true",
                         help="aktifkan ContractManager & jembatan thread-safe MCP (M1)")
     parser.add_argument("--mcp-server", action="store_true",
-                        help="aktifkan server MCP StreamableHTTP (/farmer & /miller; otomatis menyalakan --mcp-bridge)")
+                        help="aktifkan server MCP StreamableHTTP; otomatis menyalakan --mcp-bridge)")
+    parser.add_argument("--companions", action="store_true",
+                        help="aktifkan mode 2 asisten (Diki & Dipi) via MCP; NPC desa tetap HTN 0 LLM")
     parser.add_argument("--pixel-scale", choices=("linear", "nearest"), default=None,
                         help="filter penskalaan jendela SDL (default linear; atau ikuti SDL_RENDER_SCALE_QUALITY)")
     args = parser.parse_args(argv)
@@ -3753,11 +3826,13 @@ def main(argv=None):
     pygame.display.set_caption(config.TITLE)
     assets = AssetManager()            # memuat aset + fallback otomatis
     enable_bridge = bool(getattr(args, "mcp_bridge", False) or getattr(args, "mcp_server", False))
+    companions_mode = bool(getattr(args, "companions", False))
     game = Game(
         screen,
         assets,
         seed=args.seed,
         enable_mcp_bridge=enable_bridge,
+        companions_mode=companions_mode,
     )
     if args.demo_weather == "berita":
         game.weather_manager.forced_evidence = "air mulai naik"
@@ -3801,7 +3876,8 @@ def main(argv=None):
         mcp_port = int(os.environ.get("MCP_PORT", "8765"))
         mcp_srv = MCPGameServer(game.mcp_bridge, host="127.0.0.1", port=mcp_port).start()
         game.mcp_server = mcp_srv
-        game.log(f"[MCP SERVER] Aktif di http://127.0.0.1:{mcp_srv.port} (/farmer, /miller, /assistant)", config.CYAN)
+        eps = "(/diki, /dipi)" if companions_mode else "(/farmer, /miller, /assistant)"
+        game.log(f"[MCP SERVER] Aktif di http://127.0.0.1:{mcp_srv.port} {eps}", config.CYAN)
 
     clock = pygame.time.Clock()
 

@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Any, Deque, Dict, Optional
 
-from mcp_bridge.config import BRIDGE_CONFIG, ROLE_TOOLS
+from mcp_bridge.config import BRIDGE_CONFIG, COMPANION_ROLES, ROLE_TOOLS
 from mcp_bridge.contract import ContractManager
 
 
@@ -70,9 +70,14 @@ class SnapshotPublisher:
         self._last_publish_sim: float = -999.0
 
     def publish_now(self):
+        roles = (
+            self.contract.active_roles()
+            if hasattr(self.contract, "active_roles")
+            else tuple(ROLE_TOOLS.keys())
+        )
         built = {
             role: self.contract.build_role_snapshot(role)
-            for role in ROLE_TOOLS.keys()
+            for role in roles
         }
         with self._lock:
             self._snapshots = built
@@ -137,6 +142,8 @@ class Executor:
                     "farmer": "Tani",
                     "miller": "Kang",
                     "assistant": "Asisten",
+                    "diki": "Diki",
+                    "dipi": "Dipi",
                 }.get(cmd.role, cmd.role)
                 display_txt = f"{short_sender} -> PEMAIN: {content}"
             self.contract.record_log(cmd.role, cmd.tool, cmd.reason, ok, err, source=cmd.source, display_text=display_txt)
@@ -183,26 +190,34 @@ class Executor:
 class MCPBridge:
     """Bundel runtime ContractManager + CommandQueue + SnapshotPublisher + Executor."""
 
-    def __init__(self, contract: ContractManager):
+    def __init__(self, contract: Any):
         self.contract = contract
         self.queue = CommandQueue()
         self.snapshot_publisher = SnapshotPublisher(contract)
         self.executor = Executor(contract, self.queue, self.snapshot_publisher)
         self.contract._bridge_sync = self._on_contract_sync
+        self._roles: Tuple[str, ...] = (
+            COMPANION_ROLES
+            if getattr(contract, "is_companions_mode", False)
+            else ("farmer", "miller", "assistant")
+        )
         self._conn_lock = threading.Lock()
         self._last_seen_wall: Dict[str, float] = {}
-        self._agent_labels: Dict[str, Optional[str]] = {"farmer": None, "miller": None, "assistant": None}
+        self._agent_labels: Dict[str, Optional[str]] = {r: None for r in self._roles}
+        if hasattr(self.contract, "_conn_probe"):
+            grace = float(BRIDGE_CONFIG.get("OFFLINE_REPLY_DELAY", 3.0))
+            self.contract._conn_probe = lambda: self.connection_status(timeout_sec=grace)
         self.snapshot_publisher.publish_now()
 
     def touch_role(self, role: str):
         """Catat timestamp wall terakhir peran menghubungi server MCP."""
-        if role in ("farmer", "miller", "assistant"):
+        if role in self._roles:
             with self._conn_lock:
                 self._last_seen_wall[role] = time.monotonic()
 
     def set_agent_label(self, role: str, label: Optional[str]):
         """Simpan label sumber agen dari header X-Agent-Label (None bila header absen)."""
-        if role in ("farmer", "miller", "assistant"):
+        if role in self._roles:
             clean = label.strip()[:24] if isinstance(label, str) and label.strip() else None
             with self._conn_lock:
                 self._agent_labels[role] = clean
@@ -213,12 +228,12 @@ class MCPBridge:
             return dict(self._agent_labels)
 
     def connection_status(self, timeout_sec: float = 20.0) -> Dict[str, bool]:
-        """Kembalikan status koneksi {farmer: bool, miller: bool, assistant: bool} dalam `timeout_sec` detik terakhir."""
+        """Kembalikan status koneksi per peran dalam `timeout_sec` detik terakhir."""
         now = time.monotonic()
         with self._conn_lock:
             return {
                 r: (r in self._last_seen_wall and (now - self._last_seen_wall[r]) <= timeout_sec)
-                for r in ("farmer", "miller", "assistant")
+                for r in self._roles
             }
 
     def _on_contract_sync(self, clear_queue: bool):

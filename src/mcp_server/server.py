@@ -61,14 +61,131 @@ _ERROR_HINTS: Dict[str, str] = {
     "already_committed": "Kamu sudah mengirim stance pada batch ini; tunggu batch selesai.",
     "game_busy": "Loop utama game sedang sibuk; coba ulang beberapa saat lagi.",
     "too_many_calls": "Terlalu banyak tool tulis (>10 dalam 10 detik); baca get_state dan tunggu sebentar.",
+    "already_claimed": "Tugas atau target sudah diklaim rekan pada order ini; cek orders/locks atau lanjutkan tugas lain.",
+    "no_free_target": "Tidak ada goblin hidup yang bebas; semua sedang diklaim rekan atau tidak ada target.",
+    "insufficient_coins": "Koin Hero tidak mencukupi untuk membeli item tersebut.",
 }
 
 
 def build_role_tool_schemas(role: str) -> List[Dict[str, Any]]:
-    """Bangun definisi schema MCP terisolasi per peran (`farmer`, `miller`, atau `assistant`)."""
+    """Bangun definisi schema MCP terisolasi per peran (`farmer`, `miller`, `assistant`, `diki`, `dipi`)."""
     skills = list(ROLE_SKILLS.get(role, ()))
     max_words = int(BRIDGE_CONFIG["REASON_MAX_WORDS"])
     max_chars = int(BRIDGE_CONFIG["MSG_MAX_CHARS"])
+
+    if role in ("diki", "dipi"):
+        peer_name = ROLE_DISPLAY_NAMES["dipi" if role == "diki" else "diki"]
+        return [
+            {
+                "name": "get_state",
+                "description": (
+                    "Baca snapshot state terkini asisten (self, peer, orders, locks, 5 goblins terdekat, "
+                    "farm, world.coins, shop_catalog, messages, wake_request_id, seq)."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "run_skill",
+                "description": (
+                    "Jalankan salah satu dari 4 skill asisten (follow_player, buy_item, hunt_goblin, harvest_farm). "
+                    "Server memakai lock & klaim per order_id untuk mencegah aksi ganda."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "reason": {
+                            "type": "string",
+                            "description": f"Alasan singkat keputusan (wajib pertama, maks {max_words} kata).",
+                        },
+                        "name": {
+                            "type": "string",
+                            "enum": skills,
+                            "description": "Skill asisten yang sah.",
+                        },
+                        "item": {
+                            "type": "string",
+                            "description": "Untuk buy_item: ID item dari world.shop_catalog (mis. 'Potion Ekstra', 'seeds_radish').",
+                        },
+                        "item_id": {
+                            "type": "string",
+                            "description": "Alias dari 'item' untuk buy_item.",
+                        },
+                        "qty": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 5,
+                            "description": "Jumlah item untuk buy_item (1..5).",
+                        },
+                        "count": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 5,
+                            "description": "Alias dari 'qty' untuk buy_item (1..5).",
+                        },
+                        "target_id": {
+                            "type": "string",
+                            "description": "Opsional untuk hunt_goblin: ID goblin bebas dari daftar goblins (mis. 'g0').",
+                        },
+                        "target": {
+                            "type": "string",
+                            "enum": ["nearest", "elite"],
+                            "description": "Opsional preferensi target hunt_goblin bila target_id kosong.",
+                        },
+                        "plot_id": {
+                            "type": "integer",
+                            "description": "Opsional ID petak ladang untuk harvest_farm.",
+                        },
+                        "order_id": {
+                            "type": "integer",
+                            "description": "Opsional ID order PEMAIN terkait.",
+                        },
+                    },
+                    "required": ["reason", "name"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "post_message",
+                "description": (
+                    "Kirim pesan ke rekan asisten, PEMAIN, atau ALL. Gunakan intent='REQUEST' hanya jika "
+                    "perlu membangunkan rekan agar menindaklanjuti; gunakan 'INFO' untuk laporan biasa."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "reason": {
+                            "type": "string",
+                            "description": f"Alasan singkat pesan (wajib pertama, maks {max_words} kata).",
+                        },
+                        "to": {
+                            "type": "string",
+                            "enum": [peer_name, "rekan", "PEMAIN", "ALL"],
+                            "description": f"Tujuan pesan ({peer_name}/rekan, PEMAIN, atau ALL).",
+                        },
+                        "content": {
+                            "type": "string",
+                            "maxLength": max_chars,
+                            "description": f"Isi pesan singkat (maks {max_chars} karakter).",
+                        },
+                        "intent": {
+                            "type": "string",
+                            "enum": ["INFO", "REQUEST"],
+                            "description": "INFO (tidak membangunkan LLM rekan) atau REQUEST (membangunkan rekan).",
+                        },
+                        "reply_to": {
+                            "type": "integer",
+                            "description": "Opsional ID order PEMAIN saat to='PEMAIN'.",
+                        },
+                    },
+                    "required": ["reason", "to", "content"],
+                    "additionalProperties": False,
+                },
+            },
+        ]
 
     if role == "assistant":
         return [
@@ -390,7 +507,7 @@ class _RoleHeaderASGIWrapper:
 
 
 class MCPGameServer:
-    """Daemon StreamableHTTP ASGI host untuk /farmer dan /miller (127.0.0.1 saja)."""
+    """Daemon StreamableHTTP ASGI host untuk peran MCP (127.0.0.1 saja)."""
 
     def __init__(self, bridge: MCPBridge, host: str = "127.0.0.1", port: int = 8765):
         if host not in ("127.0.0.1", "localhost", "::1"):
@@ -400,34 +517,31 @@ class MCPGameServer:
         self.requested_port = int(port)
         self.port: int = int(port)
         self._limiter = _WriteRateLimiter()
-
-        self.farmer_server = _create_role_lowlevel_server("farmer", bridge, self._limiter)
-        self.miller_server = _create_role_lowlevel_server("miller", bridge, self._limiter)
-        self.assistant_server = _create_role_lowlevel_server("assistant", bridge, self._limiter)
+        self.companions_mode: bool = bool(getattr(bridge.contract, "is_companions_mode", False))
 
         sec_settings = TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*"],
             allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
         )
-        self._sm_farmer = StreamableHTTPSessionManager(
-            app=self.farmer_server,
-            json_response=True,
-            stateless=False,
-            security_settings=sec_settings,
-        )
-        self._sm_miller = StreamableHTTPSessionManager(
-            app=self.miller_server,
-            json_response=True,
-            stateless=False,
-            security_settings=sec_settings,
-        )
-        self._sm_assistant = StreamableHTTPSessionManager(
-            app=self.assistant_server,
-            json_response=True,
-            stateless=False,
-            security_settings=sec_settings,
-        )
+        roles = ("diki", "dipi") if self.companions_mode else ("farmer", "miller", "assistant")
+        self._role_servers: Dict[str, Server[Any]] = {}
+        self._session_managers: Dict[str, StreamableHTTPSessionManager] = {}
+        for r in roles:
+            srv = _create_role_lowlevel_server(r, bridge, self._limiter)
+            self._role_servers[r] = srv
+            self._session_managers[r] = StreamableHTTPSessionManager(
+                app=srv,
+                json_response=True,
+                stateless=False,
+                security_settings=sec_settings,
+            )
+
+        self.farmer_server = self._role_servers.get("farmer")
+        self.miller_server = self._role_servers.get("miller")
+        self.assistant_server = self._role_servers.get("assistant")
+        self.diki_server = self._role_servers.get("diki")
+        self.dipi_server = self._role_servers.get("dipi")
         self.app = self._build_asgi_app()
 
         self._uvicorn_server: Optional[uvicorn.Server] = None
@@ -440,22 +554,21 @@ class MCPGameServer:
         @asynccontextmanager
         async def lifespan(app: Starlette):
             async with AsyncExitStack() as stack:
-                await stack.enter_async_context(self._sm_farmer.run())
-                await stack.enter_async_context(self._sm_miller.run())
-                await stack.enter_async_context(self._sm_assistant.run())
+                for sm in self._session_managers.values():
+                    await stack.enter_async_context(sm.run())
                 yield
 
-        return Starlette(
-            routes=[
-                Route("/farmer", endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(self._sm_farmer), "farmer", self.bridge)),
-                Route("/miller", endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(self._sm_miller), "miller", self.bridge)),
-                Route("/assistant", endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(self._sm_assistant), "assistant", self.bridge)),
-            ],
-            lifespan=lifespan,
-        )
+        routes = [
+            Route(
+                f"/{r}",
+                endpoint=_RoleHeaderASGIWrapper(StreamableHTTPASGIApp(sm), r, self.bridge),
+            )
+            for r, sm in self._session_managers.items()
+        ]
+        return Starlette(routes=routes, lifespan=lifespan)
 
     def endpoint_url(self, role: str) -> str:
-        if role not in ("farmer", "miller", "assistant"):
+        if role not in self._role_servers:
             raise ValueError(f"Tidak ada endpoint untuk peran '{role}'.")
         return f"http://{self.host}:{self.port}/{role}"
 

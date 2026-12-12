@@ -15,9 +15,11 @@ from mcp_bridge.bridge import Command, MCPBridge
 from mcp_bridge.config import (
     ALLOWED_RECIPIENTS,
     BRIDGE_CONFIG,
+    COMPANION_ROLES,
     ROLE_DISPLAY_NAMES,
     ROLE_SKILLS,
     ROLE_TOOLS,
+    VALID_COMPANION_INTENTS,
     VALID_STANCES,
 )
 
@@ -109,16 +111,25 @@ def tool_run_skill(role: str, args: Optional[Dict[str, Any]] = None, *, bridge: 
         return _error(f"Skill '{skill_name}' tidak diizinkan untuk peran '{role}'.", "skill_not_allowed")
 
     cmd_args: Dict[str, Any] = {"name": skill_name}
-    if role == "assistant":
-        for opt_k in ("item_id", "target"):
+    if role in ("assistant", "diki", "dipi"):
+        for opt_k in ("item_id", "item", "target", "target_id", "plot_id"):
             if payload.get(opt_k) is not None:
                 cmd_args[opt_k] = str(payload.get(opt_k))
-        if payload.get("count") is not None:
+        if "item" in cmd_args and "item_id" not in cmd_args:
+            cmd_args["item_id"] = cmd_args["item"]
+        raw_cnt = payload.get("count") if payload.get("count") is not None else payload.get("qty")
+        if raw_cnt is not None:
             try:
-                cmd_args["count"] = int(payload.get("count"))
+                cmd_args["count"] = int(raw_cnt)
             except (TypeError, ValueError):
                 br.contract.record_log(role, "run_skill", reason, False, "invalid_args")
-                return _error("Parameter 'count' harus bilangan bulat.", "invalid_args")
+                return _error("Parameter 'count'/'qty' harus bilangan bulat.", "invalid_args")
+        if payload.get("order_id") is not None:
+            try:
+                cmd_args["order_id"] = int(payload.get("order_id"))
+            except (TypeError, ValueError):
+                br.contract.record_log(role, "run_skill", reason, False, "invalid_args")
+                return _error("Parameter 'order_id' harus bilangan bulat.", "invalid_args")
 
     return _enqueue_and_wait(role, "run_skill", cmd_args, reason, br)
 
@@ -153,9 +164,11 @@ def tool_post_message(role: str, args: Optional[Dict[str, Any]] = None, *, bridg
 
     intent = payload.get("intent")
     if intent is not None:
-        if not isinstance(intent, str) or intent.strip().upper() not in VALID_STANCES:
+        valid_set = VALID_COMPANION_INTENTS if role in COMPANION_ROLES else VALID_STANCES
+        if not isinstance(intent, str) or intent.strip().upper() not in valid_set:
             br.contract.record_log(role, "post_message", reason, False, "invalid_intent")
-            return _error(f"Intent '{intent}' harus JAGA atau BANTING.", "invalid_intent")
+            expected = "INFO atau REQUEST" if role in COMPANION_ROLES else "JAGA atau BANTING"
+            return _error(f"Intent '{intent}' harus {expected}.", "invalid_intent")
         intent = intent.strip().upper()
 
     reply_to = payload.get("reply_to")

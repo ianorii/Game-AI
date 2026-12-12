@@ -223,6 +223,158 @@ async def _run_scripted_assistant_session(
     }
 
 
+def _parse_companion_order_text(text: str, catalog_keys: List[str]) -> Dict[str, Any]:
+    low = text.lower()
+    if any(k in low for k in ("goblin", "lawan", "serang", "musuh", "basmi", "hunt", "buru")):
+        tgt = "elite" if "elit" in low else "nearest"
+        return {"skill": "hunt_goblin", "target": tgt}
+    if any(k in low for k in ("panen", "ladang", "siram", "kebun")):
+        return {"skill": "harvest_farm"}
+    if any(k in low for k in ("ikut", "kawal", "follow", "sini", "dampingi")):
+        return {"skill": "follow_player"}
+    if any(k in low for k in ("beli", "buy", "toko")):
+        chosen = None
+        for k in catalog_keys:
+            if k.lower() in low:
+                chosen = k
+                break
+        if chosen is None:
+            alias_hits = (
+                ("potion", "Potion Ekstra"),
+                ("obat", "Potion Ekstra"),
+                ("belati", "Belati Cepat"),
+                ("pedang", "Belati Cepat"),
+                ("kapak", "Kapak Berat"),
+                ("tongkat", "Tongkat Api"),
+                ("besi", "Besi"),
+                ("kulit", "Kulit"),
+                ("radish", "seeds_radish"),
+                ("lobak", "seeds_radish"),
+                ("wheat", "seeds_wheat"),
+                ("gandum", "seeds_wheat"),
+                ("botol", "bottle_empty"),
+            )
+            for kw, canon in alias_hits:
+                if kw in low:
+                    chosen = canon
+                    break
+        return {"skill": "buy_item", "item_id": chosen or "Potion Ekstra", "count": 1}
+    return {"skill": "unknown"}
+
+
+async def _run_scripted_companion_pair_session(
+    role: str,
+    url: str,
+    poll_interval: float = 0.08,
+    max_wall_sec: float = 120.0,
+    stop_event: Optional[asyncio.Event] = None,
+) -> Dict[str, Any]:
+    """Host berskrip deterministik untuk Diki / Dipi (`SKRIP`) pada mode --companions."""
+    rtts_ms: List[float] = []
+    tool_events: List[Dict[str, Any]] = []
+    handled_orders: set[int] = set()
+    t_start = time.monotonic()
+
+    async def _timed_call(session: ClientSession, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        raw_res = await session.call_tool(name, arguments)
+        rtts_ms.append((time.perf_counter() - t0) * 1000.0)
+        return _parse_tool_json(raw_res)
+
+    async with create_mcp_http_client(headers={"X-Agent-Label": "SKRIP"}) as http_client:
+        async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                while (time.monotonic() - t_start) < max_wall_sec:
+                    if stop_event is not None and stop_event.is_set():
+                        break
+                    st_res = await _timed_call(session, "get_state", {})
+                    if not st_res.get("ok"):
+                        await asyncio.sleep(poll_interval)
+                        continue
+                    snap = st_res["result"]
+                    self_info = snap.get("self") or {}
+                    world = snap.get("world") or {}
+                    catalog_keys = list((world.get("shop_catalog") or {}).keys())
+
+                    if self_info.get("status") != "IDLE":
+                        await asyncio.sleep(poll_interval)
+                        continue
+
+                    for o in (snap.get("orders") or []):
+                        oid = int(o.get("id", 0))
+                        if o.get("my_status") != "OPEN" or oid in handled_orders:
+                            continue
+                        parsed = _parse_companion_order_text(str(o.get("text", "")), catalog_keys)
+                        if parsed["skill"] == "unknown":
+                            handled_orders.add(oid)
+                            r_res = await _timed_call(
+                                session,
+                                "post_message",
+                                {
+                                    "reason": "Menjelaskan 4 perintah asisten yang didukung.",
+                                    "to": "PEMAIN",
+                                    "content": "Perintah didukung: beli <item>, buru goblin, panen, atau ikut.",
+                                    "intent": "INFO",
+                                    "reply_to": oid,
+                                },
+                            )
+                            tool_events.append({"tool": "post_message", "res": r_res})
+                            continue
+
+                        args: Dict[str, Any] = {
+                            "reason": f"Menjalankan perintah PEMAIN #{oid}: {parsed['skill']}",
+                            "name": parsed["skill"],
+                            "order_id": oid,
+                        }
+                        if parsed.get("item_id"):
+                            args["item"] = parsed["item_id"]
+                            args["qty"] = parsed.get("count", 1)
+                        if parsed.get("target"):
+                            args["target"] = parsed["target"]
+
+                        s_res = await _timed_call(session, "run_skill", args)
+                        tool_events.append({"tool": "run_skill", "res": s_res})
+                        err_t = s_res.get("error_type")
+                        if s_res.get("ok"):
+                            handled_orders.add(oid)
+                            break
+                        if err_t == "busy":
+                            # Tunggu sampai skill selesai tanpa menandai handled
+                            break
+                        handled_orders.add(oid)
+                        if err_t in ("already_claimed", "no_free_target", "insufficient_coins", "skill_failed"):
+                            # Hanya balas ke PEMAIN jika target memang belum ada/koin kurang; untuk already_claimed cukup INFO singkat
+                            msg_txt = str(s_res.get("error") or "Tidak dapat diproses.")[:140]
+                            r_res = await _timed_call(
+                                session,
+                                "post_message",
+                                {
+                                    "reason": "Melaporkan status klaim atau kendala ke PEMAIN.",
+                                    "to": "PEMAIN",
+                                    "content": msg_txt,
+                                    "intent": "INFO",
+                                    "reply_to": oid,
+                                },
+                            )
+                            tool_events.append({"tool": "post_message", "res": r_res})
+
+                    await asyncio.sleep(poll_interval)
+
+    sorted_rtts = sorted(rtts_ms)
+    p50 = sorted_rtts[len(sorted_rtts) // 2] if sorted_rtts else 0.0
+    p95 = sorted_rtts[int(0.95 * (len(sorted_rtts) - 1))] if sorted_rtts else 0.0
+    return {
+        "role": role,
+        "final_state": "OK",
+        "calls": len(rtts_ms),
+        "rtts_ms": rtts_ms,
+        "rtt_p50_ms": round(p50, 3),
+        "rtt_p95_ms": round(p95, 3),
+        "events": tool_events,
+    }
+
+
 async def run_scripted_mcp_session(
     role: str,
     url: str,
@@ -231,7 +383,15 @@ async def run_scripted_mcp_session(
     max_wall_sec: float = 120.0,
     stop_event: Optional[asyncio.Event] = None,
 ) -> Dict[str, Any]:
-    """Hubungkan ke endpoint MCP peran dan jalankan sesi (`farmer`/`miller`/`assistant`)."""
+    """Hubungkan ke endpoint MCP peran dan jalankan sesi (`farmer`/`miller`/`assistant`/`diki`/`dipi`)."""
+    if role in ("diki", "dipi"):
+        return await _run_scripted_companion_pair_session(
+            role,
+            url,
+            poll_interval=poll_interval,
+            max_wall_sec=max_wall_sec,
+            stop_event=stop_event,
+        )
     if role == "assistant":
         return await _run_scripted_assistant_session(
             url,
@@ -341,7 +501,7 @@ async def run_scripted_mcp_session(
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Scripted MCP SDK Host (cadangan demo / uji M2)")
-    parser.add_argument("--role", required=True, choices=["farmer", "miller", "assistant"])
+    parser.add_argument("--role", required=True, choices=["farmer", "miller", "assistant", "diki", "dipi"])
     parser.add_argument("--url", required=True, help="URL endpoint MCP, mis. http://127.0.0.1:8765/farmer")
     parser.add_argument("--max-sec", type=float, default=180.0)
     args = parser.parse_args(argv)

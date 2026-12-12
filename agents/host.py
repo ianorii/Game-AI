@@ -51,16 +51,36 @@ REMEMBER_TOOL_DEF: Dict[str, Any] = {
 }
 
 MAX_CYCLES_STEPS = 4
+MAX_CYCLES_STEPS_COMPANION = 3
 MAX_TOOLS_PER_STEP = 3
 MAX_CONTEXT_TURNS = 8
 MIN_SEQ_COOLDOWN_SEC = 3.0
 HEARTBEAT_SEC = 10.0
 POLL_INTERVAL_SEC = 0.5
 BACKOFF_SCHEDULE_SEC = (2.0, 4.0, 8.0)
+COMPANION_MAX_CALLS_PER_MIN = 6
+
+COMPANION_ROLES = ("diki", "dipi")
+
+_COMPANION_PERSONA = {
+    "diki": (
+        "Kamu adalah **Diki** (`diki`, alias `@a1`), asisten pribadi milik `PEMAIN`.\n"
+        "Persona: kamu sigap — pada perintah `@semua`, langsung klaim bagian pertama atau target terdekat lebih dulu."
+    ),
+    "dipi": (
+        "Kamu adalah **Dipi** (`dipi`, alias `@a2`), asisten pribadi milik `PEMAIN`.\n"
+        "Persona: kamu teliti — pada perintah `@semua`, periksa klaim `Diki` di `orders`/`locks`/`goblins` lalu ambil target bebas atau sisi lainnya agar tidak bentrok."
+    ),
+}
 
 
 def load_role_prompt(role: str) -> str:
     """Baca berkas system prompt untuk peran dari `agents/prompts/<role>.md`."""
+    if role in _COMPANION_PERSONA:
+        path = os.path.join(ROOT_DIR, "agents", "prompts", "companion.md")
+        with open(path, "r", encoding="utf-8") as f:
+            shared = f.read().strip()
+        return f"{_COMPANION_PERSONA[role]}\n\n{shared}"
     path = os.path.join(ROOT_DIR, "agents", "prompts", f"{role}.md")
     with open(path, "r", encoding="utf-8") as f:
         return f.read().strip()
@@ -124,7 +144,14 @@ def should_skip_llm_call(
     my_task = kontrak.get("my_task") or {}
 
     skill_running = (self_info.get("status") == "EXECUTING")
-    if self_info.get("role") == "assistant":
+    role_name = self_info.get("role")
+    if role_name in COMPANION_ROLES:
+        if skill_running and not has_new_msg_or_order:
+            return True, "companion_executing"
+        if not has_new_msg_or_order:
+            return True, "companion_idle_no_trigger"
+        return False, ""
+    if role_name == "assistant":
         if skill_running and not seq_changed:
             return True, "skill_running_no_new_seq"
         if not has_new_msg_or_order:
@@ -209,6 +236,9 @@ class AgentHostRunner:
         self._last_seen_msg_key: Optional[Any] = None
         self._last_seen_order_id: Optional[int] = None
         self._last_seen_task_key: Optional[Any] = None
+        self._last_wake_req_id: int = 0
+        self._seen_open_orders: set[int] = set()
+        self._llm_call_walls: List[float] = []
         self._last_cycle_wall: float = 0.0
         self._consecutive_llm_errs: int = 0
         self._pending_retry: bool = False
@@ -256,9 +286,20 @@ class AgentHostRunner:
         nudged = False
         cycle_actions: List[str] = []
 
-        for step_idx in range(1, MAX_CYCLES_STEPS + 1):
+        max_steps = MAX_CYCLES_STEPS_COMPANION if self.role in COMPANION_ROLES else MAX_CYCLES_STEPS
+        for step_idx in range(1, max_steps + 1):
             if stop_event and stop_event.is_set():
                 return True
+
+            if self.role in COMPANION_ROLES:
+                now_c = time.monotonic()
+                self._llm_call_walls = [t for t in self._llm_call_walls if (now_c - t) < 60.0]
+                if len(self._llm_call_walls) >= COMPANION_MAX_CALLS_PER_MIN:
+                    wait_c = max(0.5, 60.0 - (now_c - self._llm_call_walls[0]) + 0.1)
+                    self.logger.log({"event": "llm_rate_guard", "cycle": self.cycles_run, "sleep_sec": round(wait_c, 2)})
+                    await asyncio.sleep(min(wait_c, 12.0))
+                    return False
+                self._llm_call_walls.append(time.monotonic())
 
             res: LLMCallResult = await asyncio.to_thread(
                 self.llm.chat_completion, messages, tools_all, "auto"
@@ -436,7 +477,7 @@ class AgentHostRunner:
                 snap = raw_res.get("result") or {}
                 kontrak = snap.get("kontrak") or {}
                 c_state = kontrak.get("state")
-                if self.role != "assistant":
+                if self.role not in ("assistant", "diki", "dipi"):
                     if c_state == "COMPLETE":
                         self.logger.log({"event": "contract_complete", "cycles": self.cycles_run})
                         break
@@ -446,44 +487,68 @@ class AgentHostRunner:
 
                 seq = snap.get("seq")
                 msgs_list = snap.get("messages") or []
-                orders_list = snap.get("player_orders") or []
                 self_info = snap.get("self") or {}
                 last_res = self_info.get("last_task_result")
                 newest_msg_key = (msgs_list[-1].get("t_sim"), msgs_list[-1].get("content")) if msgs_list else None
-                newest_order_id = orders_list[-1].get("id") if orders_list else None
                 last_res_key = (
                     (last_res.get("t_sim"), last_res.get("skill"), last_res.get("ok"), last_res.get("message"))
                     if isinstance(last_res, dict)
                     else None
                 )
 
-                seq_changed = (self._last_seen_seq is None or seq != self._last_seen_seq)
-                has_new_order = (newest_order_id is not None and newest_order_id != self._last_seen_order_id)
-                last_res_changed = (
-                    last_res_key is not None
-                    and last_res_key != self._last_seen_task_key
-                    and self_info.get("status") != "EXECUTING"
-                )
-                if self.role == "assistant":
-                    # Asisten hanya bangun untuk perintah PEMAIN baru atau hasil akhir skill-nya sendiri,
-                    # bukan pesan negosiasi harga antara Pak Tani & Kang Penggiling.
-                    has_new_msg_or_order = has_new_order or last_res_changed
-                else:
-                    msg_changed = (newest_msg_key is not None and newest_msg_key != self._last_seen_msg_key)
-                    # Bila stance batch ini sudah dikunci, abaikan pesan antar-NPC agar tidak spam LLM.
-                    stance_committed = bool((snap.get("price_game") or {}).get("my_committed"))
-                    if stance_committed and msgs_list:
-                        sender = str(msgs_list[-1].get("sender") or msgs_list[-1].get("from") or "")
-                        if sender and sender != "PEMAIN":
-                            msg_changed = False
-                    has_new_msg_or_order = msg_changed or has_new_order
+                if self.role in COMPANION_ROLES:
+                    comp_orders = snap.get("orders") or []
+                    open_ids = {
+                        int(o["id"]) for o in comp_orders
+                        if isinstance(o, dict) and o.get("my_status") == "OPEN" and "id" in o
+                    }
+                    # Bersihkan tracking untuk order yang sudah tidak OPEN lagi
+                    self._seen_open_orders &= open_ids
+                    has_new_open_order = bool(open_ids - self._seen_open_orders)
+                    wake_req_id = int(snap.get("wake_request_id", 0) or 0)
+                    has_wake_req = wake_req_id > self._last_wake_req_id
+                    seq_changed = (self._last_seen_seq is None or seq != self._last_seen_seq)
+                    has_new_msg_or_order = (has_new_open_order or has_wake_req) and (self_info.get("status") != "EXECUTING" or has_wake_req)
+                    newest_order_id = max(open_ids) if open_ids else None
+                    orders_list = comp_orders
 
-                now = time.monotonic()
-                elapsed_since_cycle = now - self._last_cycle_wall
-                due_order = has_new_order or (self.role == "assistant" and last_res_changed)
-                due_retry = bool(self._pending_retry)
-                due_seq = seq_changed and (elapsed_since_cycle >= self.min_seq_cooldown_sec or self._last_cycle_wall == 0.0)
-                due_heartbeat = (self.role != "assistant") and (elapsed_since_cycle >= self.heartbeat_sec)
+                    now = time.monotonic()
+                    due_retry = bool(self._pending_retry)
+                    if not (has_new_msg_or_order or due_retry):
+                        self._last_seen_seq = seq
+                        await asyncio.sleep(self.poll_interval_sec)
+                        continue
+                    due_order = has_new_msg_or_order
+                    due_seq = False
+                    due_heartbeat = False
+                    elapsed_since_cycle = now - self._last_cycle_wall
+                else:
+                    orders_list = snap.get("player_orders") or []
+                    newest_order_id = orders_list[-1].get("id") if orders_list else None
+                    seq_changed = (self._last_seen_seq is None or seq != self._last_seen_seq)
+                    has_new_order = (newest_order_id is not None and newest_order_id != self._last_seen_order_id)
+                    last_res_changed = (
+                        last_res_key is not None
+                        and last_res_key != self._last_seen_task_key
+                        and self_info.get("status") != "EXECUTING"
+                    )
+                    if self.role == "assistant":
+                        has_new_msg_or_order = has_new_order or last_res_changed
+                    else:
+                        msg_changed = (newest_msg_key is not None and newest_msg_key != self._last_seen_msg_key)
+                        stance_committed = bool((snap.get("price_game") or {}).get("my_committed"))
+                        if stance_committed and msgs_list:
+                            sender = str(msgs_list[-1].get("sender") or msgs_list[-1].get("from") or "")
+                            if sender and sender != "PEMAIN":
+                                msg_changed = False
+                        has_new_msg_or_order = msg_changed or has_new_order
+
+                    now = time.monotonic()
+                    elapsed_since_cycle = now - self._last_cycle_wall
+                    due_order = has_new_order or (self.role == "assistant" and last_res_changed)
+                    due_retry = bool(self._pending_retry)
+                    due_seq = seq_changed and (elapsed_since_cycle >= self.min_seq_cooldown_sec or self._last_cycle_wall == 0.0)
+                    due_heartbeat = (self.role != "assistant") and (elapsed_since_cycle >= self.heartbeat_sec)
 
                 if not (due_order or due_retry or due_seq or due_heartbeat):
                     await asyncio.sleep(self.poll_interval_sec)
@@ -509,6 +574,13 @@ class AgentHostRunner:
                     self._last_seen_msg_key = newest_msg_key
                     self._last_seen_order_id = newest_order_id
                     self._last_seen_task_key = last_res_key
+                    if self.role in COMPANION_ROLES:
+                        comp_orders = snap.get("orders") or []
+                        self._seen_open_orders.update(
+                            int(o["id"]) for o in comp_orders
+                            if isinstance(o, dict) and o.get("my_status") == "OPEN" and "id" in o
+                        )
+                        self._last_wake_req_id = max(self._last_wake_req_id, int(snap.get("wake_request_id", 0) or 0))
                     self._pending_retry = False
                     self._pending_retry_count = 0
                 else:
@@ -539,8 +611,8 @@ class AgentHostRunner:
 
 
 def run_host_cli(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Host agen LLM MCP untuk Pak Tani / Kang Penggiling / Asisten")
-    parser.add_argument("--role", required=True, choices=("farmer", "miller", "assistant"))
+    parser = argparse.ArgumentParser(description="Host agen LLM MCP untuk Pak Tani / Kang Penggiling / Asisten / Diki / Dipi")
+    parser.add_argument("--role", required=True, choices=("farmer", "miller", "assistant", "diki", "dipi"))
     parser.add_argument("--url", required=True, help="Endpoint StreamableHTTP MCP (mis. http://127.0.0.1:8765/farmer)")
     parser.add_argument("--label", default="", help="Label deklaratif X-Agent-Label (default: nilai LLM_MODEL)")
     args = parser.parse_args(argv)
