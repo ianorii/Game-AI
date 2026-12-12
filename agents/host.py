@@ -262,11 +262,67 @@ class AgentHostRunner:
         })
         return msgs
 
+    def _mark_cycle_seen(self, snap: Dict[str, Any], newest_msg_key: Any, newest_order_id: Any, last_res_key: Any) -> None:
+        self._last_seen_seq = snap.get("seq")
+        self._last_seen_msg_key = newest_msg_key
+        self._last_seen_order_id = newest_order_id
+        self._last_seen_task_key = last_res_key
+        if self.role in COMPANION_ROLES:
+            comp_orders = snap.get("orders") or []
+            self._seen_open_orders.update(
+                int(o["id"]) for o in comp_orders
+                if isinstance(o, dict) and o.get("my_status") == "OPEN" and "id" in o
+            )
+            self._last_wake_req_id = max(self._last_wake_req_id, int(snap.get("wake_request_id", 0) or 0))
+        self._pending_retry = False
+        self._pending_retry_count = 0
+
     def _record_recent_turn(self, summary_user: str, summary_assistant: str) -> None:
         self.recent_turns.append({"role": "user", "content": summary_user})
         self.recent_turns.append({"role": "assistant", "content": summary_assistant})
         if len(self.recent_turns) > MAX_CONTEXT_TURNS:
             self.recent_turns = self.recent_turns[-MAX_CONTEXT_TURNS:]
+
+    async def _sleep_with_keepalive(
+        self,
+        adapter: RoleMCPAdapter,
+        total_sec: float,
+        stop_event: Optional[threading.Event] = None,
+    ) -> None:
+        """Tidur sambil menjaga ping get_state agar server tidak mengira host hidup sedang offline."""
+        deadline = time.monotonic() + max(0.0, float(total_sec))
+        while time.monotonic() < deadline:
+            if stop_event and stop_event.is_set():
+                return
+            await asyncio.sleep(min(1.2, max(0.05, deadline - time.monotonic())))
+            try:
+                await adapter.get_state_json()
+            except Exception:
+                pass
+
+    async def _llm_call_with_keepalive(
+        self,
+        adapter: RoleMCPAdapter,
+        messages: List[Dict[str, Any]],
+        tools_all: List[Dict[str, Any]],
+    ) -> LLMCallResult:
+        """Jalankan panggilan LLM sambil tetap mengirim ping get_state tiap 1.2 detik bila API lambat."""
+        llm_task = asyncio.create_task(
+            asyncio.to_thread(self.llm.chat_completion, messages, tools_all, "auto")
+        )
+        try:
+            while not llm_task.done():
+                done, _ = await asyncio.wait({llm_task}, timeout=1.2)
+                if llm_task in done:
+                    break
+                try:
+                    await adapter.get_state_json()
+                except Exception:
+                    pass
+            return await llm_task
+        finally:
+            if not llm_task.done():
+                llm_task.cancel()
 
     async def _run_one_cycle(
         self,
@@ -301,9 +357,7 @@ class AgentHostRunner:
                     return False
                 self._llm_call_walls.append(time.monotonic())
 
-            res: LLMCallResult = await asyncio.to_thread(
-                self.llm.chat_completion, messages, tools_all, "auto"
-            )
+            res: LLMCallResult = await self._llm_call_with_keepalive(adapter, messages, tools_all)
             self.logger.log({
                 "event": "llm_step",
                 "cycle": self.cycles_run,
@@ -337,8 +391,8 @@ class AgentHostRunner:
                     if not getattr(self, "_auth_notice_sent", False):
                         self._auth_notice_sent = True
                         print(f"[HOST AUTH ERROR:{self.role}] API key ditolak endpoint LLM (HTTP {res.http_status}).", file=sys.stderr)
-                        orders = state_snap.get("player_orders") or []
-                        if self.role == "assistant" and orders:
+                        orders = state_snap.get("orders") or state_snap.get("player_orders") or []
+                        if self.role in ("assistant", "diki", "dipi") and orders:
                             oid = orders[-1].get("id")
                             try:
                                 await adapter.call_tool_text(
@@ -347,12 +401,13 @@ class AgentHostRunner:
                                         "reason": "Melaporkan galat API key ke pemain.",
                                         "to": "PEMAIN",
                                         "content": "LLM gagal (API key tidak valid). Cek LLM_API_KEY atau pakai --provider scripted.",
+                                        **({"intent": "INFO"} if self.role in COMPANION_ROLES else {}),
                                         **({"reply_to": int(oid)} if oid is not None else {}),
                                     },
                                 )
                             except Exception:
                                 pass
-                    await asyncio.sleep(5.0)
+                    await self._sleep_with_keepalive(adapter, 5.0, stop_event)
                     return True
                 # Tidak retry langsung di langkah ini saat timeout; kembalikan False agar loop retry bila perlu
                 if res.error_class == "timeout":
@@ -368,7 +423,7 @@ class AgentHostRunner:
                     "error_class": res.error_class,
                     "sleep_sec": delay,
                 })
-                await asyncio.sleep(delay)
+                await self._sleep_with_keepalive(adapter, delay, stop_event)
                 return bool(cycle_actions)
 
             self._consecutive_llm_errs = 0
@@ -556,12 +611,7 @@ class AgentHostRunner:
 
                 skip, reason = should_skip_llm_call(snap, seq_changed=seq_changed, has_new_msg_or_order=has_new_msg_or_order)
                 if skip:
-                    self._last_seen_seq = seq
-                    self._last_seen_msg_key = newest_msg_key
-                    self._last_seen_order_id = newest_order_id
-                    self._last_seen_task_key = last_res_key
-                    self._pending_retry = False
-                    self._pending_retry_count = 0
+                    self._mark_cycle_seen(snap, newest_msg_key, newest_order_id, last_res_key)
                     if due_heartbeat:
                         self._last_cycle_wall = now
                     await asyncio.sleep(self.poll_interval_sec)
@@ -570,37 +620,21 @@ class AgentHostRunner:
                 self._last_cycle_wall = now
                 cycle_ok = await self._run_one_cycle(adapter, snap, stop_event=stop_event)
                 if cycle_ok:
-                    self._last_seen_seq = seq
-                    self._last_seen_msg_key = newest_msg_key
-                    self._last_seen_order_id = newest_order_id
-                    self._last_seen_task_key = last_res_key
-                    if self.role in COMPANION_ROLES:
-                        comp_orders = snap.get("orders") or []
-                        self._seen_open_orders.update(
-                            int(o["id"]) for o in comp_orders
-                            if isinstance(o, dict) and o.get("my_status") == "OPEN" and "id" in o
-                        )
-                        self._last_wake_req_id = max(self._last_wake_req_id, int(snap.get("wake_request_id", 0) or 0))
-                    self._pending_retry = False
-                    self._pending_retry_count = 0
+                    self._mark_cycle_seen(snap, newest_msg_key, newest_order_id, last_res_key)
                 else:
                     self._pending_retry_count += 1
                     if self._pending_retry_count >= 6:
                         # Menyerah bersih setelah 6 retry beruntun (~40s) agar tidak loop tanpa batas
-                        self._last_seen_seq = seq
-                        self._last_seen_msg_key = newest_msg_key
-                        self._last_seen_order_id = newest_order_id
-                        self._last_seen_task_key = last_res_key
-                        self._pending_retry = False
-                        self._pending_retry_count = 0
-                        if self.role == "assistant" and orders_list:
+                        self._mark_cycle_seen(snap, newest_msg_key, newest_order_id, last_res_key)
+                        if self.role in ("assistant", "diki", "dipi") and orders_list:
                             try:
                                 await adapter.call_tool_text(
                                     "post_message",
                                     {
                                         "reason": "Batas retry rate limit LLM tercapai.",
                                         "to": "PEMAIN",
-                                        "content": "Limit API LLM sedang penuh (429). Coba kirim ulang perintah beberapa detik lagi.",
+                                        "content": "Kuota API LLM habis/limit (429). Tunggu reset kuota atau pakai --provider scripted.",
+                                        **({"intent": "INFO"} if self.role in COMPANION_ROLES else {}),
                                         "reply_to": int(orders_list[-1]["id"]),
                                     },
                                 )
