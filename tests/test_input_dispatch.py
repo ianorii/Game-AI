@@ -443,6 +443,16 @@ class TestInputDispatch(unittest.TestCase):
             else:
                 os.environ["SDL_RENDER_SCALE_QUALITY"] = old
 
+    def test_19_m_key_toggles_map_collision_editor(self):
+        g = self.game
+        self.assertEqual(g.collision_editor.mode, config.EDITOR_MODE_OFF)
+        g.handle_event(key_event(pygame.K_m, 0))
+        self.assertEqual(g.collision_editor.mode, config.EDITOR_MODE_VIEW)
+        g.handle_event(key_event(pygame.K_m, 0))
+        self.assertEqual(g.collision_editor.mode, config.EDITOR_MODE_EDIT)
+        g.handle_event(key_event(pygame.K_m, 0))
+        self.assertEqual(g.collision_editor.mode, config.EDITOR_MODE_OFF)
+
 
 if __name__ == "__main__":
     unittest.main()

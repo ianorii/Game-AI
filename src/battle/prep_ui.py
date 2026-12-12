@@ -16,6 +16,7 @@ Desain Ulang UI Konsisten dengan Battle Mode:
 """
 
 import math
+import os
 import pygame
 import config
 from hero_sprite import HeroSpriteManager
@@ -64,20 +65,28 @@ def get_prep_layout_rects() -> dict[str, pygame.Rect]:
     }
 
 
+def _load_prep_font(size: int, bold: bool = False) -> pygame.font.Font:
+    """Muat font NotoSans yang tajam dan readable (fallback ke default Pygame bila absen)."""
+    font_dir = getattr(config, "FONT_DIR", os.path.join(getattr(config, "ASSETS_DIR", "assets"), "fonts"))
+    fname = "NotoSans-Bold.ttf" if bold else "NotoSans-Regular.ttf"
+    fpath = os.path.join(font_dir, fname)
+    if os.path.exists(fpath):
+        try:
+            return pygame.font.Font(fpath, size)
+        except Exception:
+            pass
+    return pygame.font.Font(None, size + 2)
+
+
 def draw_text_outlined(screen: pygame.Surface, font: pygame.font.Font, text: str,
                        pos: tuple[int, int], color: tuple[int, int, int],
                        outline_color: tuple[int, int, int] = (10, 10, 18),
                        thickness: int = 1) -> pygame.Rect:
-    """Menggambar teks dengan outline gelap untuk keterbacaan sempurna di segala latar."""
-    x, y = pos
-    for dx in (-thickness, 0, thickness):
-        for dy in (-thickness, 0, thickness):
-            if dx != 0 or dy != 0:
-                out_surf = font.render(text, True, outline_color)
-                screen.blit(out_surf, (x + dx, y + dy))
+    """Render teks antialias bersih di atas panel solid (tanpa outline 8-arah yang buram)."""
+    del outline_color, thickness
     txt_surf = font.render(text, True, color)
-    screen.blit(txt_surf, (x, y))
-    return txt_surf.get_rect(topleft=(x, y))
+    screen.blit(txt_surf, pos)
+    return txt_surf.get_rect(topleft=pos)
 
 
 class PrepUI:
@@ -95,11 +104,11 @@ class PrepUI:
     COLOR_RED = (230, 50, 50)
 
     def __init__(self):
-        # Font UI (Semua >= 14px sesuai spesifikasi)
-        self.font_title = pygame.font.Font(None, 24)
-        self.font_head = pygame.font.Font(None, 20)
-        self.font_body = pygame.font.Font(None, 16)
-        self.font_small = pygame.font.Font(None, 14)
+        # Font NotoSans bersih (>= 13px agar tajam tanpa blur outline)
+        self.font_title = _load_prep_font(19, bold=True)
+        self.font_head = _load_prep_font(14, bold=True)
+        self.font_body = _load_prep_font(13, bold=False)
+        self.font_small = _load_prep_font(12, bold=False)
 
         # Slot dan loadout
         self.slots = list(config.CSP_SLOTS)
@@ -478,24 +487,22 @@ class PrepUI:
         pygame.draw.rect(screen, self.COLOR_PANEL, h_rect, border_radius=6)
         pygame.draw.rect(screen, self.COLOR_PANEL_BORDER, h_rect, 1, border_radius=6)
 
-        # Judul ringkas
-        draw_text_outlined(screen, self.font_title, "PERSIAPAN: SKELETON OVERLORD",
-                           (h_rect.x + 18, h_rect.y + 12), self.COLOR_GOLD)
-        draw_text_outlined(screen, self.font_small, "(Loadout Constraint Satisfaction Problem)",
-                           (h_rect.x + 360, h_rect.y + 16), self.COLOR_GREY)
+        draw_text_outlined(screen, self.font_title, "PERSIAPAN PERTEMPURAN",
+                           (h_rect.x + 18, h_rect.y + 10), self.COLOR_GOLD)
+        draw_text_outlined(screen, self.font_body, "Lawan: Skeleton Overlord",
+                           (h_rect.x + 300, h_rect.y + 14), self.COLOR_GREY)
 
-        # Status Pill Tunggal
         p_rect = rects["pill_status"]
         if self.is_valid:
             pill_bg = (34, 76, 46)
-            pill_border = self.COLOR_GOLD
-            pill_text = "LOADOUT VALID [ENTER]"
+            pill_border = self.COLOR_GREEN
+            pill_text = "SIAP BERTARUNG [ENTER]"
             pill_col = self.COLOR_WHITE
         else:
             pill_bg = (90, 30, 30)
             pill_border = self.COLOR_RED
-            pill_text = "BATASAN DILANGGAR"
-            pill_col = (255, 200, 200)
+            pill_text = "PERLU PENYESUAIAN"
+            pill_col = (255, 210, 210)
 
         pygame.draw.rect(screen, pill_bg, p_rect, border_radius=15)
         pygame.draw.rect(screen, pill_border, p_rect, 2, border_radius=15)
@@ -503,100 +510,96 @@ class PrepUI:
         screen.blit(t_surf, (p_rect.centerx - t_surf.get_width() // 2, p_rect.centery - t_surf.get_height() // 2))
 
     def _draw_left_column(self, screen: pygame.Surface, rect: pygame.Rect):
-        """Kolom Kiri: Preview Hero berambut asli & ringkasan item terpasang."""
-        pygame.draw.rect(screen, self.COLOR_PANEL, rect, border_radius=6)
-        pygame.draw.rect(screen, self.COLOR_PANEL_BORDER, rect, 1, border_radius=6)
+        """Kolom Kiri: Preview Hero bersih + daftar terpasang + detail item tanpa kotak bertumpuk."""
+        pygame.draw.rect(screen, self.COLOR_PANEL, rect, border_radius=8)
+        pygame.draw.rect(screen, self.COLOR_PANEL_BORDER, rect, 1, border_radius=8)
 
-        # Header Kolom
-        h_box = pygame.Rect(rect.x + 10, rect.y + 10, rect.width - 20, 28)
-        pygame.draw.rect(screen, (34, 34, 58), h_box, border_radius=4)
-        draw_text_outlined(screen, self.font_head, "PREVIEW HERO", (h_box.x + 12, h_box.y + 6), self.COLOR_GOLD)
-
-        # Preview Hero Sprite (Authentic Sunnyside World dengan Red Hair)
-        hero_box = pygame.Rect(rect.x + 10, rect.y + 44, rect.width - 20, 200)
-        pygame.draw.rect(screen, (22, 22, 38), hero_box, border_radius=4)
-        pygame.draw.rect(screen, (50, 50, 80), hero_box, 1, border_radius=4)
-
-        # Bayangan oval di bawah kaki hero
-        shadow_rect = pygame.Rect(hero_box.centerx - 42, hero_box.bottom - 34, 84, 18)
-        shadow_surf = pygame.Surface((84, 18), pygame.SRCALPHA)
-        pygame.draw.ellipse(shadow_surf, (10, 10, 18, 160), (0, 0, 84, 18))
-        screen.blit(shadow_surf, shadow_rect.topleft)
-
-        # Blit hero frame idle looping
+        # Pedestal & Hero Sprite langsung di atas panel (tanpa kotak hitam)
+        pedestal_rect = pygame.Rect(rect.centerx - 44, rect.y + 116, 88, 16)
+        pygame.draw.ellipse(screen, (34, 36, 62), pedestal_rect)
         if self.hero_frames:
             cur_f = self.hero_frames[self.hero_frame_idx]
-            fx = hero_box.centerx - cur_f.get_width() // 2
-            fy = hero_box.bottom - cur_f.get_height() - 20
+            fx = rect.centerx - cur_f.get_width() // 2
+            fy = rect.y + 122 - cur_f.get_height()
             screen.blit(cur_f, (fx, fy))
 
-        # Label Nama Karakter
-        hero_lbl = self.font_body.render("Ksatria Sunnyside (Hero)", True, self.COLOR_WHITE)
-        screen.blit(hero_lbl, (hero_box.centerx - hero_lbl.get_width() // 2, hero_box.bottom - 22))
+        hero_lbl = self.font_head.render("Hero Sunnyside", True, self.COLOR_WHITE)
+        screen.blit(hero_lbl, (rect.centerx - hero_lbl.get_width() // 2, rect.y + 142))
 
-        # Daftar Item Terpasang
-        list_y = rect.y + 252
-        draw_text_outlined(screen, self.font_head, "PERLENGKAPAN AKTIF:", (rect.x + 12, list_y), self.COLOR_GOLD)
+        pygame.draw.line(screen, (58, 62, 94), (rect.x + 16, rect.y + 174), (rect.right - 16, rect.y + 174), 1)
+
+        # Ringkasan Perlengkapan Aktif (list bersih tanpa kotak)
+        list_y = rect.y + 190
+        draw_text_outlined(screen, self.font_small, "TERPASANG", (rect.x + 18, list_y), self.COLOR_GREY)
         list_y += 24
 
-        slot_labels = [("WEAPON", "Senjata", ""), ("ARMOR", "Zirah", ""),
-                       ("CHARM", "Jimat", ""), ("CONSUMABLE", "Bekal", "")]
-
-        for slot_key, slot_name, _glyph in slot_labels:
+        slot_labels = [("WEAPON", "Senjata"), ("ARMOR", "Zirah"),
+                       ("CHARM", "Jimat"), ("CONSUMABLE", "Bekal")]
+        for slot_key, slot_name in slot_labels:
             item_name = self.loadout.get(slot_key, "Kosong")
-            it = get_item_dict(slot_key, item_name)
+            shown = "—" if item_name == "Kosong" else item_name
+            draw_text_outlined(screen, self.font_small, slot_name, (rect.x + 18, list_y + 1), self.COLOR_GREY)
+            draw_text_outlined(screen, self.font_body, shown, (rect.x + 86, list_y),
+                               self.COLOR_GOLD if item_name != "Kosong" else self.COLOR_GREY)
+            list_y += 30
 
-            card_box = pygame.Rect(rect.x + 10, list_y, rect.width - 20, 68)
-            pygame.draw.rect(screen, (32, 32, 54), card_box, border_radius=4)
-            pygame.draw.rect(screen, (55, 55, 88), card_box, 1, border_radius=4)
+        pygame.draw.line(screen, (58, 62, 94), (rect.x + 16, list_y + 10), (rect.right - 16, list_y + 10), 1)
 
-            # Baris 1: Nama Slot
-            draw_text_outlined(screen, self.font_small, slot_name.upper(),
-                               (card_box.x + 8, card_box.y + 6), self.COLOR_CYAN)
-
-            # Cost & Weight kecil di kanan
-            c_val, w_val = it.get("cost", 0), it.get("weight", 0)
-            draw_text_outlined(screen, self.font_small, f"C:{c_val} W:{w_val}",
-                               (card_box.right - 54, card_box.y + 6), self.COLOR_GREY)
-
-            # Baris 2: Nama Item Terpasang
-            draw_text_outlined(screen, self.font_body, item_name,
-                               (card_box.x + 8, card_box.y + 24), self.COLOR_GOLD if item_name != "Kosong" else self.COLOR_GREY)
-
-            # Baris 3: Efek / Deskripsi singkat
-            desc = it.get("desc", "-")
-            if len(desc) > 34:
-                desc = desc[:32] + "..."
-            draw_text_outlined(screen, self.font_small, desc,
-                               (card_box.x + 8, card_box.y + 46), (190, 190, 205))
-
-            list_y += 74
+        # Detail Item (tanpa kotak tambahan)
+        detail_y = list_y + 24
+        if self.hovered_card is not None:
+            d_slot, d_name = self.hovered_card
+        else:
+            d_slot = self.slots[self.selected_slot_idx]
+            d_name = self.loadout.get(d_slot, "Kosong")
+        d_item = get_item_dict(d_slot, d_name)
+        draw_text_outlined(screen, self.font_small, "DETAIL ITEM", (rect.x + 18, detail_y), self.COLOR_GREY)
+        draw_text_outlined(screen, self.font_head, d_name, (rect.x + 18, detail_y + 22), self.COLOR_WHITE)
+        c_val, w_val = d_item.get("cost", 0), d_item.get("weight", 0)
+        if c_val > 0 or w_val > 0:
+            draw_text_outlined(screen, self.font_small, f"Biaya {c_val}  ·  Berat {w_val}",
+                               (rect.x + 18, detail_y + 44), self.COLOR_CYAN)
+            desc_y = detail_y + 68
+        else:
+            desc_y = detail_y + 46
+        desc = str(d_item.get("desc", "Tidak ada efek tambahan."))
+        words = desc.split()
+        lines, cur = [], ""
+        for w in words:
+            cand = (cur + " " + w).strip()
+            if self.font_body.size(cand)[0] <= rect.width - 36:
+                cur = cand
+            else:
+                if cur:
+                    lines.append(cur)
+                cur = w
+        if cur:
+            lines.append(cur)
+        for ln in lines[:4]:
+            draw_text_outlined(screen, self.font_body, ln, (rect.x + 18, desc_y), (195, 200, 215))
+            desc_y += 20
 
     def _draw_center_column(self, screen: pygame.Surface, rect: pygame.Rect):
-        """Kolom Tengah: 4 Baris Slot Domain Kartu Sejajar."""
-        pygame.draw.rect(screen, self.COLOR_PANEL, rect, border_radius=6)
-        pygame.draw.rect(screen, self.COLOR_PANEL_BORDER, rect, 1, border_radius=6)
+        """Kolom Tengah: 4 Baris Slot Item bersih tanpa badge & border berlebihan."""
+        pygame.draw.rect(screen, self.COLOR_PANEL, rect, border_radius=8)
+        pygame.draw.rect(screen, self.COLOR_PANEL_BORDER, rect, 1, border_radius=8)
 
-        # Header Kolom
-        h_box = pygame.Rect(rect.x + 10, rect.y + 10, rect.width - 20, 28)
-        pygame.draw.rect(screen, (34, 34, 58), h_box, border_radius=4)
-        draw_text_outlined(screen, self.font_head, "PILIHAN DOMAIN ITEM (4 SLOT CSP)",
-                           (h_box.x + 12, h_box.y + 6), self.COLOR_GOLD)
+        draw_text_outlined(screen, self.font_head, "PILIH PERLENGKAPAN",
+                           (rect.x + 16, rect.y + 14), self.COLOR_GOLD)
 
         row_y = rect.y + 44
-        slot_names = [("WEAPON", "1. SENJATA (WEAPON)"),
-                      ("ARMOR", "2. ZIRAH (ARMOR)"),
-                      ("CHARM", "3. JIMAT (CHARM)"),
-                      ("CONSUMABLE", "4. BEKAL (CONSUMABLE)")]
+        slot_names = [("WEAPON", "1. Senjata"),
+                      ("ARMOR", "2. Zirah"),
+                      ("CHARM", "3. Jimat"),
+                      ("CONSUMABLE", "4. Bekal")]
 
         for slot_idx, (slot_key, slot_title) in enumerate(slot_names):
             domain = config.CSP_ITEMS.get(slot_key, [])
             n = len(domain)
             is_active_row = (slot_idx == self.selected_slot_idx)
 
-            # Label Baris Slot
             lbl_col = self.COLOR_GOLD if is_active_row else self.COLOR_WHITE
-            draw_text_outlined(screen, self.font_head, slot_title, (rect.x + 14, row_y), lbl_col)
+            draw_text_outlined(screen, self.font_head, slot_title, (rect.x + 16, row_y), lbl_col)
 
             card_w = 98 if n == 4 else 114
             gap = 8 if n == 4 else 16
@@ -610,7 +613,6 @@ class PrepUI:
                 is_selected = (self.loadout.get(slot_key) == item_name)
                 is_hover = (self.hovered_card == (slot_key, item_name))
 
-                # Evaluasi apakah item ini jika dipilih melanggar batasan
                 active_constraints = getattr(self.solver, "constraints", DEFAULT_CONSTRAINTS)
                 trial_loadout = dict(self.loadout)
                 trial_loadout[slot_key] = item_name
@@ -620,69 +622,74 @@ class PrepUI:
                 not_owned = (allowed_owned is not None and item_name not in allowed_owned)
                 is_disabled = (not is_sat) or is_locked or not_owned
 
-                # Tentukan warna kartu
                 if is_selected:
-                    bg_col = (62, 54, 34)
+                    bg_col = (58, 52, 34)
                     border_col = self.COLOR_GOLD
                     border_w = 2
                 elif is_hover:
-                    bg_col = (54, 54, 88)
-                    border_col = (140, 140, 200)
+                    bg_col = (52, 54, 86)
+                    border_col = (150, 155, 210)
                     border_w = 1
                 elif is_disabled:
-                    bg_col = (26, 26, 38)
-                    border_col = (70, 42, 42)
-                    border_w = 1
+                    bg_col = (30, 30, 48)
+                    border_col = None
+                    border_w = 0
                 else:
-                    bg_col = (34, 34, 56)
-                    border_col = (58, 58, 92)
-                    border_w = 1
+                    bg_col = (36, 38, 62)
+                    border_col = None
+                    border_w = 0
 
-                pygame.draw.rect(screen, bg_col, c_rect, border_radius=4)
-                pygame.draw.rect(screen, border_col, c_rect, border_w, border_radius=4)
+                pygame.draw.rect(screen, bg_col, c_rect, border_radius=6)
+                if border_col is not None:
+                    pygame.draw.rect(screen, border_col, c_rect, border_w, border_radius=6)
 
-                # Badge Tag [DEF] (Ikon perisai kecil cyan jika item defensif)
-                if it.get("is_defensive", False):
-                    def_rect = pygame.Rect(c_rect.right - 32, c_rect.y + 4, 28, 14)
-                    pygame.draw.rect(screen, (20, 45, 60), def_rect, border_radius=2)
-                    pygame.draw.rect(screen, self.COLOR_CYAN, def_rect, 1, border_radius=2)
-                    screen.blit(self.font_small.render("DEF", True, self.COLOR_CYAN), (def_rect.x + 3, def_rect.y + 1))
+                # Ikon visual ringkas di atas nama item
+                self._draw_card_icon(screen, slot_key, item_name, c_rect.centerx, c_rect.y + 22, is_selected, is_disabled)
 
-                # Cost & Weight di pojok kiri atas kartu
-                c_cost, c_wt = it.get("cost", 0), it.get("weight", 0)
-                cost_str = f"C:{c_cost} W:{c_wt}"
-                screen.blit(self.font_small.render(cost_str, True, (160, 160, 180)), (c_rect.x + 5, c_rect.y + 4))
-
-                # Nama Item (Maksimal 2 baris)
+                # Nama Item (Maksimal 2 baris, terpusat)
                 name_words = item_name.split()
-                if len(name_words) > 1 and len(item_name) > 10:
+                if len(name_words) > 1 and len(item_name) > 11:
                     line1 = name_words[0]
                     line2 = " ".join(name_words[1:])
                 else:
                     line1 = item_name
                     line2 = ""
 
-                name_col = self.COLOR_GOLD if is_selected else (self.COLOR_WHITE if not is_disabled else (120, 120, 135))
-                screen.blit(self.font_body.render(line1, True, name_col), (c_rect.x + 6, c_rect.y + 24))
+                name_col = self.COLOR_GOLD if is_selected else (self.COLOR_WHITE if not is_disabled else (120, 124, 140))
+                s1 = self.font_body.render(line1, True, name_col)
+                screen.blit(s1, (c_rect.centerx - s1.get_width() // 2, c_rect.y + 40))
                 if line2:
-                    screen.blit(self.font_body.render(line2, True, name_col), (c_rect.x + 6, c_rect.y + 40))
+                    s2 = self.font_small.render(line2, True, name_col)
+                    screen.blit(s2, (c_rect.centerx - s2.get_width() // 2, c_rect.y + 56))
 
-                # Status / Alasan jika disabled
+                # 1 baris status jelas di bawah
                 if is_disabled:
                     if not_owned:
-                        short_rsn = "Terkunci (Toko)"
-                        rsn_col = (150, 150, 170) if not is_selected else self.COLOR_GOLD
+                        short_rsn = "Beli di toko"
+                        rsn_col = (128, 132, 152) if not is_selected else self.COLOR_GOLD
                     elif is_locked:
                         short_rsn = "Terkunci"
-                        rsn_col = (150, 150, 170)
+                        rsn_col = (128, 132, 152)
                     else:
                         short_rsn = self._summarize_reason(vio_reason)
                         rsn_col = self.COLOR_RED if not is_selected else self.COLOR_GOLD
-                    screen.blit(self.font_small.render(short_rsn, True, rsn_col), (c_rect.x + 5, c_rect.bottom - 18))
+                    st_s = self.font_small.render(short_rsn, True, rsn_col)
                 elif is_selected:
-                    screen.blit(self.font_small.render("DIPAKAI", True, self.COLOR_GOLD), (c_rect.x + 5, c_rect.bottom - 18))
+                    st_s = self.font_small.render("Dipakai", True, self.COLOR_GOLD)
                 else:
-                    screen.blit(self.font_small.render(f"+{it.get('effects', {}).get('attack_bonus', 0)} DMG" if "attack_bonus" in it.get("effects", {}) else "Siap Pakai", True, (150, 180, 160)), (c_rect.x + 5, c_rect.bottom - 18))
+                    eff = it.get("effects", {})
+                    if "attack_bonus" in eff:
+                        sub_lbl = f"+{eff['attack_bonus']} Serang"
+                    elif "defend_bonus" in eff:
+                        sub_lbl = f"+{int(round(eff['defend_bonus'] * 100))}% Tahan"
+                    elif "hp_bonus" in eff:
+                        sub_lbl = f"+{eff['hp_bonus']} HP"
+                    elif "potion_bonus" in eff:
+                        sub_lbl = f"+{eff['potion_bonus']} Potion"
+                    else:
+                        sub_lbl = "Siap"
+                    st_s = self.font_small.render(sub_lbl, True, (150, 185, 165))
+                screen.blit(st_s, (c_rect.centerx - st_s.get_width() // 2, c_rect.bottom - 20))
 
             row_y += 138
 
@@ -704,120 +711,145 @@ class PrepUI:
         return "! Batal"
 
     def _draw_right_column(self, screen: pygame.Surface, rect: pygame.Rect):
-        """Kolom Kanan: Bar Anggaran/Beban, Stat Pertarungan, & Checklist Batasan."""
-        pygame.draw.rect(screen, self.COLOR_PANEL, rect, border_radius=6)
-        pygame.draw.rect(screen, self.COLOR_PANEL_BORDER, rect, 1, border_radius=6)
+        """Kolom Kanan: Anggaran/Beban, Stat Pertarungan, & Status Kesiapan tanpa kotak bertumpuk."""
+        pygame.draw.rect(screen, self.COLOR_PANEL, rect, border_radius=8)
+        pygame.draw.rect(screen, self.COLOR_PANEL_BORDER, rect, 1, border_radius=8)
 
-        # Header Kolom
-        h_box = pygame.Rect(rect.x + 10, rect.y + 10, rect.width - 20, 28)
-        pygame.draw.rect(screen, (34, 34, 58), h_box, border_radius=4)
-        draw_text_outlined(screen, self.font_head, "RINGKASAN & STATS", (h_box.x + 12, h_box.y + 6), self.COLOR_GOLD)
+        draw_text_outlined(screen, self.font_head, "RINGKASAN", (rect.x + 18, rect.y + 14), self.COLOR_GOLD)
 
-        y = rect.y + 46
+        y = rect.y + 48
         cost = calculate_cost(self.loadout)
         weight = calculate_weight(self.loadout)
 
-        # 1. Bar ANGGARAN (Cost Limit <= 10)
         c_over = cost > config.CSP_BUDGET
-        lbl_cost = f"ANGGARAN: {cost} / {config.CSP_BUDGET}"
-        draw_text_outlined(screen, self.font_body, lbl_cost, (rect.x + 12, y), self.COLOR_RED if c_over else self.COLOR_WHITE)
-        y += 20
+        draw_text_outlined(screen, self.font_body, f"Anggaran: {cost} / {config.CSP_BUDGET}",
+                           (rect.x + 18, y), self.COLOR_RED if c_over else self.COLOR_WHITE)
+        y += 22
 
-        bar_w = rect.width - 24
-        bar_h = 16
-        b_box = pygame.Rect(rect.x + 12, y, bar_w, bar_h)
-        pygame.draw.rect(screen, (20, 20, 32), b_box, border_radius=3)
-        pygame.draw.rect(screen, (55, 55, 80), b_box, 1, border_radius=3)
+        bar_w = rect.width - 36
+        bar_h = 12
+        b_box = pygame.Rect(rect.x + 18, y, bar_w, bar_h)
+        pygame.draw.rect(screen, (24, 26, 40), b_box, border_radius=6)
 
-        # Segmen normal & segmen merah jika berlebih
         norm_units = min(cost, config.CSP_BUDGET)
         over_units = max(0, cost - config.CSP_BUDGET)
         unit_px = bar_w / 12.0
         norm_w = int(norm_units * unit_px)
         over_w = int(over_units * unit_px)
-
         if norm_w > 0:
-            pygame.draw.rect(screen, self.COLOR_GOLD, (b_box.x + 1, b_box.y + 1, norm_w, bar_h - 2))
+            pygame.draw.rect(screen, self.COLOR_GOLD, (b_box.x, b_box.y, norm_w, bar_h), border_radius=6)
         if over_w > 0:
-            pygame.draw.rect(screen, self.COLOR_RED, (b_box.x + 1 + norm_w, b_box.y + 1, over_w, bar_h - 2))
-        limit_x = int(b_box.x + 1 + config.CSP_BUDGET * unit_px)
+            pygame.draw.rect(screen, self.COLOR_RED, (b_box.x + norm_w, b_box.y, over_w, bar_h), border_radius=6)
+        limit_x = int(b_box.x + config.CSP_BUDGET * unit_px)
         pygame.draw.line(screen, self.COLOR_WHITE, (limit_x, b_box.y - 2), (limit_x, b_box.bottom + 2), 2)
 
-        y += 24
+        y += 26
 
-        # 2. Bar BEBAN (Weight Limit <= 10)
         w_over = weight > config.CSP_WEIGHT_LIMIT
-        lbl_wt = f"BEBAN: {weight} / {config.CSP_WEIGHT_LIMIT}"
-        draw_text_outlined(screen, self.font_body, lbl_wt, (rect.x + 12, y), self.COLOR_RED if w_over else self.COLOR_WHITE)
-        y += 20
+        draw_text_outlined(screen, self.font_body, f"Beban: {weight} / {config.CSP_WEIGHT_LIMIT}",
+                           (rect.x + 18, y), self.COLOR_RED if w_over else self.COLOR_WHITE)
+        y += 22
 
-        w_box = pygame.Rect(rect.x + 12, y, bar_w, bar_h)
-        pygame.draw.rect(screen, (20, 20, 32), w_box, border_radius=3)
-        pygame.draw.rect(screen, (55, 55, 80), w_box, 1, border_radius=3)
-
-        w_norm_units = min(weight, config.CSP_WEIGHT_LIMIT)
-        w_over_units = max(0, weight - config.CSP_WEIGHT_LIMIT)
-        w_norm_w = int(w_norm_units * unit_px)
-        w_over_w = int(w_over_units * unit_px)
-
+        w_box = pygame.Rect(rect.x + 18, y, bar_w, bar_h)
+        pygame.draw.rect(screen, (24, 26, 40), w_box, border_radius=6)
+        w_norm_w = int(min(weight, config.CSP_WEIGHT_LIMIT) * unit_px)
+        w_over_w = int(max(0, weight - config.CSP_WEIGHT_LIMIT) * unit_px)
         if w_norm_w > 0:
-            pygame.draw.rect(screen, self.COLOR_CYAN, (w_box.x + 1, w_box.y + 1, w_norm_w, bar_h - 2))
+            pygame.draw.rect(screen, self.COLOR_CYAN, (w_box.x, w_box.y, w_norm_w, bar_h), border_radius=6)
         if w_over_w > 0:
-            pygame.draw.rect(screen, self.COLOR_RED, (w_box.x + 1 + w_norm_w, w_box.y + 1, w_over_w, bar_h - 2))
-        w_limit_x = int(w_box.x + 1 + config.CSP_WEIGHT_LIMIT * unit_px)
+            pygame.draw.rect(screen, self.COLOR_RED, (w_box.x + w_norm_w, w_box.y, w_over_w, bar_h), border_radius=6)
+        w_limit_x = int(w_box.x + config.CSP_WEIGHT_LIMIT * unit_px)
         pygame.draw.line(screen, self.COLOR_WHITE, (w_limit_x, w_box.y - 2), (w_limit_x, w_box.bottom + 2), 2)
 
-        y += 28
+        y += 30
+        pygame.draw.line(screen, (58, 62, 94), (rect.x + 16, y), (rect.right - 16, y), 1)
+        y += 18
 
-        # 3. Preview Stat Battle (Hasil apply_loadout)
         base_pot = 3 if self.base_potion_count is None else self.base_potion_count
         st_preview = apply_loadout(BattleState(potion_count=base_pot), self.loadout, base_potion_count=base_pot)
-        stat_box = pygame.Rect(rect.x + 10, y, rect.width - 20, 142)
-        pygame.draw.rect(screen, (30, 30, 50), stat_box, border_radius=4)
-        pygame.draw.rect(screen, (55, 55, 88), stat_box, 1, border_radius=4)
+        draw_text_outlined(screen, self.font_small, "STAT PERTARUNGAN", (rect.x + 18, y), self.COLOR_GREY)
+        y += 26
 
-        draw_text_outlined(screen, self.font_head, "PREVIEW STAT PERTARUNGAN", (stat_box.x + 8, stat_box.y + 8), self.COLOR_GOLD)
-
-        pot_diff = f"+{st_preview.potion_count - base_pot}" if st_preview.potion_count > base_pot else f"Tas: {base_pot}"
+        def_pct = int(round((0.60 + st_preview.hero_defend_bonus) * 100))
         stats_list = [
-            ("Max HP Hero", f"{st_preview.player_max_hp} HP", f"+{st_preview.player_max_hp - 100}" if st_preview.player_max_hp > 100 else "Base"),
-            ("Serangan Rata2", f"{21 + st_preview.hero_attack_bonus} DMG", f"+{st_preview.hero_attack_bonus}" if st_preview.hero_attack_bonus > 0 else "Base"),
-            ("Reduksi Defend", f"{int(round((0.60 + st_preview.hero_defend_bonus) * 100))}%", f"+{int(round(st_preview.hero_defend_bonus * 100))}%" if st_preview.hero_defend_bonus > 0 else "Base 60%"),
-            ("Bekal Potion", f"{st_preview.potion_count} Pcs", pot_diff),
+            ("HP Maks", f"100 -> {st_preview.player_max_hp}" if st_preview.player_max_hp > 100 else f"{st_preview.player_max_hp}"),
+            ("Serangan", f"21 -> {21 + st_preview.hero_attack_bonus}" if st_preview.hero_attack_bonus > 0 else "21"),
+            ("Bertahan", f"60% -> {def_pct}%" if st_preview.hero_defend_bonus > 0 else "60%"),
+            ("Potion", f"{base_pot} -> {st_preview.potion_count}" if st_preview.potion_count > base_pot else f"{st_preview.potion_count} buah"),
         ]
 
-        sy = stat_box.y + 32
-        for s_lbl, s_val, s_diff in stats_list:
-            draw_text_outlined(screen, self.font_small, s_lbl, (stat_box.x + 8, sy), (180, 180, 195))
-            draw_text_outlined(screen, self.font_body, s_val, (stat_box.x + 120, sy), self.COLOR_CYAN)
-            draw_text_outlined(screen, self.font_small, f"({s_diff})", (stat_box.right - 58, sy), (150, 180, 150))
-            sy += 26
+        for s_lbl, s_val in stats_list:
+            draw_text_outlined(screen, self.font_body, s_lbl, (rect.x + 18, y), (190, 194, 210))
+            val_surf = self.font_head.render(s_val, True, self.COLOR_CYAN)
+            screen.blit(val_surf, (rect.right - val_surf.get_width() - 18, y - 1))
+            y += 28
 
-        y += 152
-
-        # 4. Checklist Constraint CSP
-        draw_text_outlined(screen, self.font_head, "STATUS BATASAN CSP:", (rect.x + 12, y), self.COLOR_GOLD)
-        y += 24
+        y += 12
+        pygame.draw.line(screen, (58, 62, 94), (rect.x + 16, y), (rect.right - 16, y), 1)
+        y += 18
 
         active_constraints = getattr(self.solver, "constraints", DEFAULT_CONSTRAINTS)
         has_def_item = any(get_item_dict(s, self.loadout.get(s, "")).get("is_defensive", False) for s in self.slots)
         def_constraints = [c for c in active_constraints if getattr(c, "name", "").startswith("Combinatorial:")]
         def_ok = all(c.is_satisfied(self.loadout, partial=False)[0] for c in def_constraints) if def_constraints else has_def_item
-        def_label = "5. Min. 1 Item Defensif" if (has_def_item or not def_ok) else "5. Item Defensif (Starter OK)"
 
-        c_names = [
-            ("1. Batas Anggaran (<=10)", cost <= config.CSP_BUDGET),
-            ("2. Batas Beban (<=10)", weight <= config.CSP_WEIGHT_LIMIT),
-            ("3. Kapak vs Kritikal", not (self.loadout.get("WEAPON") == "Kapak Berat" and self.loadout.get("CHARM") == "Jimat Kritikal")),
-            ("4. Tongkat vs Jubah Ringan", not (self.loadout.get("WEAPON") == "Tongkat Api" and self.loadout.get("ARMOR") == "Besi")),
-            (def_label, def_ok),
-        ]
+        issues = []
+        if cost > config.CSP_BUDGET:
+            issues.append(f"Anggaran berlebih ({cost}/{config.CSP_BUDGET})")
+        if weight > config.CSP_WEIGHT_LIMIT:
+            issues.append(f"Beban terlalu berat ({weight}/{config.CSP_WEIGHT_LIMIT})")
+        if self.loadout.get("WEAPON") == "Kapak Berat" and self.loadout.get("CHARM") == "Jimat Kritikal":
+            issues.append("Kapak Berat bentrok Jimat Kritikal")
+        if self.loadout.get("WEAPON") == "Tongkat Api" and self.loadout.get("ARMOR") == "Besi":
+            issues.append("Tongkat Api bentrok Zirah Besi")
+        if not def_ok:
+            issues.append("Butuh minimal 1 item bertahan")
 
-        for c_title, c_ok in c_names:
-            mark = "[V]" if c_ok else "[X]"
-            col = self.COLOR_GREEN if c_ok else self.COLOR_RED
-            draw_text_outlined(screen, self.font_small, f"{mark} {c_title}", (rect.x + 12, y), col)
-            y += 24
+        if not issues:
+            draw_text_outlined(screen, self.font_head, "Siap Bertarung", (rect.x + 18, y), self.COLOR_GREEN)
+            draw_text_outlined(screen, self.font_body, "Semua aturan loadout terpenuhi.", (rect.x + 18, y + 24), (195, 225, 202))
+            draw_text_outlined(screen, self.font_small, "Tekan [F4] untuk inspeksi CSP.", (rect.x + 18, y + 50), self.COLOR_GREY)
+        else:
+            draw_text_outlined(screen, self.font_head, "Perlu Penyesuaian", (rect.x + 18, y), self.COLOR_RED)
+            iy = y + 26
+            for iss in issues[:4]:
+                draw_text_outlined(screen, self.font_small, f"• {iss}", (rect.x + 18, iy), (255, 195, 195))
+                iy += 22
+
+    def _draw_card_icon(self, screen: pygame.Surface, slot_key: str, item_name: str,
+                        cx: int, cy: int, is_selected: bool, is_disabled: bool):
+        """Gambar ikon RPG ringkas di kartu agar kartu tidak tampak seperti kotak kosong."""
+        if item_name == "Kosong":
+            pygame.draw.circle(screen, (70, 74, 98), (cx, cy), 9, 1)
+            pygame.draw.line(screen, (70, 74, 98), (cx - 5, cy + 5), (cx + 5, cy - 5), 1)
+            return
+
+        if is_selected:
+            col = self.COLOR_GOLD
+        elif is_disabled:
+            col = (95, 98, 118)
+        elif slot_key == "WEAPON":
+            col = (240, 140, 110)
+        elif slot_key == "ARMOR":
+            col = self.COLOR_CYAN
+        elif slot_key == "CHARM":
+            col = (190, 140, 250)
+        else:
+            col = (120, 220, 150)
+
+        if slot_key == "WEAPON":
+            pygame.draw.line(screen, col, (cx - 7, cy + 7), (cx + 7, cy - 7), 3)
+            pygame.draw.line(screen, (220, 220, 235), (cx - 6, cy + 1), (cx + 1, cy + 6), 2)
+        elif slot_key == "ARMOR":
+            pts = [(cx - 8, cy - 7), (cx + 8, cy - 7), (cx + 8, cy + 1), (cx, cy + 9), (cx - 8, cy + 1)]
+            pygame.draw.polygon(screen, col, pts, 2)
+        elif slot_key == "CHARM":
+            pts = [(cx, cy - 9), (cx + 8, cy), (cx, cy + 9), (cx - 8, cy)]
+            pygame.draw.polygon(screen, col, pts, 2)
+            pygame.draw.circle(screen, col, (cx, cy), 3)
+        else:
+            pygame.draw.rect(screen, col, (cx - 6, cy - 4, 12, 11), 2, border_radius=3)
+            pygame.draw.rect(screen, col, (cx - 3, cy - 8, 6, 4))
 
     def _draw_footer(self, screen: pygame.Surface, rects: dict[str, pygame.Rect]):
         """Footer: 4 Tombol Aksi Seragam & Satu Baris Hint Kontrol."""
@@ -829,14 +861,14 @@ class PrepUI:
         btn_csp = rects["btn_csp"]
         pygame.draw.rect(screen, (34, 48, 76), btn_csp, border_radius=4)
         pygame.draw.rect(screen, self.COLOR_CYAN, btn_csp, 1, border_radius=4)
-        c_lbl = self.font_head.render("[S] SARAN CSP", True, self.COLOR_CYAN)
+        c_lbl = self.font_head.render("[S] Saran Otomatis", True, self.COLOR_CYAN)
         screen.blit(c_lbl, (btn_csp.centerx - c_lbl.get_width() // 2, btn_csp.y + 12))
 
         # 2. Tombol RESET ([R])
         btn_reset = rects["btn_reset"]
         pygame.draw.rect(screen, (40, 40, 60), btn_reset, border_radius=4)
         pygame.draw.rect(screen, (140, 140, 180), btn_reset, 1, border_radius=4)
-        r_lbl = self.font_head.render("[R] RESET", True, (210, 210, 230))
+        r_lbl = self.font_head.render("[R] Reset", True, (210, 210, 230))
         screen.blit(r_lbl, (btn_reset.centerx - r_lbl.get_width() // 2, btn_reset.y + 12))
 
         # 3. Tombol MULAI BATTLE ([Enter])
@@ -852,18 +884,18 @@ class PrepUI:
 
         pygame.draw.rect(screen, bg_start, btn_start, border_radius=4)
         pygame.draw.rect(screen, bdr_start, btn_start, 2 if self.is_valid else 1, border_radius=4)
-        s_lbl = self.font_head.render("[Enter] MULAI", True, txt_start)
+        s_lbl = self.font_head.render("[Enter] Mulai Bertarung", True, txt_start)
         screen.blit(s_lbl, (btn_start.centerx - s_lbl.get_width() // 2, btn_start.y + 12))
 
         # 4. Tombol MUNDUR / BATAL ([Esc])
         btn_cancel = rects["btn_cancel"]
         pygame.draw.rect(screen, (50, 32, 36), btn_cancel, border_radius=4)
         pygame.draw.rect(screen, (170, 70, 70), btn_cancel, 1, border_radius=4)
-        e_lbl = self.font_head.render("[Esc] MUNDUR", True, (240, 150, 150))
+        e_lbl = self.font_head.render("[Esc] Kembali", True, (240, 150, 150))
         screen.blit(e_lbl, (btn_cancel.centerx - e_lbl.get_width() // 2, btn_cancel.y + 12))
 
         # Hint Bar Tunggal
-        hint_text = "[F4] Inspeksi AI  |  [Klik/1-4] Pilih Item  |  [Panah] Navigasi Slot  |  [S] Rekomendasi CSP  |  [R] Reset  |  [Enter] Mulai Battle  |  [Esc] Mundur"
+        hint_text = "[Klik / 1-4] Pilih Item   |   [Panah] Navigasi Slot   |   [S] Saran   |   [F4] Detail AI   |   [Enter] Mulai"
         hint_surf = self.font_small.render(hint_text, True, (160, 160, 185))
         screen.blit(hint_surf, (f_rect.centerx - hint_surf.get_width() // 2, rects["hint_bar"].y))
 

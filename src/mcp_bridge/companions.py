@@ -25,7 +25,7 @@ from mcp_bridge.config import (
 )
 from multiagent.board import MessageBoard
 from multiagent.ledger import TaskLedger
-from planning.companion import get_goblin_id, resolve_shop_item_id
+from planning.companion import get_goblin_id, resolve_sell_item_id, resolve_shop_item_id
 
 
 class _NoopPriceWar:
@@ -91,8 +91,17 @@ class CompanionContractManager:
         self._wake_req_seq: Dict[str, int] = {"diki": 0, "dipi": 0}
         self._conn_probe: Optional[Callable[[], Dict[str, bool]]] = None
         self._started_wall: float = time.monotonic()
+        self.multi_step_orders: bool = False
 
         self._attach_hooks()
+
+    def toggle_multi_step_orders(self) -> bool:
+        """Ganti mode eksekusi order antara 1-Skill (hemat) dan Multi-Step (tanpa batasan)."""
+        self.multi_step_orders = not self.multi_step_orders
+        self._bump_seq()
+        if self._bridge_sync is not None:
+            self._bridge_sync(False)
+        return self.multi_step_orders
 
     def active_roles(self) -> Tuple[str, ...]:
         return COMPANION_ROLES
@@ -129,6 +138,7 @@ class CompanionContractManager:
             npc_obj.role = role
             npc_obj._speech_clock = self.clock
             npc_obj.on_task_complete = self._on_companion_task_complete
+            npc_obj.on_claim_next_resource = self._claim_next_resource
 
         # Pastikan NPC desa berjalan otonom penuh via HTN lokal tanpa LLM.
         for v_npc in (self.farmer_npc, self.miller_npc):
@@ -313,6 +323,7 @@ class CompanionContractManager:
                 "target_label": target_label,
                 "status_by_role": {r: "OPEN" for r in targets},
                 "active_skill_by_role": {},
+                "steps_done_by_role": {r: 0 for r in targets},
                 "claims": {},
                 "unread_by": set(targets),
                 "replied_by": set(),
@@ -567,6 +578,147 @@ class CompanionContractManager:
             claim_key = "harvest" if len(ready_plots) <= 1 else lock_name
             clean_params = {"plot_id": chosen_pid, "exclude_plot_ids": list(peer_plots.keys())}
 
+        elif skill_name == "gather_resource":
+            req_res = str(payload.get("resource") or payload.get("target") or "auto").strip().lower()
+            alias_map = {
+                "kayu": "wood", "pohon": "wood", "tebang": "wood", "wood": "wood",
+                "batu": "rock", "tambang": "rock", "stone": "rock", "rock": "rock",
+                "ikan": "fish", "pancing": "fish", "mancing": "fish", "fish": "fish",
+                "telur": "egg", "ayam": "egg", "egg": "egg",
+                "susu": "milk", "sapi": "milk", "milk": "milk",
+            }
+            cds = getattr(self.world_state, "cooldowns", {}) or {}
+            cd_keys = {"wood": "tree_wood", "rock": "rock_mining", "fish": "fishing", "egg": "chicken_egg", "milk": "cow_milk"}
+            peer_res_locks = {
+                k.split(":", 1)[1]: lk.holder
+                for k, lk in self.ledger.locks.items()
+                if k.startswith("gather:") and lk.holder != dname
+            }
+            chosen_res = alias_map.get(req_res)
+            if chosen_res is None:
+                for cand in ("wood", "rock", "fish", "egg", "milk"):
+                    if cand not in peer_res_locks and float(cds.get(cd_keys[cand], 0.0) or 0.0) <= 0.0:
+                        chosen_res = cand
+                        break
+                if chosen_res is None:
+                    avail = [c for c in ("wood", "rock", "fish", "egg", "milk") if c not in peer_res_locks]
+                    chosen_res = avail[0] if avail else "fish"
+            elif chosen_res in peer_res_locks:
+                return False, f"Sumber daya {chosen_res} sedang diambil {peer_res_locks[chosen_res]}.", "already_claimed"
+
+            lock_name = f"gather:{chosen_res}"
+            lock_ok, lock_msg = self.ledger.acquire_lock(lock_name, dname, sim_t, ttl_sec=30.0)
+            if not lock_ok:
+                return False, lock_msg, "already_claimed"
+            acquired_locks.append(lock_name)
+            claim_key = lock_name
+            clean_params = {"resource": chosen_res, "exclude_resources": list(peer_res_locks.keys())}
+
+        elif skill_name == "craft_key":
+            inv = getattr(self.world_state, "inventory", None)
+            if inv is None:
+                return False, "Inventori tidak tersedia.", "skill_failed"
+            if inv.has_item("gate_key", 1) or inv.has_item("key", 1):
+                if order is not None and order["status_by_role"].get(role) in ("OPEN", "BLOCKED"):
+                    order["status_by_role"][role] = "DONE"
+                    self._bump_seq()
+                return False, "Kunci Bos sudah ada di inventori.", "skill_failed"
+            if not inv.has_item("wood", 1) or not inv.has_item("rock", 1):
+                if order is not None and order["status_by_role"].get(role) in ("OPEN", "BLOCKED"):
+                    order["status_by_role"][role] = "FAILED"
+                    self._bump_seq()
+                return False, "Bahan kurang! Butuh 1x wood dan 1x rock.", "skill_failed"
+            claim_key = "craft:gate_key"
+            if order is not None:
+                existing = order["claims"].get(claim_key)
+                if existing is not None:
+                    holder = str(existing.get("holder", "rekan"))
+                    if order["status_by_role"].get(role) in ("OPEN", "BLOCKED"):
+                        order["status_by_role"][role] = "DONE"
+                        self._bump_seq()
+                    return False, f"Penempaan Kunci Bos untuk order #{order['id']} sudah diklaim {holder}.", "already_claimed"
+            lock_ok, lock_msg = self.ledger.acquire_lock(claim_key, dname, sim_t, ttl_sec=30.0)
+            if not lock_ok:
+                return False, lock_msg, "already_claimed"
+            acquired_locks.append(claim_key)
+            clean_params = {}
+
+        elif skill_name == "sell_item":
+            shop = getattr(self.world_state, "shop", None)
+            if shop is None:
+                return False, "Toko tidak tersedia.", "skill_failed"
+            raw_item = payload.get("item_id") or payload.get("item")
+            resolved = resolve_sell_item_id(raw_item, getattr(shop, "sell_prices", {}))
+            if not resolved:
+                sample = ", ".join(list(getattr(shop, "sell_prices", {}).keys())[:6])
+                return False, f"Item '{raw_item}' tidak bisa dijual (contoh: {sample}).", "skill_failed"
+            raw_count = payload.get("count") if payload.get("count") is not None else payload.get("qty")
+            count = max(1, min(5, int(raw_count or 1)))
+            claim_key = f"sell:{resolved}"
+            if order is not None and order["claims"].get(claim_key) is not None:
+                holder = str(order["claims"][claim_key].get("holder", "rekan"))
+                if order["status_by_role"].get(role) in ("OPEN", "BLOCKED"):
+                    order["status_by_role"][role] = "DONE"
+                    self._bump_seq()
+                return False, f"Penjualan {resolved} untuk order #{order['id']} sudah diklaim {holder}.", "already_claimed"
+            can_ok, can_msg = shop.can_sell(resolved, count, self.world_state.inventory)
+            if not can_ok:
+                if order is not None and order["status_by_role"].get(role) in ("OPEN", "BLOCKED"):
+                    order["status_by_role"][role] = "FAILED"
+                    self._bump_seq()
+                return False, can_msg, "skill_failed"
+            lock_ok, lock_msg = self.ledger.acquire_lock(claim_key, dname, sim_t, ttl_sec=30.0)
+            if not lock_ok:
+                return False, lock_msg, "already_claimed"
+            acquired_locks.append(claim_key)
+            clean_params = {"item_id": resolved, "count": count}
+
+        elif skill_name == "plant_crop":
+            inv = getattr(self.world_state, "inventory", None)
+            if inv is None:
+                return False, "Inventori tidak tersedia.", "skill_failed"
+            req_crop = str(payload.get("crop") or payload.get("target") or "auto").strip().lower()
+            if req_crop in ("lobak", "radish", "seeds_radish"):
+                crop_type = "radish"
+            elif req_crop in ("gandum", "wheat", "seeds_wheat"):
+                crop_type = "wheat"
+            else:
+                crop_type = "radish" if inv.has_item("seeds_radish", 1) else ("wheat" if inv.has_item("seeds_wheat", 1) else "radish")
+            if not inv.has_item(f"seeds_{crop_type}", 1):
+                if order is not None and order["status_by_role"].get(role) in ("OPEN", "BLOCKED"):
+                    order["status_by_role"][role] = "FAILED"
+                    self._bump_seq()
+                return False, f"Tidak memiliki seeds_{crop_type} di inventori.", "skill_failed"
+            plots = getattr(getattr(self.world_state, "farm", None), "plots", [])
+            peer_plots = self._locked_plots_by_other(role)
+            free_empty = [p for p in plots if p.crop_type is None and p.plot_id not in peer_plots]
+            if not free_empty:
+                return False, "Tidak ada petak ladang kosong yang bebas.", "already_claimed"
+            chosen_pid = free_empty[0].plot_id
+            lock_name = f"plot:{chosen_pid}"
+            lock_ok, lock_msg = self.ledger.acquire_lock(lock_name, dname, sim_t, ttl_sec=30.0)
+            if not lock_ok:
+                return False, lock_msg, "already_claimed"
+            acquired_locks.append(lock_name)
+            claim_key = lock_name
+            clean_params = {"crop": crop_type, "plot_id": chosen_pid, "exclude_plot_ids": list(peer_plots.keys())}
+
+        elif skill_name == "craft_potion":
+            inv = getattr(self.world_state, "inventory", None)
+            if inv is None:
+                return False, "Inventori tidak tersedia.", "skill_failed"
+            if not inv.has_item("radish", 1) or not inv.has_item("bottle_empty", 1):
+                if order is not None and order["status_by_role"].get(role) in ("OPEN", "BLOCKED"):
+                    order["status_by_role"][role] = "FAILED"
+                    self._bump_seq()
+                return False, "Bahan kurang! Butuh 1x radish dan 1x bottle_empty.", "skill_failed"
+            claim_key = "craft:potion_red"
+            lock_ok, lock_msg = self.ledger.acquire_lock(claim_key, dname, sim_t, ttl_sec=30.0)
+            if not lock_ok:
+                return False, lock_msg, "already_claimed"
+            acquired_locks.append(claim_key)
+            clean_params = {}
+
         else:  # follow_player
             claim_key = f"follow:{role}"
             clean_params = {}
@@ -591,6 +743,54 @@ class CompanionContractManager:
         self._bump_seq()
         return True, "accepted", None
 
+    def _claim_next_resource(self, npc_obj: Any, skill_name: str) -> Tuple[bool, Any, Optional[str]]:
+        """Klaim otomatis resource bebas berikutnya (tanpa panggil LLM lagi) sampai seluruh peta selesai."""
+        role = getattr(npc_obj, "role", None)
+        if role not in COMPANION_ROLES:
+            return False, None, None
+        dname = ROLE_DISPLAY_NAMES[role]
+        sim_t = self.sim_time()
+        self.ledger.release_all_for(dname)
+
+        if skill_name == "harvest_farm":
+            plots = getattr(getattr(self.world_state, "farm", None), "plots", [])
+            peer_plots = self._locked_plots_by_other(role)
+            mature = [p for p in plots if p.is_mature and p.plot_id not in peer_plots]
+            dry = [
+                p for p in plots
+                if p.crop_type is not None and not p.is_watered and not p.is_mature and p.plot_id not in peer_plots
+            ]
+            candidates = mature if mature else dry
+            if not candidates:
+                return False, None, None
+            next_plot = candidates[0]
+            next_mode = "harvest" if next_plot.is_mature else "water"
+            lock_ok, _ = self.ledger.acquire_lock(f"plot:{next_plot.plot_id}", dname, sim_t, ttl_sec=30.0)
+            if not lock_ok:
+                return False, None, None
+            self._bump_seq()
+            return True, (next_plot.plot_id, next_mode), None
+
+        if skill_name == "hunt_goblin":
+            all_gobs = list(getattr(npc_obj, "_last_goblins", None) or ())
+            peer_locked = self._locked_goblins_by_other(role)
+            gob = npc_obj._pick_goblin(
+                all_gobs,
+                "nearest",
+                game_map=getattr(npc_obj, "_last_game_map", None),
+                exclude_ids=list(peer_locked.keys()),
+            )
+            if gob is None:
+                return False, None, None
+            chosen_tid = get_goblin_id(gob, all_gobs)
+            lock_ok, _ = self.ledger.acquire_lock(f"target:{chosen_tid}", dname, sim_t, ttl_sec=30.0)
+            if not lock_ok:
+                return False, None, None
+            self._bump_seq()
+            return True, (gob, chosen_tid), None
+
+        return False, None, None
+
     def _on_companion_task_complete(self, npc_obj: Any, skill_name: str, ok: bool, message: str):
         role = getattr(npc_obj, "role", None)
         if role not in COMPANION_ROLES:
@@ -602,11 +802,13 @@ class CompanionContractManager:
         claim_ref = self._running_claim_by_role.pop(role, None)
         sim_t = self.sim_time()
 
+        keep_open_multi = False
         with self._orders_lock:
             if oid is not None:
                 order = next((o for o in self._orders if o["id"] == oid), None)
                 if order is not None:
-                    order["status_by_role"][role] = "DONE" if ok else "FAILED"
+                    steps = int(order.setdefault("steps_done_by_role", {}).get(role, 0)) + 1
+                    order["steps_done_by_role"][role] = steps
                     order["active_skill_by_role"].pop(role, None)
                     if claim_ref is not None and claim_ref[0] == oid:
                         ck = claim_ref[1]
@@ -614,10 +816,22 @@ class CompanionContractManager:
                             order["claims"][ck]["status"] = "DONE"
                         else:
                             order["claims"].pop(ck, None)
-            # Buka kembali order lain untuk role ini yang statusnya BLOCKED agar host bangun & lanjutkan
-            for o in self._orders:
-                if role in o["targets"] and o["status_by_role"].get(role) == "BLOCKED":
-                    o["status_by_role"][role] = "OPEN"
+                    if self.multi_step_orders and ok and steps < 6:
+                        order["status_by_role"][role] = "OPEN"
+                        keep_open_multi = True
+                    else:
+                        order["status_by_role"][role] = "DONE" if ok else "FAILED"
+            if not keep_open_multi:
+                # Buka kembali order lain untuk role ini yang statusnya BLOCKED agar host bangun & lanjutkan
+                for o in self._orders:
+                    if role in o["targets"] and o["status_by_role"].get(role) == "BLOCKED":
+                        o["status_by_role"][role] = "OPEN"
+
+        if keep_open_multi:
+            self._bump_seq()
+            if self._bridge_sync is not None:
+                self._bridge_sync(False)
+            return
 
         # Balasan templat harness (tanpa memanggil LLM)
         summary = (message or "").strip()
@@ -679,6 +893,16 @@ class CompanionContractManager:
                     return False, f"Perintah PEMAIN #{matched['id']} sudah dibalas {dname}.", "rate_limited"
                 matched["replied_by"].add(role)
                 target_order_id = matched["id"]
+                npc_obj = self.get_npc_for_role(role)
+                if (
+                    self.multi_step_orders
+                    and matched["status_by_role"].get(role) == "OPEN"
+                    and (npc_obj is None or getattr(npc_obj, "status", "IDLE") != "EXECUTING")
+                ):
+                    matched["status_by_role"][role] = "DONE"
+                    for o in self._orders:
+                        if role in o["targets"] and o["status_by_role"].get(role) == "BLOCKED":
+                            o["status_by_role"][role] = "OPEN"
             else:
                 # Pesan antar-asisten / ALL dibatasi maks 2 pesan per order
                 active_o = next((o for o in reversed(self._orders) if role in o["targets"]), None)
@@ -804,6 +1028,7 @@ class CompanionContractManager:
                     "targets": list(o["targets"]),
                     "my_status": o["status_by_role"].get(role, "OPEN"),
                     "peer_status": o["status_by_role"].get(peer_role),
+                    "steps_done": int(o.get("steps_done_by_role", {}).get(role, 0)),
                     "claims": {k: v.get("holder") for k, v in o["claims"].items()},
                 }
                 for o in self._orders
@@ -837,10 +1062,19 @@ class CompanionContractManager:
                     "stock": int(shop.stock.get(k, 0)),
                     "type": v.get("type", "item"),
                 }
-        inv_items = dict(getattr(getattr(ws, "inventory", None), "items", {})) if ws else {}
+        inv_items: Dict[str, int] = {}
+        inv_obj = getattr(ws, "inventory", None) if ws else None
+        if inv_obj is not None:
+            if hasattr(inv_obj, "slots"):
+                for st in inv_obj.slots:
+                    if st is not None:
+                        inv_items[st.item_id] = inv_items.get(st.item_id, 0) + int(st.count)
+            elif hasattr(inv_obj, "items") and isinstance(inv_obj.items, dict):
+                inv_items = dict(inv_obj.items)
         farm_plots = getattr(getattr(ws, "farm", None), "plots", []) if ws else []
         mature_ids = [p.plot_id for p in farm_plots if getattr(p, "is_mature", False)]
         dry_ids = [p.plot_id for p in farm_plots if getattr(p, "crop_type", None) and not getattr(p, "is_watered", False) and not getattr(p, "is_mature", False)]
+        empty_ids = [p.plot_id for p in farm_plots if getattr(p, "crop_type", None) is None]
 
         filtered_msgs = [
             m for m in self.board.messages
@@ -860,10 +1094,18 @@ class CompanionContractManager:
             for m in filtered_msgs
         ]
 
+        cds = getattr(ws, "cooldowns", {}) or {} if ws else {}
+        cd_map = {"wood": "tree_wood", "rock": "rock_mining", "fish": "fishing", "egg": "chicken_egg", "milk": "cow_milk"}
+        ready_resources = [
+            rk for rk, ck in cd_map.items()
+            if float(cds.get(ck, 0.0) or 0.0) <= 0.0 and locks_map.get(f"gather:{rk}") is None
+        ]
+
         return {
             "seq": self.seq,
             "sim_time": sim_t,
             "mode": "companions",
+            "multi_step_orders": bool(self.multi_step_orders),
             "wake_request_id": int(self._wake_req_seq.get(role, 0)),
             "self": self_info,
             "peer": peer_info,
@@ -874,13 +1116,16 @@ class CompanionContractManager:
             "farm": {
                 "mature_plots": len(mature_ids),
                 "dry_plots": len(dry_ids),
+                "empty_plots": len(empty_ids),
                 "ready_plot_ids": mature_ids + dry_ids,
+                "empty_plot_ids": empty_ids,
             },
             "world": {
                 "coins": int(getattr(ws, "coins", 0)) if ws else 0,
                 "potion_count": int(inv_items.get("Potion Ekstra", 0)),
                 "inventory": inv_items,
                 "shop_catalog": shop_catalog,
+                "ready_resources": ready_resources,
             },
             "messages": recent_msgs,
         }

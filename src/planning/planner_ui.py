@@ -1464,7 +1464,7 @@ class UnifiedPlannerPanel:
         def _paint_foot(s: pygame.Surface, lr: pygame.Rect):
             pygame.draw.rect(s, theme.DARK_HEADER_BG, lr, border_radius=5)
             f_txt = (
-                "[1] Preset   [0] Reset   [Enter] Chat   [L] Log   [F12] Tutup"
+                "[1] Preset   [0] Reset   [Enter] Chat   [M] Mode   [L] Log   [F12] Tutup"
                 if is_comp_mode
                 else "[1] Mulai   [0] Reset   [Enter] Chat   [L] Log   [F12] Tutup"
             )
@@ -1504,6 +1504,7 @@ class UnifiedPlannerPanel:
             pot_cnt = int(ws_c.inventory.get_item_count("Potion Ekstra")) if (ws_c and hasattr(ws_c, "inventory")) else 0
             f_op = str(farmer.active_operator_queue[0].name).lstrip("!") if (farmer and farmer.active_operator_queue) else "otonom"
             m_op = str(miller.active_operator_queue[0].name).lstrip("!") if (miller and miller.active_operator_queue) else "otonom"
+            multi_mode = bool(getattr(contract, "multi_step_orders", False))
             c1_key = (
                 "comp",
                 c1_rect.size,
@@ -1513,6 +1514,7 @@ class UnifiedPlannerPanel:
                 pot_cnt,
                 f_op,
                 m_op,
+                multi_mode,
             )
 
             def _paint_card1_comp(s: pygame.Surface, lr: pygame.Rect):
@@ -1522,11 +1524,12 @@ class UnifiedPlannerPanel:
                     for st in o["status_by_role"].values()
                 )
                 st_lbl = "AKTIF" if has_run else "SIAP"
+                mode_lbl = "MULTI" if multi_mode else "1-SKILL"
                 st_col = theme.TEXT_GOLD_ON_DARK if has_run else theme.TEXT_MINT_ON_DARK
                 stripe = ink_navy if has_run else ink_green
                 self._draw_white_card(
                     s, lr, "1. ORDER & SUMBER DAYA",
-                    right_text=f"2 ASISTEN · {st_lbl}",
+                    right_text=f"2 ASISTEN · {st_lbl} · {mode_lbl}",
                     right_col=st_col,
                     stripe_col=stripe,
                 )

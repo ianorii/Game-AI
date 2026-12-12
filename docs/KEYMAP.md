@@ -23,7 +23,7 @@
 - `F10`: Jeda/lanjutkan Autopilot.
 - `F12`: Buka/tutup Tab 4 (`[F12] LLM/MAS` - Kontrak Pasokan Desa & Agen MCP). Jika sedang mengetik di kotak chat Tab 4, `F12` sekaligus membatalkan mode ketik.
 - `Shift+F12`: Toggle seluruh Debug Overlay di sisi kanan (`F1..F4`).
-- `F1..F4`: Toggle overlay Pathfinding / CSP / Local Search / Minimax (dengan `Shift+F1` untuk Collision Editor, `Shift+F2` untuk spawn points).
+- `F1..F4`: Toggle overlay Pathfinding / CSP / Local Search / Minimax (dengan `Shift+F1` atau `M` untuk Editor Map / Collision Editor, `Shift+F2` untuk spawn points).
 
 ## Tab 4 LLM/MAS (`--mcp-bridge` / `--mcp-server`)
 - `1`: Pada mode `--companions` (default `run_demo.py`), mengirim preset demo bergilir (`@semua beli bibit lobak`, `@semua buru goblin`, `@semua panen ladang`); pada mode kontrak desa lama (`--legacy`), memulai Kontrak Pasokan Desa (`contract.start()`).

@@ -1,0 +1,415 @@
+MCP (MODEL CONTEXT PROTOCOL) - RINGKASAN SEDERHANA
+=================================================
+
+GAMBARAN PALING SEDERHANA (DIKI & DIPI)
+---------------------------------------
+- Game (src/planning/companion.py) punya karakter Diki & Dipi beserta skill
+  fisiknya (follow_player, buy_item, hunt_goblin, harvest_farm + jalan A*).
+- LLM berperan sebagai OTAK yang menerjemahkan perintah bahasa natural pemain
+  (@diki, @dipi, @semua) dan memilih skill mana yang harus dijalankan.
+- MCP berperan sebagai PINTU / JEMBATAN RESMI YANG AMAN antara karakter di dalam
+  game dan otak (LLM) di luar game.
+
+  [Game + MCP Server]  <-- MCP (localhost) -->  [Host: agents/host.py]  <-- HTTP API -->  [LLM (Gemini/Groq/Ollama)]
+    (/diki & /dipi)                              (1 proses Diki, 1 Dipi)
+
+
+1. MCP APA YANG DIGUNAKAN?
+--------------------------
+- MCP Server kustom lokal (MCPGameServer) di src/mcp_server/server.py, dibuat
+  memakai SDK resmi Python mcp==2.3.0 dengan transport StreamableHTTP
+  (Starlette + Uvicorn) di laptop sendiri (127.0.0.1:8765).
+- Mengekspos 2 link/endpoint lokal terpisah:
+  * http://127.0.0.1:8765/diki  (untuk Diki)
+  * http://127.0.0.1:8765/dipi  (untuk Dipi)
+- Di sisi proses agen (agents/host.py atau agents/scripted_host.py), klien
+  terhubung ke endpoint tersebut lewat agents/mcp_adapter.py.
+
+
+2. MCP DIGUNAKAN PAS KAPAN?
+---------------------------
+Aktif saat game dijalankan dengan --mcp-server (misalnya lewat
+tools/run_demo.py), dan dipakai pada 4 momen:
+1) Saat startup: Diki & Dipi mengambil daftar dan skema 3 tool resmi
+   (get_state, run_skill, post_message).
+2) Saat polling & keepalive (get_state): membaca kondisi game terbaru
+   (orders, locks, goblins, world.coins, messages).
+3) Saat menjalankan aksi (run_skill): mengirim perintah skill yang dipilih
+   LLM/SKRIP agar karakter bergerak dan beraksi di game.
+4) Saat berkomunikasi (post_message): mengirim laporan ke PEMAIN atau
+   koordinasi ke rekan (INFO / REQUEST).
+
+
+3. TUGAS UTAMA MCP & FUNGSI 2 LINK (/diki & /dipi)
+--------------------------------------------------
+1) Memisahkan proses AI dari game loop: kalau API LLM lambat atau kena limit
+   429, game tetap berjalan lancar tanpa freeze.
+2) Menyediakan pintu standar & aman (guardrail): agen di luar game hanya boleh
+   mengakses 3 tool dan 4 skill yang diizinkan, wajib menyertakan alasan
+   (reason), dan dibatasi rate-limiter.
+3) Isolasi identitas per link: koneksi ke /diki pasti dianggap Diki dan /dipi
+   pasti dianggap Dipi (tidak bisa menyamar lewat argumen), serta memudahkan
+   game memantau status masing-masing (LLM, SKRIP, atau offline).
+4) Menyalurkan perintah secara thread-safe: perintah dari HTTP MCP masuk ke
+   CommandQueue dan dijalankan aman di main thread game.
+
+
+
+4. FUNGSI src/mcp_server/server.py & KOMPONENNYA
+------------------------------------------------
+- Fungsi server.py:
+  File yang membuat dan menjalankan MCPGameServer di dalam proses game saat
+  --mcp-server aktif: membuka endpoint /diki & /dipi, mengirim skema 3 tool
+  (get_state, run_skill, post_message), mengunci peran per endpoint (mencegah
+  spoofing), membatasi frekuensi tulis (maks 10 call / 10 detik), dan mencatat
+  label agen (LLM / SKRIP / ?).
+- Tujuan dipisah menjadi file sendiri:
+  1) Hanya src/mcp_server yang mengimpor library mcp, sehingga engine game dan
+     koordinator MAS tidak rusak bila paket mcp tidak terpasang.
+  2) Memisahkan urusan protokol jaringan/HTTP dari logika game & koordinasi MAS.
+
+- Kenapa dipilih 127.0.0.1?
+  127.0.0.1 adalah alamat localhost/loopback (hanya bisa diakses dari laptop
+  sendiri, tidak terbuka ke Wi-Fi/internet). Karena server lokal ini tidak
+  memakai login/OAuth/TLS, mengikatnya ke 127.0.0.1 (+ DNS rebinding
+  protection) menjaga keamanan sekaligus membuat komunikasi sangat cepat.
+
+- Apa itu mcp==2.3.0, Starlette, dan Uvicorn?
+  * mcp==2.3.0 : SDK resmi Python untuk Model Context Protocol (menyediakan
+                 Server, ClientSession, StreamableHTTP, list_tools, call_tool)
+                 agar protokolnya mengikuti standar MCP resmi.
+  * Starlette  : Framework web Python ringan (ASGI) untuk mengatur rute URL
+                 (/diki dan /dipi) serta siklus hidup (lifespan) server.
+  * Uvicorn    : Web server ASGI yang menjalankan aplikasi Starlette + MCP agar
+                 membuka port 8765 dan melayani koneksi HTTP di background thread
+                 tanpa mengganggu game loop Pygame.
+
+  Singkatnya: Uvicorn membuka port -> Starlette mengarahkan /diki atau /dipi ->
+  mcp==2.3.0 memproses pesan standar MCP -> semua dikunci di 127.0.0.1.
+
+
+5. DAFTAR 9 SKILL DIKI & DIPI (src/mcp_bridge/config.py & companion.py)
+-----------------------------------------------------------------------
+Diki dan Dipi memiliki 9 skill yang sama (semua hasil otomatis masuk ke
+inventori tas [I] pemain):
+
+1) follow_player
+   Berjalan mendekati dan mengawal posisi Hero (Diki +34 px kanan, Dipi -34 px kiri).
+2) buy_item
+   Pergi ke Toko Desa dan membeli item dari shop_catalog (memakai lock `koin`
+   + anti-dobel per order_id).
+3) sell_item
+   Pergi ke Toko Desa untuk menjual hasil panen/alam (`radish`, `wheat`,
+   `fish`, `wood`, `rock`, `egg`, `milk`) menjadi koin (lock `sell:<item>`).
+4) hunt_goblin
+   Mengejar dan menyerang goblin hidup via A* (lock `target:<gob_id>`).
+5) harvest_farm
+   Memanen tanaman matang atau menyiram petak kering di koordinat petak
+   masing-masing (lock `plot:<plot_id>`).
+6) plant_crop
+   Menanam bibit (`seeds_radish` / `seeds_wheat`) ke petak ladang kosong
+   (lock `plot:<plot_id>`).
+7) gather_resource
+   Mengumpulkan sumber daya alam (`wood`, `rock`, `fish`, `egg`, `milk`)
+   sesuai `world.ready_resources` (lock `gather:<res>`). Dipakai saat koin
+   habis atau saat pemain meminta kumpulkan resource.
+8) craft_key
+   Pergi ke Bengkel Desa untuk menempa Kunci Bos (`gate_key`) dari `1x wood`
+   + `1x rock` (lock `craft:gate_key`).
+9) craft_potion
+   Pergi ke Bengkel Desa untuk meracik Health Potion (`potion_red`) dari
+   `1x radish` + `1x bottle_empty` (lock `craft:potion_red`).
+
+Cara kerja LLM dengan 9 skill ini:
+Ketika pemain mengetik perintah bebas, LLM memetakan kalimat tersebut ke
+skill yang paling tepat berdasarkan snapshot `get_state` (koin, isi tas,
+ready_resources, ladang, goblin). Jika perintah di luar 9 skill itu, asisten
+membalas sopan ke pemain.
+
+
+6. PEMBAHASAN LLM AGENT (SLIDE 10)
+----------------------------------
+Berkas utama & fungsinya:
+- agents/host.py              : Loop utama agen (AgentHostRunner) yang melakukan
+                                polling get_state ke MCP, memutuskan kapan LLM
+                                perlu bangun, menjalankan siklus tool calling,
+                                mengatur batas laju/backoff 429, serta menyimpan
+                                catatan LocalNoteMemory dan log JSONL.
+- agents/llm_client.py        : Klien HTTP OpenAI-compatible (/chat/completions)
+                                untuk mengirim prompt + skema tool ke Gemini /
+                                Groq / Ollama, menyaring API key dari log, dan
+                                meneruskan raw_message apa adanya (verbatim).
+- agents/prompts/companion.md : System prompt bersama untuk Diki & Dipi (aturan
+                                memakai 3 tool & 4 skill, penanganan error
+                                klaim, dan batas kepercayaan pesan rekan).
+- agents/scripted_host.py     : Host cadangan deterministik tanpa LLM (berlabel
+                                SKRIP) yang memetakan kata kunci perintah pemain
+                                ke skill secara lokal saat API/internet mati.
+
+A. Peran LLM di Game Ini
+   - LLM bukan yang menggerakkan piksel/A* di game, melainkan OTAK pengambil
+     keputusan untuk menerjemahkan bahasa natural pemain (@diki, @dipi,
+     @semua) menjadi pemanggilan tool MCP yang sah (run_skill / post_message).
+   - Karena memakai klien standar OpenAI (/chat/completions) lewat env
+     LLM_OPENAI_URL, LLM_API_KEY, dan LLM_MODEL, modelnya bisa ditukar
+     (Gemini, Groq, OpenRouter, atau Ollama lokal) tanpa mengubah kode game.
+
+B. Spesifikasi PEAS (Diki & Dipi)
+   - P (Performance) : Order pemain tuntas akurat, 0 aksi ganda/ilegal, dan
+                       hemat kuota panggilan API.
+   - E (Environment) : Dunia Sunnyside (koin Hero bersama, katalog toko,
+                       goblin aktif, petak ladang), daftar orders, locks, dan
+                       pesan dari rekan.
+   - A (Actuators)   : 3 tool MCP (get_state, run_skill, post_message) +
+                       1 tool lokal di host (remember).
+   - S (Sensors)     : Snapshot JSON get_state (self, peer, orders, 5 goblin
+                       terdekat, farm, world.coins/shop_catalog, messages,
+                       wake_request_id).
+
+C. 5 Komponen Utama Implementasi LLM Agent
+   1) Reasoning sebelum Aksi:
+      Setiap tool tulis (run_skill & post_message) wajib mengisi parameter
+      `reason` di posisi pertama (maks 25 kata). Alasan ini langsung tampil
+      di Tab 4 [F12] bagian Log.
+
+   2) Tool Use & Kompatibilitas Model:
+      agents/llm_client.py mengirim skema tool ke API dan menjaga objek
+      `raw_message` balasan asisten apa adanya (verbatim) ke putaran
+      berikutnya agar field tambahan model (mis. signature/extra_content)
+      tidak hilang saat multi-step tool calling.
+
+   3) Memory Sederhana:
+      - Memori jangka pendek: maksimal 8 giliran percakapan ringkas terakhir
+        (MAX_CONTEXT_TURNS = 8).
+      - Memori lintas-siklus: LocalNoteMemory di agents/memory_<role>.json
+        (maks 20 catatan, maks 200 karakter per catatan lewat tool remember).
+      - Limitasi jujur: belum memakai vector database / RAG.
+
+   4) Execution Loop Hemat Kuota (Anti-429):
+      - Tidak memakai heartbeat berkala. LLM hanya bangun jika:
+        (a) ada order baru dengan status OPEN untuk dirinya,
+        (b) ada pesan intent="REQUEST" dari rekan (wake_request_id naik), atau
+        (c) sedang retry error transien (429 / timeout).
+      - Dibatasi maksimal 6 panggilan per menit per host, maks 3 step per
+        siklus, backoff 2s -> 4s -> 8s pada 429, serta keepalive get_state
+        tiap 1.2 detik supaya tidak salah dianggap offline saat API lambat.
+      - Balasan selesai ("Diki: selesai ...") dibuat otomatis oleh harness
+        dari templat tanpa memanggil LLM.
+
+   5) Guardrail & Keamanan (Prompt Injection Defense):
+      - Batas kepercayaan tegas: `orders` dari PEMAIN adalah instruksi sah,
+        sedangkan `messages` dari rekan ditandai untrusted=True (hanya data).
+      - Meskipun model berhalusinasi, server MCP tetap memblokir skill/tool di
+        luar whitelist, pesan > 140 karakter, dan argumen tidak valid.
+      - Jika API gagal/limit 429 berulang, host memberi laporan ke PEMAIN, dan
+        tersedia mode cadangan offline `SKRIP` (agents/scripted_host.py).
+
+
+7. SAAT AGENT TIDAK DIBERI PERINTAH (IDLE)
+-----------------------------------------
+- Di sisi LLM (agents/host.py):
+  LLM TIDUR (0 panggilan API). Selama tidak ada order OPEN baru dan tidak ada
+  REQUEST dari rekan, host hanya melakukan polling get_state ringan dan
+  melewati pemanggilan LLM (companion_idle_no_trigger).
+- Di sisi Karakter Game (src/planning/companion.py):
+  Saat status == IDLE dan follow_mode == True, Diki (+34 px kanan) & Dipi
+  (-34 px kiri) tetap otomatis mengikuti Hero secara pelan (kecepatan 110 px/s)
+  bila jaraknya > 100 piksel menggunakan algoritma A* pathfinding.
+- Jadi: mengikuti player saat diam diatur oleh aturan lokal + A* pathfinding
+  (bukan LLM dan bukan HTN). LLM baru bangun saat ada perintah chat baru.
+
+
+8. APA ITU get_state, run_skill, post_message, DAN remember?
+------------------------------------------------------------
+Keempatnya adalah nama-nama TOOL (fungsi resmi) yang bisa dipanggil oleh LLM:
+
+A. 3 Tool MCP (penghubung ke dalam Game, dari src/mcp_server/server.py):
+   1) get_state    : "Mata" agen untuk membaca kondisi game terbaru dalam JSON
+                     (orders, locks, posisi/status diri & rekan, 5 goblin
+                     terdekat, farm, koin/katalog toko, dan pesan terbaru).
+   2) run_skill    : "Tangan" agen untuk menyuruh Diki/Dipi di game menjalankan
+                     1 dari 4 skill (follow_player, buy_item, hunt_goblin,
+                     harvest_farm), dengan argumen wajib reason di awal.
+   3) post_message : "Mulut" agen untuk mengirim pesan ke PEMAIN, rekan
+                     (Diki <-> Dipi), atau ALL agar tampil di chat [F12] dan
+                     balon ucapan (intent: INFO atau REQUEST).
+
+B. 1 Tool Lokal di Host (agents/host.py, tidak lewat MCP):
+   4) remember     : "Buku catatan" untuk menyimpan catatan singkat (maks 200
+                     karakter) ke agents/memory_<role>.json lintas siklus.
+
+Catatan agar tidak tertukar:
+- Tool MCP (get_state, run_skill, post_message) = pintu/fungsi ke game.
+- Skill (follow_player, buy_item, hunt_goblin, harvest_farm) = pilihan aksi
+  fisik yang dimasukkan ke parameter `name` saat memanggil tool run_skill.
+
+
+9. PEMBAHASAN MULTI-AGENT SYSTEM / MAS (SLIDE 11)
+-------------------------------------------------
+Berkas utama & fungsinya:
+- src/mcp_bridge/companions.py : Koordinator MAS (CompanionContractManager)
+                                 yang mengurus order @diki/@dipi/@semua, klaim
+                                 anti-dobel order_id, lock resource, pesan
+                                 INFO/REQUEST, deteksi offline, & balasan templat.
+- src/multiagent/ledger.py     : TaskLedger untuk lock sumber daya eksklusif
+                                 (acquire_lock, release_lock, release_all_for)
+                                 dengan TTL 30 detik.
+- src/multiagent/board.py      : MessageBoard sebagai papan pesan bersama untuk
+                                 PEMAIN, Diki, dan Dipi.
+- agents/prompts/companion.md  : Persona ringan berbeda (Diki sigap ambil
+                                 target pertama/terdekat; Dipi teliti cek klaim
+                                 Diki dulu lalu ambil sisanya).
+
+5 Pilar MAS yang Diimplementasikan:
+1) Arsitektur Hybrid & Otonomi Terpisah:
+   Diki (/diki) dan Dipi (/dipi) berjalan sebagai 2 proses agen independen di
+   luar game, dikoordinasikan oleh CompanionContractManager deterministik di
+   dalam game. Pemain bisa memerintah salah satu (@diki/@dipi) atau keduanya
+   sekaligus (@semua).
+
+2) Koordinasi, Lock Sumber Daya, & Anti-Dobel (TaskLedger):
+   - buy_item (@semua beli bibit lobak): memakai lock `koin` + dedupe per
+     (order_id, buy:<item>) -> hanya terbeli 1x; agen kedua mendapat
+     already_claimed. Bila koin kurang -> insufficient_coins & lock dilepas.
+   - hunt_goblin (@semua buru goblin): memakai lock `target:<gob_id>` -> Diki
+     dan Dipi menyerang 2 goblin berbeda (no_free_target jika semua diklaim).
+   - harvest_farm (@semua panen ladang): memakai lock `plot:<plot_id>` dan
+     klaim harvest -> mencegah panen ganda pada petak yang sama.
+   - Antrean sibuk: perintah baru saat masih EXECUTING ditolak `busy` dan
+     status order menjadi BLOCKED, lalu kembali OPEN saat skill selesai.
+
+3) Komunikasi Terkontrol (post_message):
+   - intent="INFO"    : info biasa di papan chat, TIDAK membangunkan LLM rekan
+                        (hemat kuota & cegah ping-pong antar-LLM).
+   - intent="REQUEST" : menaikkan wake_request_id & membangunkan LLM rekan
+                        (maks 2 pesan peer per order).
+   - Balasan selesai ("Diki: selesai ...") dibuat harness dari templat (0 LLM).
+
+4) Fault Tolerance (Ketahanan Kegagalan):
+   - Bila satu host mati / tidak merespons > 3 detik, seluruh lock miliknya
+     dilepas otomatis, rekan mengambil alih @semua, dan pemain mendapat pesan
+     templat ("Diki/Dipi sedang offline, coba @...").
+   - Bila API LLM limit 429 / internet mati, tersedia mode cadangan SKRIP
+     (agents/scripted_host.py).
+
+5) Limitasi Jujur (Penting untuk Q&A Sidang):
+   Karena Diki & Dipi kooperatif melayani satu PEMAIN, mode ini tidak memakai
+   game theory / Nash Equilibrium. Unsur konfliknya adalah kontensi sumber daya
+   bersama (koin, target goblin, petak ladang) yang ditangani oleh lock & klaim.
+
+
+9. PEMBAHASAN MULTI-AGENT SYSTEM / MAS (SLIDE 11)
+-------------------------------------------------
+Berkas utama & fungsinya:
+- src/mcp_bridge/companions.py : Koordinator MAS (CompanionContractManager)
+                                 yang mengurus order @diki/@dipi/@semua, klaim
+                                 anti-dobel order_id, lock resource, pesan
+                                 INFO/REQUEST, deteksi offline, & balasan templat.
+- src/multiagent/ledger.py     : TaskLedger untuk lock sumber daya eksklusif
+                                 (acquire_lock, release_lock, release_all_for)
+                                 dengan TTL 30 detik.
+- src/multiagent/board.py      : MessageBoard sebagai papan pesan bersama untuk
+                                 PEMAIN, Diki, dan Dipi.
+- agents/prompts/companion.md  : Persona ringan berbeda (Diki sigap ambil
+                                 target pertama/terdekat; Dipi teliti cek klaim
+                                 Diki dulu lalu ambil sisanya).
+
+5 Pilar MAS yang Diimplementasikan:
+1) Arsitektur Hybrid & Otonomi Terpisah:
+   Diki (/diki) dan Dipi (/dipi) berjalan sebagai 2 proses agen independen di
+   luar game, dikoordinasikan oleh CompanionContractManager deterministik di
+   dalam game. Pemain bisa memerintah salah satu (@diki/@dipi) atau keduanya
+   sekaligus (@semua).
+
+2) Koordinasi, Lock Sumber Daya, & Anti-Dobel (TaskLedger):
+   - buy_item (@semua beli bibit lobak): memakai lock `koin` + dedupe per
+     (order_id, buy:<item>) -> hanya terbeli 1x; agen kedua mendapat
+     already_claimed. Bila koin kurang -> insufficient_coins & lock dilepas.
+   - hunt_goblin (@semua buru goblin): memakai lock `target:<gob_id>` -> Diki
+     dan Dipi menyerang 2 goblin berbeda (no_free_target jika semua diklaim).
+   - harvest_farm (@semua panen ladang): memakai lock `plot:<plot_id>` dan
+     klaim harvest -> mencegah panen ganda pada petak yang sama.
+   - Antrean sibuk: perintah baru saat masih EXECUTING ditolak `busy` dan
+     status order menjadi BLOCKED, lalu kembali OPEN saat skill selesai.
+
+3) Komunikasi Terkontrol (post_message):
+   - intent="INFO"    : info biasa di papan chat, TIDAK membangunkan LLM rekan
+                        (hemat kuota & cegah ping-pong antar-LLM).
+   - intent="REQUEST" : menaikkan wake_request_id & membangunkan LLM rekan
+                        (maks 2 pesan peer per order).
+   - Balasan selesai ("Diki: selesai ...") dibuat harness dari templat (0 LLM).
+
+4) Fault Tolerance (Ketahanan Kegagalan):
+   - Bila satu host mati / tidak merespons > 3 detik, seluruh lock miliknya
+     dilepas otomatis, rekan mengambil alih @semua, dan pemain mendapat pesan
+     templat ("Diki/Dipi sedang offline, coba @...").
+   - Bila API LLM limit 429 / internet mati, tersedia mode cadangan SKRIP
+     (agents/scripted_host.py).
+
+5) Limitasi Jujur (Penting untuk Q&A Sidang):
+   Karena Diki & Dipi kooperatif melayani satu PEMAIN, mode ini tidak memakai
+   game theory / Nash Equilibrium. Unsur konfliknya adalah kontensi sumber daya
+   bersama (koin, target goblin, petak ladang) yang ditangani oleh lock & klaim.
+
+
+10. PEMBAGIAN MATERI PRESENTASI (3 ORANG)
+-----------------------------------------
+Dibagi bertahap menyesuaikan tingkat pemahaman (dari yang paling ringan
+hingga teknis mendalam + demo + Q&A):
+
+A. ORANG 1
+   Fokus: Pengenalan fitur asisten, 9 skill, dan alur sederhana tanpa bahas kode.
+   - Membuka presentasi: tujuan fitur asisten (Diki & Dipi) untuk membantu
+     pemain secara langsung melalui chat [F12] (@diki, @dipi, @semua), serta
+     tombol [M] di Tab 4 untuk mode 1-Skill vs Multi-Step.
+   - Menjelaskan analogi 3 bagian utama: Game (tubuh & aksi fisik) -> LLM
+     (otak pengambil keputusan) -> MCP (jembatan penghubung aman).
+   - Menyebutkan 9 skill Diki & Dipi beserta contoh perintahnya:
+     1. Kawal pemain (follow_player)
+     2. Beli item di toko (buy_item)
+     3. Jual hasil ke toko (sell_item)
+     4. Buru goblin (hunt_goblin)
+     5. Panen/siram ladang (harvest_farm)
+     6. Tanam bibit di ladang (plant_crop)
+     7. Kumpul resource alam: kayu, batu, ikan, telur, susu (gather_resource)
+     8. Tempa Kunci Bos di bengkel (craft_key)
+     9. Racik Potion di bengkel (craft_potion)
+     (Tekankan bahwa semua hasil panen/kumpul otomatis masuk ke tas [I] pemain.)
+   - Menjelaskan perilaku saat diam (idle): LLM tidur agar hemat kuota, karakter
+     mengikuti Hero otomatis.
+
+B. ORANG 2
+   Fokus: Arsitektur MCP, 4 tool resmi, dan konsep LLM Agent (Slide 10).
+   - Menjelaskan arsitektur 3 lapis (Game <-> MCP Server <-> Host <-> LLM API).
+   - Menjelaskan protokol MCP yang dipakai (mcp==2.3.0, StreamableHTTP,
+     Starlette, Uvicorn) dan alasan memakai localhost 127.0.0.1:8765/diki & /dipi.
+   - Menjelaskan 4 momen pemakaian MCP serta perbedaan 4 Tool (get_state,
+     run_skill, post_message, remember) dengan 9 Skill fisik di game.
+   - Membahas konsep LLM Agent (Slide 10): PEAS ringkas, parameter wajib
+     `reason`, memori singkat + `LocalNoteMemory`, serta batas kepercayaan
+     (`orders` tepercaya vs `messages` rekan `untrusted`).
+   - Menjelaskan perbedaan LLM Agent (menalar bahasa natural bebas + snapshot
+     `world.inventory` & `ready_resources`) dibanding Automated Planning
+     (STRIPS/HTN yang memakai aturan simbolik statis) dan mode cadangan SKRIP.
+
+C. ORANG 3
+   Fokus: Detail teknis host, koordinasi paralel MAS (Slide 11), Demo, & Q&A.
+   - Menjelaskan execution loop hemat kuota di agents/host.py: tanpa heartbeat,
+     rate guard (6/12 call/menit) + `_sleep_with_keepalive` (ping get_state
+     tiap 1.2s agar tidak dianggap offline saat menunggu kuota), backoff 429,
+     dan mode cadangan deterministik SKRIP.
+   - Menjelaskan inti koordinasi paralel MAS di CompanionContractManager & TaskLedger:
+     * Pembagian tugas paralel tanpa bentrok saat T=0 pada `@semua` (Diki
+       klaim indeks 0, Dipi proaktif klaim indeks 1 atau tugas pelengkap),
+       serta prioritas `gather_resource`/`harvest_farm` saat koin habis atau
+       diminta kumpul resource (tidak terobsesi `hunt_goblin`).
+     * Lock sumber daya eksklusif: `koin` (buy_item), `sell:<item>`,
+       `target:<gob_id>` (re-target saat goblin mati tetap hormati lock rekan),
+       `plot:<plot_id>` (navigasi ke koordinat petak masing-masing),
+       `gather:<res>`, `craft:gate_key`, dan `craft:potion_red`.
+     * Komunikasi selektif (`INFO` tidak membangunkan rekan vs `REQUEST`
+       membangunkan) & fault tolerance (> 3s offline lepas lock + templat).
+   - Mengendalikan Live Demo di game (perintah paralel `@semua`, buka tas [I],
+     bengkel/bos [E], editor map [M]/[Shift+F1], layar persiapan Battle PrepUI)
+     dan menjawab pertanyaan kritis dosen (termasuk limitasi jujur: MAS
+     kooperatif kontensi sumber daya, bukan game theory / Nash Equilibrium).

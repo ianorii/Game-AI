@@ -1273,9 +1273,12 @@ class Game:
 
         # Collision Editor: Ambil alih event saat mode EDIT aktif (mencegah bentrok aksi game)
         if hasattr(self, "collision_editor") and self.collision_editor.mode == config.EDITOR_MODE_EDIT:
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_F1 and (event.mod & pygame.KMOD_SHIFT):
+            if event.type == pygame.KEYDOWN and (
+                (event.key == pygame.K_F1 and (event.mod & pygame.KMOD_SHIFT))
+                or (event.key == pygame.K_m and not (event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT)))
+            ):
                 new_mode = self.collision_editor.toggle_mode((self.cam_x, self.cam_y))
-                self.log(f"[Shift+F1] Mode Collision Editor: {new_mode}", config.CYAN)
+                self.log(f"[Editor Map] Mode Collision Editor: {new_mode}", config.CYAN)
                 if new_mode == config.EDITOR_MODE_OFF:
                     self.recompute_hero_path()
                 return
@@ -1476,6 +1479,17 @@ class Game:
                 return
             if key == pygame.K_l:
                 self.unified_panel.toggle_tab4_view_mode()
+                return
+            if key == pygame.K_m:
+                import time as _t
+                c = getattr(self, "contract", None)
+                if c is not None and hasattr(c, "toggle_multi_step_orders"):
+                    multi = c.toggle_multi_step_orders()
+                    lbl = "MULTI-STEP (tanpa batas)" if multi else "1-SKILL (hemat kuota)"
+                    self._tab4_chat_feedback = f"Mode: {lbl}"
+                    self._tab4_chat_feedback_ok = True
+                    self._tab4_chat_feedback_until = _t.monotonic() + 3.0
+                    self.log(f"[MAS] Mode order diganti ke: {lbl}", config.CYAN)
                 return
             if key in (pygame.K_RETURN, pygame.K_KP_ENTER) and self._can_enter_tab4_chat():
                 self._set_text_input_active(True)
@@ -1733,6 +1747,12 @@ class Game:
                      f"(energi {config.ITEM_ENERGY[self.selected_kind]})",
                      config.CYAN)
             self.refresh_csp()
+        elif key == pygame.K_m and not (mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT)):
+            if hasattr(self, "collision_editor") and self.collision_editor:
+                new_mode = self.collision_editor.toggle_mode((self.cam_x, self.cam_y))
+                self.log(f"[M] Mode Editor Map: {new_mode}", config.CYAN)
+                if new_mode == config.EDITOR_MODE_OFF:
+                    self.recompute_hero_path()
         elif key == pygame.K_o:
             self.start_sa()
 

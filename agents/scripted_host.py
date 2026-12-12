@@ -189,6 +189,14 @@ async def _run_scripted_assistant_session(
                             args["count"] = parsed.get("count", 1)
                         if parsed.get("target"):
                             args["target"] = parsed["target"]
+                        if parsed.get("target_id"):
+                            args["target_id"] = parsed["target_id"]
+                        if parsed.get("plot_id") is not None:
+                            args["plot_id"] = parsed["plot_id"]
+                        if parsed.get("resource"):
+                            args["resource"] = parsed["resource"]
+                        if parsed.get("crop"):
+                            args["crop"] = parsed["crop"]
                         s_res = await _timed_call(session, "run_skill", args)
                         tool_events.append({"tool": "run_skill", "res": s_res})
                         if s_res.get("ok"):
@@ -223,13 +231,73 @@ async def _run_scripted_assistant_session(
     }
 
 
-def _parse_companion_order_text(text: str, catalog_keys: List[str]) -> Dict[str, Any]:
+def _parse_companion_order_text(
+    text: str,
+    catalog_keys: List[str],
+    role: str = "diki",
+    snap: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     low = text.lower()
+    if any(k in low for k in ("resource", "persiapan", "bos", "kumpul", "semua tugas")) and "goblin" not in low:
+        snap_d = snap or {}
+        ready_plots = list((snap_d.get("farm") or {}).get("ready_plot_ids") or ())
+        ready_res = list((snap_d.get("world") or {}).get("ready_resources") or ())
+        if role == "diki":
+            if ready_res:
+                return {"skill": "gather_resource", "resource": ready_res[0]}
+            if ready_plots:
+                return {"skill": "harvest_farm", "plot_id": ready_plots[0]}
+            return {"skill": "gather_resource", "resource": "wood"}
+        if role == "dipi":
+            if len(ready_res) >= 2:
+                return {"skill": "gather_resource", "resource": ready_res[1]}
+            if ready_plots:
+                return {"skill": "harvest_farm", "plot_id": ready_plots[0]}
+            if ready_res:
+                return {"skill": "gather_resource", "resource": ready_res[0]}
+            coins = int((snap_d.get("world") or {}).get("coins", 0) or 0)
+            if coins >= 22:
+                return {"skill": "buy_item", "item_id": "Potion Ekstra", "count": 1}
+            return {"skill": "gather_resource", "resource": "rock"}
     if any(k in low for k in ("goblin", "lawan", "serang", "musuh", "basmi", "hunt", "buru")):
         tgt = "elite" if "elit" in low else "nearest"
-        return {"skill": "hunt_goblin", "target": tgt}
+        out: Dict[str, Any] = {"skill": "hunt_goblin", "target": tgt}
+        if role == "dipi" and tgt != "elite" and snap:
+            free_gobs = [g for g in (snap.get("goblins") or ()) if not g.get("claimed_by")]
+            if len(free_gobs) >= 2:
+                out["target_id"] = free_gobs[1]["id"]
+        return out
     if any(k in low for k in ("panen", "ladang", "siram", "kebun")):
-        return {"skill": "harvest_farm"}
+        out = {"skill": "harvest_farm"}
+        if role == "dipi" and snap:
+            ready_plots = list((snap.get("farm") or {}).get("ready_plot_ids") or ())
+            if len(ready_plots) >= 2:
+                out["plot_id"] = ready_plots[1]
+        return out
+    if any(k in low for k in ("kunci", "tempa", "bengkel", "craft")):
+        if "potion" in low or "ramuan" in low or "obat" in low:
+            return {"skill": "craft_potion"}
+        return {"skill": "craft_key"}
+    if any(k in low for k in ("racik", "ramuan")):
+        return {"skill": "craft_potion"}
+    if any(k in low for k in ("tanam", "plant")) or ("bibit" in low and "beli" not in low and "buy" not in low):
+        crop = "wheat" if ("gandum" in low or "wheat" in low) else "radish"
+        return {"skill": "plant_crop", "crop": crop}
+    if any(k in low for k in ("jual", "sell")):
+        for kw, cid in (("ikan", "fish"), ("kayu", "wood"), ("batu", "rock"), ("lobak", "radish"), ("gandum", "wheat"), ("telur", "egg"), ("susu", "milk")):
+            if kw in low or cid in low:
+                return {"skill": "sell_item", "item_id": cid, "count": 1}
+        return {"skill": "sell_item", "item_id": "fish", "count": 1}
+    if any(k in low for k in ("pancing", "mancing", "ikan", "fish")):
+        return {"skill": "gather_resource", "resource": "fish"}
+    if any(k in low for k in ("tebang", "pohon", "kayu", "wood", "chop")):
+        return {"skill": "gather_resource", "resource": "wood"}
+    if any(k in low for k in ("tambang", "batu", "rock", "mine")):
+        return {"skill": "gather_resource", "resource": "rock"}
+    if any(k in low for k in ("telur", "ayam", "egg")):
+        return {"skill": "gather_resource", "resource": "egg"}
+    if any(k in low for k in ("susu", "sapi", "milk")):
+        return {"skill": "gather_resource", "resource": "milk"}
     if any(k in low for k in ("ikut", "kawal", "follow", "sini", "dampingi")):
         return {"skill": "follow_player"}
     if any(k in low for k in ("beli", "buy", "toko")):
@@ -305,7 +373,7 @@ async def _run_scripted_companion_pair_session(
                         oid = int(o.get("id", 0))
                         if o.get("my_status") != "OPEN" or oid in handled_orders:
                             continue
-                        parsed = _parse_companion_order_text(str(o.get("text", "")), catalog_keys)
+                        parsed = _parse_companion_order_text(str(o.get("text", "")), catalog_keys, role=role, snap=snap)
                         if parsed["skill"] == "unknown":
                             handled_orders.add(oid)
                             r_res = await _timed_call(
@@ -332,6 +400,14 @@ async def _run_scripted_companion_pair_session(
                             args["qty"] = parsed.get("count", 1)
                         if parsed.get("target"):
                             args["target"] = parsed["target"]
+                        if parsed.get("target_id"):
+                            args["target_id"] = parsed["target_id"]
+                        if parsed.get("plot_id") is not None:
+                            args["plot_id"] = parsed["plot_id"]
+                        if parsed.get("resource"):
+                            args["resource"] = parsed["resource"]
+                        if parsed.get("crop"):
+                            args["crop"] = parsed["crop"]
 
                         s_res = await _timed_call(session, "run_skill", args)
                         tool_events.append({"tool": "run_skill", "res": s_res})

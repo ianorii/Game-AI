@@ -22,6 +22,7 @@ BRIDGE_CONFIG: Dict[str, Any] = {
     "PLAYER_CHAT_MAX_UNREAD": 3,  # maks pesan belum dibaca per agen target
     "MAX_PEER_MSGS_PER_ORDER": 2, # maks pesan antar-asisten per order
     "OFFLINE_REPLY_DELAY": 3.0,   # wall-s: jeda sebelum balasan templat offline muncul
+    "LIVENESS_TIMEOUT_SEC": 10.0, # wall-s: batas toleransi ping get_state sebelum host dianggap mati
 }
 
 COMPANION_ROLES: Tuple[str, ...] = ("diki", "dipi")
@@ -49,8 +50,8 @@ ROLE_SKILLS: Dict[str, Tuple[str, ...]] = {
     "miller": ("mill_cycle",),
     "shopkeeper": (),
     "assistant": ("follow_player", "buy_item", "hunt_goblin", "harvest_farm"),
-    "diki": ("follow_player", "buy_item", "hunt_goblin", "harvest_farm"),
-    "dipi": ("follow_player", "buy_item", "hunt_goblin", "harvest_farm"),
+    "diki": ("follow_player", "buy_item", "sell_item", "hunt_goblin", "harvest_farm", "plant_crop", "gather_resource", "craft_key", "craft_potion"),
+    "dipi": ("follow_player", "buy_item", "sell_item", "hunt_goblin", "harvest_farm", "plant_crop", "gather_resource", "craft_key", "craft_potion"),
 }
 
 VALID_STANCES: FrozenSet[str] = frozenset({"JAGA", "BANTING"})

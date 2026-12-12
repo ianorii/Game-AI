@@ -91,7 +91,7 @@ def build_role_tool_schemas(role: str) -> List[Dict[str, Any]]:
             {
                 "name": "run_skill",
                 "description": (
-                    "Jalankan salah satu dari 4 skill asisten (follow_player, buy_item, hunt_goblin, harvest_farm). "
+                    "Jalankan salah satu dari 9 skill asisten (follow_player, buy_item, sell_item, hunt_goblin, harvest_farm, plant_crop, gather_resource, craft_key, craft_potion). "
                     "Server memakai lock & klaim per order_id untuk mencegah aksi ganda."
                 ),
                 "inputSchema": {
@@ -138,6 +138,16 @@ def build_role_tool_schemas(role: str) -> List[Dict[str, Any]]:
                         "plot_id": {
                             "type": "integer",
                             "description": "Opsional ID petak ladang untuk harvest_farm.",
+                        },
+                        "resource": {
+                            "type": "string",
+                            "enum": ["auto", "wood", "rock", "fish", "egg", "milk"],
+                            "description": "Untuk gather_resource: jenis sumber daya (kayu/batu/ikan/telur/susu, atau auto).",
+                        },
+                        "crop": {
+                            "type": "string",
+                            "enum": ["auto", "radish", "wheat"],
+                            "description": "Untuk plant_crop: jenis tanaman yang ditanam (radish/wheat/auto).",
                         },
                         "order_id": {
                             "type": "integer",

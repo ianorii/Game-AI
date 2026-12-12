@@ -205,7 +205,7 @@ class MCPBridge:
         self._last_seen_wall: Dict[str, float] = {}
         self._agent_labels: Dict[str, Optional[str]] = {r: None for r in self._roles}
         if hasattr(self.contract, "_conn_probe"):
-            grace = float(BRIDGE_CONFIG.get("OFFLINE_REPLY_DELAY", 3.0))
+            grace = float(BRIDGE_CONFIG.get("LIVENESS_TIMEOUT_SEC", 10.0))
             self.contract._conn_probe = lambda: self.connection_status(timeout_sec=grace)
         self.snapshot_publisher.publish_now()
 

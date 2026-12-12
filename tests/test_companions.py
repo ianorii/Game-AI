@@ -381,6 +381,217 @@ class TestCompanionsMode(unittest.TestCase):
         self.assertIs(g.contract.diki_npc, g.diki_npc)
         self.assertIs(g.contract.dipi_npc, g.dipi_npc)
 
+    def test_10_parallel_resource_sweep_and_liveness_grace(self):
+        ws, _, _, clock, _, diki, dipi, _, _, cm, bridge = _make_harness(with_mature_plot=True)
+        # 1. Liveness grace 10s: ping 5 detik lalu tidak langsung dianggap offline meski >3s
+        bridge.touch_role("diki")
+        bridge._last_seen_wall["dipi"] = time.monotonic() - 5.0
+        res_p = cm.player_say("@dipi ikut aku")
+        cm._orders[-1]["created_wall"] -= 4.0
+        cm.update(0.1)
+        self.assertEqual(cm._orders[-1]["status_by_role"]["dipi"], "OPEN")
+        self.assertFalse(any("Dipi sedang offline" in m.content for m in cm.board.messages))
+        self.assertGreaterEqual(res_p["order_id"], 1)
+
+        # 2. Parallel resource sweep: 4 petak matang dipanen bergantian oleh Diki & Dipi sampai habis
+        cm.reset_all()
+        for p in ws.farm.plots[:4]:
+            p.crop_type = "radish"
+            p.stage = 5
+            p.is_watered = True
+        import config as _cfg
+        farm_pos = getattr(_cfg, "NPC_LOCATIONS", getattr(_cfg, "LOCATIONS", {})).get("farm", (1056.0, 768.0))
+        diki.px, diki.py = float(farm_pos[0]), float(farm_pos[1])
+        dipi.px, dipi.py = float(farm_pos[0]), float(farm_pos[1])
+        cm.player_say("@semua panen ladang")
+        r1 = _call_pumped("diki", "run_skill", {"reason": "Panen ladang paralel", "name": "harvest_farm"}, bridge)
+        r2 = _call_pumped("dipi", "run_skill", {"reason": "Bantu panen petak lain", "name": "harvest_farm"}, bridge)
+        self.assertTrue(r1["ok"], r1)
+        self.assertTrue(r2["ok"], r2)
+        self.assertNotEqual(diki._target_plot_id, dipi._target_plot_id)
+
+        for _ in range(10):
+            if diki.status == "IDLE" and dipi.status == "IDLE":
+                break
+            diki.update(0.1, clock=clock)
+            dipi.update(0.1, clock=clock)
+
+        self.assertEqual(diki.status, "IDLE")
+        self.assertEqual(dipi.status, "IDLE")
+        self.assertEqual(sum(1 for p in ws.farm.plots if p.is_mature), 0)
+        self.assertGreaterEqual(diki._batch_done_count + dipi._batch_done_count, 4)
+
+    def test_11_multi_step_orders_mode_and_toggle(self):
+        _, _, _, clock, _, diki, _, _, _, cm, bridge = _make_harness()
+        self.assertFalse(cm.multi_step_orders)
+        self.assertTrue(cm.toggle_multi_step_orders())
+        self.assertTrue(cm.multi_step_orders)
+
+        cm.player_say("@diki kumpulkan resource untuk bos")
+        self.assertTrue(_call_pumped("diki", "run_skill", {"reason": "Langkah 1 beli potion", "name": "buy_item", "item": "potion"}, bridge)["ok"])
+        diki._finish_task(True, "Beli 1x Potion Ekstra berhasil!", clock)
+
+        # Di mode MULTI-STEP, order tetap OPEN dengan steps_done=1 setelah skill 1 selesai
+        snap = cm.build_role_snapshot("diki")
+        self.assertTrue(snap["multi_step_orders"])
+        self.assertEqual(snap["orders"][-1]["my_status"], "OPEN")
+        self.assertEqual(snap["orders"][-1]["steps_done"], 1)
+
+        # Diki bisa lanjut skill ke-2 di order yang sama, lalu menutupnya dengan post_message ke PEMAIN
+        self.assertTrue(_call_pumped("diki", "run_skill", {"reason": "Langkah 2 buru goblin", "name": "hunt_goblin"}, bridge)["ok"])
+        diki._finish_task(True, "GobA dikalahkan (+5 koin)!", clock)
+        snap2 = cm.build_role_snapshot("diki")
+        self.assertEqual(snap2["orders"][-1]["my_status"], "OPEN")
+        self.assertEqual(snap2["orders"][-1]["steps_done"], 2)
+
+        res_msg = _call_pumped("diki", "post_message", {"reason": "Lapor selesai semua", "to": "PEMAIN", "content": "Semua resource sudah terkumpul.", "intent": "INFO"}, bridge)
+        self.assertTrue(res_msg["ok"], res_msg)
+        snap3 = cm.build_role_snapshot("diki")
+        self.assertEqual(snap3["orders"][-1]["my_status"], "DONE")
+
+    def test_12_parallel_goblin_retarget_respects_peer_lock_and_scripted_split(self):
+        _, _, _, clock, gobs, diki, dipi, _, _, cm, bridge = _make_harness(with_mature_plot=True)
+        cm.player_say("@semua buru goblin")
+        self.assertTrue(_call_pumped("diki", "run_skill", {"reason": "Diki ke g0", "name": "hunt_goblin", "target_id": "g0"}, bridge)["ok"])
+        self.assertTrue(_call_pumped("dipi", "run_skill", {"reason": "Dipi ke g1", "name": "hunt_goblin", "target_id": "g1"}, bridge)["ok"])
+
+        # Goblin milik Diki mati oleh sumber luar -> Diki TIDAK boleh merebut g1 yang dikunci Dipi
+        gobs[0].alive = False
+        gobs[0].state = getattr(gobs[0], "STATE_DEAD", "DEAD")
+        diki.update(0.05, clock=clock, game_map=diki._last_game_map, goblins=gobs)
+        self.assertEqual(diki.status, "IDLE")
+        self.assertIs(dipi._target_goblin, gobs[1])
+
+        if HAS_MCP:
+            from agents.scripted_host import _parse_companion_order_text
+            snap_sample = {
+                "goblins": [
+                    {"id": "g0", "claimed_by": None},
+                    {"id": "g1", "claimed_by": None},
+                ],
+                "farm": {"ready_plot_ids": [0, 1]},
+                "world": {"coins": 40, "ready_resources": ["wood", "rock"]},
+            }
+            p_diki = _parse_companion_order_text("buru goblin", [], role="diki", snap=snap_sample)
+            p_dipi = _parse_companion_order_text("buru goblin", [], role="dipi", snap=snap_sample)
+            self.assertEqual(p_diki["skill"], "hunt_goblin")
+            self.assertEqual(p_dipi["skill"], "hunt_goblin")
+            self.assertEqual(p_dipi.get("target_id"), "g1")
+
+            r_diki = _parse_companion_order_text("kumpulkan resource bos", [], role="diki", snap=snap_sample)
+            r_dipi = _parse_companion_order_text("kumpulkan resource bos", [], role="dipi", snap=snap_sample)
+            self.assertEqual(r_diki["skill"], "gather_resource")
+            self.assertEqual(r_diki["resource"], "wood")
+            self.assertEqual(r_dipi["skill"], "gather_resource")
+            self.assertEqual(r_dipi["resource"], "rock")
+
+    def test_13_gather_resource_when_coins_empty_and_parallel_locks(self):
+        ws, _, _, clock, _, diki, dipi, _, _, cm, bridge = _make_harness(coins=0, with_mature_plot=False)
+        snap = cm.build_role_snapshot("dipi")
+        self.assertIn("gather_resource", snap["allowed_skills"])
+        self.assertIn("wood", snap["world"]["ready_resources"])
+        self.assertIn("fish", snap["world"]["ready_resources"])
+
+        cm.player_say("@semua kumpulkan resource")
+        r_diki = _call_pumped("diki", "run_skill", {"reason": "Diki tebang kayu", "name": "gather_resource", "resource": "wood"}, bridge)
+        self.assertTrue(r_diki["ok"], r_diki)
+        # Dipi mencoba ambil wood yang sedang dikunci Diki -> already_claimed
+        r_dup = _call_pumped("dipi", "run_skill", {"reason": "Coba wood juga", "name": "gather_resource", "resource": "wood"}, bridge)
+        self.assertFalse(r_dup["ok"])
+        self.assertEqual(r_dup["error_type"], "already_claimed")
+        # Dipi ambil fish secara paralel -> sukses & selesaikan
+        r_dipi = _call_pumped("dipi", "run_skill", {"reason": "Dipi memancing ikan", "name": "gather_resource", "resource": "fish"}, bridge)
+        self.assertTrue(r_dipi["ok"], r_dipi)
+
+        wood_before = ws.inventory.get_item_count("wood")
+        fish_before = ws.inventory.get_item_count("fish")
+        for _ in range(300):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map)
+            dipi.update(0.05, clock=clock, game_map=dipi._last_game_map)
+            bridge.step(0.05)
+            if diki.status == "IDLE" and dipi.status == "IDLE":
+                break
+        self.assertEqual(diki.status, "IDLE")
+        self.assertEqual(dipi.status, "IDLE")
+        self.assertGreater(ws.inventory.get_item_count("wood"), wood_before)
+        self.assertGreater(ws.inventory.get_item_count("fish"), fish_before)
+        snap_after = cm.build_role_snapshot("dipi")
+        self.assertGreater(snap_after["world"]["inventory"].get("wood", 0), 0)
+        self.assertGreater(snap_after["world"]["inventory"].get("fish", 0), 0)
+        self.assertNotIn("wood", snap_after["world"]["ready_resources"])
+        self.assertNotIn("fish", snap_after["world"]["ready_resources"])
+
+        if HAS_MCP:
+            from agents.scripted_host import _parse_companion_order_text
+            snap_no_coins = {"goblins": [], "farm": {"ready_plot_ids": []}, "world": {"coins": 0, "ready_resources": ["fish", "wood"]}}
+            parsed = _parse_companion_order_text("kumpulkan resource", [], role="dipi", snap=snap_no_coins)
+            self.assertEqual(parsed["skill"], "gather_resource")
+            self.assertEqual(parsed["resource"], "wood")
+
+    def test_14_craft_key_at_workshop_and_dedupe(self):
+        ws, _, _, clock, _, diki, dipi, _, _, cm, bridge = _make_harness(coins=0)
+        cm.player_say("@semua buatkan kunci bos")
+        # Tanpa wood/rock -> gagal bersih
+        r_fail = _call_pumped("diki", "run_skill", {"reason": "Coba tempa kunci", "name": "craft_key", "order_id": 1}, bridge)
+        self.assertFalse(r_fail["ok"])
+        self.assertEqual(r_fail["error_type"], "skill_failed")
+
+        # Tambah 1 wood + 1 rock -> Diki berhasil klaim, Dipi ditolak already_claimed
+        ws.inventory.add_item("wood", 1)
+        ws.inventory.add_item("rock", 1)
+        cm._last_player_say_wall = -999.0
+        cm.player_say("@semua tempa kunci bos")
+        r1 = _call_pumped("diki", "run_skill", {"reason": "Diki tempa kunci bos", "name": "craft_key", "order_id": 2}, bridge)
+        self.assertTrue(r1["ok"], r1)
+        r2 = _call_pumped("dipi", "run_skill", {"reason": "Dipi cek tempa kunci", "name": "craft_key", "order_id": 2}, bridge)
+        self.assertFalse(r2["ok"])
+        self.assertEqual(r2["error_type"], "already_claimed")
+
+        for _ in range(300):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map)
+            bridge.step(0.05)
+            if diki.status == "IDLE":
+                break
+        self.assertEqual(diki.status, "IDLE")
+        self.assertTrue(ws.inventory.has_item("gate_key", 1))
+        self.assertEqual(ws.inventory.get_item_count("wood"), 0)
+        self.assertEqual(ws.inventory.get_item_count("rock"), 0)
+
+    def test_15_sell_item_plant_crop_and_craft_potion(self):
+        ws, _, _, clock, _, diki, dipi, _, _, cm, bridge = _make_harness(coins=0)
+        ws.inventory.add_item("fish", 2)
+        ws.inventory.add_item("seeds_radish", 2)
+        ws.inventory.add_item("radish", 1)
+        ws.inventory.add_item("bottle_empty", 1)
+
+        cm.player_say("@semua bantu jual ikan dan tanam bibit")
+        r_sell = _call_pumped("diki", "run_skill", {"reason": "Jual ikan ke toko", "name": "sell_item", "item": "fish", "qty": 2, "order_id": 1}, bridge)
+        self.assertTrue(r_sell["ok"], r_sell)
+        r_plant = _call_pumped("dipi", "run_skill", {"reason": "Tanam bibit lobak", "name": "plant_crop", "crop": "radish", "order_id": 1}, bridge)
+        self.assertTrue(r_plant["ok"], r_plant)
+
+        for _ in range(300):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map)
+            dipi.update(0.05, clock=clock, game_map=dipi._last_game_map)
+            bridge.step(0.05)
+            if diki.status == "IDLE" and dipi.status == "IDLE":
+                break
+        self.assertGreater(ws.coins, 0)
+        self.assertEqual(ws.inventory.get_item_count("fish"), 0)
+        self.assertEqual(ws.inventory.get_item_count("seeds_radish"), 1)
+        self.assertTrue(any(p.crop_type == "radish" for p in ws.farm.plots))
+
+        cm._last_player_say_wall = -999.0
+        cm.player_say("@diki racik potion di bengkel")
+        r_pot = _call_pumped("diki", "run_skill", {"reason": "Racik health potion", "name": "craft_potion", "order_id": 2}, bridge)
+        self.assertTrue(r_pot["ok"], r_pot)
+        for _ in range(300):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map)
+            bridge.step(0.05)
+            if diki.status == "IDLE":
+                break
+        self.assertEqual(ws.inventory.get_item_count("potion_red"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

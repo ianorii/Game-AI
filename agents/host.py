@@ -65,11 +65,17 @@ COMPANION_ROLES = ("diki", "dipi")
 _COMPANION_PERSONA = {
     "diki": (
         "Kamu adalah **Diki** (`diki`, alias `@a1`), asisten pribadi milik `PEMAIN`.\n"
-        "Persona: kamu sigap — pada perintah `@semua`, langsung klaim bagian pertama atau target terdekat lebih dulu."
+        "Persona: kamu sigap sebagai ujung tombak lapangan — pada perintah `@semua`, langsung klaim target pertama/terdekat "
+        "(misalnya `world.ready_resources[0]` saat `gather_resource`, `ready_plot_ids[0]` saat `harvest_farm`, atau `goblins[0]` saat diminta `hunt_goblin`). "
+        "Untuk perintah mengumpulkan resource, prioritaskan `gather_resource` (kayu/batu/ikan/telur/susu) atau `harvest_farm` lebih dulu — JANGAN memburu goblin kecuali diminta atau semua resource & ladang sedang kosong."
     ),
     "dipi": (
         "Kamu adalah **Dipi** (`dipi`, alias `@a2`), asisten pribadi milik `PEMAIN`.\n"
-        "Persona: kamu teliti — pada perintah `@semua`, periksa klaim `Diki` di `orders`/`locks`/`goblins` lalu ambil target bebas atau sisi lainnya agar tidak bentrok."
+        "Persona: kamu teliti sebagai koordinator logistik & pelengkap — pada perintah `@semua`, JANGAN ambil target yang sama dengan `Diki`! "
+        "Meskipun `peer.status` masih `IDLE` dan `locks` masih kosong di awal siklus (karena Diki juga baru memilih aksi secara paralel), "
+        "asumsikan Diki mengambil target pertama (`world.ready_resources[0]` / `ready_plot_ids[0]` / `goblins[0]`), sehingga kamu proaktif mengambil tugas pelengkap secara paralel: "
+        "untuk perintah mengumpulkan resource/persiapan bos, prioritaskan `gather_resource` pada urutan ke-2 (`world.ready_resources[1]`), atau `harvest_farm` (jika ada petak siap), atau `buy_item`/`craft_key` (jika bahan/koin cukup); "
+        "JANGAN berburu goblin saat diminta mengumpulkan resource kecuali diminta atau semua resource & ladang kosong."
     ),
 }
 
@@ -238,6 +244,7 @@ class AgentHostRunner:
         self._last_seen_task_key: Optional[Any] = None
         self._last_wake_req_id: int = 0
         self._seen_open_orders: set[int] = set()
+        self._seen_open_steps: Dict[int, int] = {}
         self._llm_call_walls: List[float] = []
         self._last_cycle_wall: float = 0.0
         self._consecutive_llm_errs: int = 0
@@ -253,11 +260,18 @@ class AgentHostRunner:
         # Hanya mempertahankan maksimal MAX_CONTEXT_TURNS pesan ringkas sebelumnya (tanpa state lama)
         for t in self.recent_turns[-MAX_CONTEXT_TURNS:]:
             msgs.append(dict(t))
+        extra_hint = ""
+        if state_snap.get("multi_step_orders"):
+            extra_hint = (
+                "\n[Mode MULTI-STEP aktif] Setelah 1 skill selesai, order tetap OPEN agar kamu bisa "
+                "melanjutkan skill lain (panen/buru/beli) sampai seluruh tujuan order tercapai. "
+                "Jika semua sudah tuntas, kirim post_message(to='PEMAIN', intent='INFO') untuk menutup order."
+            )
         msgs.append({
             "role": "user",
             "content": (
                 "State game terkini (JSON ringkas, abaikan state sebelumnya bila ada):\n"
-                f"{_compact_state_json(state_snap)}"
+                f"{_compact_state_json(state_snap)}{extra_hint}"
             ),
         })
         return msgs
@@ -269,10 +283,13 @@ class AgentHostRunner:
         self._last_seen_task_key = last_res_key
         if self.role in COMPANION_ROLES:
             comp_orders = snap.get("orders") or []
-            self._seen_open_orders.update(
-                int(o["id"]) for o in comp_orders
+            open_steps = {
+                int(o["id"]): int(o.get("steps_done", 0) or 0)
+                for o in comp_orders
                 if isinstance(o, dict) and o.get("my_status") == "OPEN" and "id" in o
-            )
+            }
+            self._seen_open_orders = set(open_steps.keys())
+            self._seen_open_steps = {oid: st for oid, st in open_steps.items()}
             self._last_wake_req_id = max(self._last_wake_req_id, int(snap.get("wake_request_id", 0) or 0))
         self._pending_retry = False
         self._pending_retry_count = 0
@@ -350,10 +367,11 @@ class AgentHostRunner:
             if self.role in COMPANION_ROLES:
                 now_c = time.monotonic()
                 self._llm_call_walls = [t for t in self._llm_call_walls if (now_c - t) < 60.0]
-                if len(self._llm_call_walls) >= COMPANION_MAX_CALLS_PER_MIN:
+                max_calls = 12 if state_snap.get("multi_step_orders") else COMPANION_MAX_CALLS_PER_MIN
+                if len(self._llm_call_walls) >= max_calls:
                     wait_c = max(0.5, 60.0 - (now_c - self._llm_call_walls[0]) + 0.1)
                     self.logger.log({"event": "llm_rate_guard", "cycle": self.cycles_run, "sleep_sec": round(wait_c, 2)})
-                    await asyncio.sleep(min(wait_c, 12.0))
+                    await self._sleep_with_keepalive(adapter, min(wait_c, 12.0), stop_event=stop_event)
                     return False
                 self._llm_call_walls.append(time.monotonic())
 
@@ -553,18 +571,24 @@ class AgentHostRunner:
 
                 if self.role in COMPANION_ROLES:
                     comp_orders = snap.get("orders") or []
-                    open_ids = {
-                        int(o["id"]) for o in comp_orders
+                    open_steps = {
+                        int(o["id"]): int(o.get("steps_done", 0) or 0)
+                        for o in comp_orders
                         if isinstance(o, dict) and o.get("my_status") == "OPEN" and "id" in o
                     }
                     # Bersihkan tracking untuk order yang sudah tidak OPEN lagi
-                    self._seen_open_orders &= open_ids
-                    has_new_open_order = bool(open_ids - self._seen_open_orders)
+                    self._seen_open_orders &= set(open_steps.keys())
+                    self._seen_open_steps = {
+                        oid: st for oid, st in self._seen_open_steps.items() if oid in open_steps
+                    }
+                    has_new_open_order = any(
+                        self._seen_open_steps.get(oid) != st for oid, st in open_steps.items()
+                    )
                     wake_req_id = int(snap.get("wake_request_id", 0) or 0)
                     has_wake_req = wake_req_id > self._last_wake_req_id
                     seq_changed = (self._last_seen_seq is None or seq != self._last_seen_seq)
                     has_new_msg_or_order = (has_new_open_order or has_wake_req) and (self_info.get("status") != "EXECUTING" or has_wake_req)
-                    newest_order_id = max(open_ids) if open_ids else None
+                    newest_order_id = max(open_steps.keys()) if open_steps else None
                     orders_list = comp_orders
 
                     now = time.monotonic()
