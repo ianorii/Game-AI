@@ -19,7 +19,7 @@ import socket
 import subprocess
 import sys
 import time
-from typing import List, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -174,9 +174,12 @@ def run_demo(
             print(f"[RUN_DEMO ERROR] Port MCP {port} tidak siap dalam 20 detik.", file=sys.stderr)
             return 1
 
+        host_slots: List[Dict[str, object]] = []
         for cmd in build_host_commands(py, provider, port, env=child_env, companions=companions):
             print(f"[RUN_DEMO] Menjalankan host: {' '.join(cmd[1:])}")
-            procs.append(subprocess.Popen(cmd, cwd=ROOT_DIR, env=child_env))
+            hp = subprocess.Popen(cmd, cwd=ROOT_DIR, env=child_env)
+            procs.append(hp)
+            host_slots.append({"cmd": cmd, "proc": hp, "respawn_at": None})
 
         if companions:
             print("[RUN_DEMO] Semua proses aktif. Di game tekan [F12] -> [Enter] Chat (@diki @dipi @semua) atau [1] Preset. Ctrl+C untuk berhenti.")
@@ -185,6 +188,24 @@ def run_demo(
         while not stop_requested:
             if game_proc.poll() is not None:
                 break
+            now_w = time.monotonic()
+            for slot in host_slots:
+                hp = slot["proc"]
+                assert isinstance(hp, subprocess.Popen)
+                rc = hp.poll()
+                if rc is None:
+                    slot["respawn_at"] = None
+                    continue
+                if slot["respawn_at"] is None:
+                    slot["respawn_at"] = now_w + 6.0
+                    print(f"[RUN_DEMO] Host berhenti (exit={rc}); spawn ulang otomatis dalam 6 detik...")
+                elif now_w >= float(slot["respawn_at"]):
+                    cmd = slot["cmd"]
+                    print(f"[RUN_DEMO] Menjalankan ulang host: {' '.join(cmd[1:])}")
+                    new_hp = subprocess.Popen(cmd, cwd=ROOT_DIR, env=child_env)
+                    slot["proc"] = new_hp
+                    slot["respawn_at"] = None
+                    procs.append(new_hp)
             time.sleep(0.2)
     finally:
         signal.signal(signal.SIGINT, old_int)

@@ -317,29 +317,46 @@ class Game:
         if getattr(self, "enable_mcp_bridge", False):
             from mcp_bridge import CompanionContractManager, ContractManager, MCPBridge, set_active_bridge
 
-            if getattr(self, "companions_mode", False):
-                self.contract = CompanionContractManager(
-                    self.diki_npc,
-                    self.dipi_npc,
-                    self.world_state,
-                    self.world_clock,
-                    farmer_npc=self.farmer_npc,
-                    miller_npc=self.miller_npc,
-                    shopkeeper_npc=self.shopkeeper_npc,
-                    on_log=self.log,
-                )
+            if self.mcp_bridge is not None and self.contract is not None:
+                # Pertahankan objek Contract & MCPBridge yang sama agar MCPGameServer tetap terhubung pasca-reset/mati
+                self.contract.world_state = self.world_state
+                self.contract.clock = self.world_clock
+                self.contract.farmer_npc = self.farmer_npc
+                self.contract.miller_npc = self.miller_npc
+                self.contract.shopkeeper_npc = self.shopkeeper_npc
+                if getattr(self, "companions_mode", False):
+                    self.contract.diki_npc = self.diki_npc
+                    self.contract.dipi_npc = self.dipi_npc
+                    if hasattr(self.contract, "_attach_hooks"):
+                        self.contract._attach_hooks()
+                else:
+                    self.contract.assistant_npc = self.assistant_npc
+                self.contract.reset_all()
+                self.mcp_bridge.snapshot_publisher.publish_now()
             else:
-                self.contract = ContractManager(
-                    self.farmer_npc,
-                    self.miller_npc,
-                    self.shopkeeper_npc,
-                    self.world_state,
-                    self.world_clock,
-                    on_log=self.log,
-                    assistant_npc=self.assistant_npc,
-                )
-            self.mcp_bridge = MCPBridge(self.contract)
-            set_active_bridge(self.mcp_bridge)
+                if getattr(self, "companions_mode", False):
+                    self.contract = CompanionContractManager(
+                        self.diki_npc,
+                        self.dipi_npc,
+                        self.world_state,
+                        self.world_clock,
+                        farmer_npc=self.farmer_npc,
+                        miller_npc=self.miller_npc,
+                        shopkeeper_npc=self.shopkeeper_npc,
+                        on_log=self.log,
+                    )
+                else:
+                    self.contract = ContractManager(
+                        self.farmer_npc,
+                        self.miller_npc,
+                        self.shopkeeper_npc,
+                        self.world_state,
+                        self.world_clock,
+                        on_log=self.log,
+                        assistant_npc=self.assistant_npc,
+                    )
+                self.mcp_bridge = MCPBridge(self.contract)
+                set_active_bridge(self.mcp_bridge)
         else:
             self.contract = None
             self.mcp_bridge = None

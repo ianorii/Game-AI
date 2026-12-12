@@ -358,6 +358,29 @@ class TestCompanionsMode(unittest.TestCase):
         finally:
             srv.stop()
 
+    def test_09_game_reset_keeps_mcp_bridge_and_agents_online(self):
+        from asset_loader import AssetManager
+        from main import Game, create_display
+
+        screen = create_display()
+        assets = AssetManager()
+        g = Game(screen, assets, seed=42, enable_mcp_bridge=True, companions_mode=True)
+        orig_bridge = g.mcp_bridge
+        orig_contract = g.contract
+        g.mcp_bridge.touch_role("diki")
+        g.mcp_bridge.set_agent_label("diki", "SKRIP")
+        g.mcp_bridge.touch_role("dipi")
+        g.mcp_bridge.set_agent_label("dipi", "LLM")
+
+        g.reset(42)
+        self.assertIs(g.mcp_bridge, orig_bridge)
+        self.assertIs(g.contract, orig_contract)
+        conn = g.mcp_bridge.connection_status()
+        self.assertTrue(conn.get("diki"))
+        self.assertTrue(conn.get("dipi"))
+        self.assertIs(g.contract.diki_npc, g.diki_npc)
+        self.assertIs(g.contract.dipi_npc, g.dipi_npc)
+
 
 if __name__ == "__main__":
     unittest.main()
