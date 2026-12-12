@@ -208,8 +208,11 @@ class AgentHostRunner:
         self._last_seen_seq: Optional[int] = None
         self._last_seen_msg_key: Optional[Any] = None
         self._last_seen_order_id: Optional[int] = None
+        self._last_seen_task_key: Optional[Any] = None
         self._last_cycle_wall: float = 0.0
         self._consecutive_llm_errs: int = 0
+        self._pending_retry: bool = False
+        self._pending_retry_count: int = 0
         self.cycles_run: int = 0
 
     def _build_base_messages(self, state_snap: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -240,8 +243,13 @@ class AgentHostRunner:
         adapter: RoleMCPAdapter,
         state_snap: Dict[str, Any],
         stop_event: Optional[threading.Event] = None,
-    ) -> None:
-        """Jalankan 1 siklus (maks 4 langkah, maks 3 tool_call per langkah)."""
+    ) -> bool:
+        """Jalankan 1 siklus (maks 4 langkah, maks 3 tool_call per langkah).
+
+        Mengembalikan True bila siklus tuntas/ditangani, False bila gagal karena galat
+        transien (mis. 429 rate_limit / timeout / truncated tanpa aksi) agar host
+        menjadwalkan retry tanpa menunggu event NPC lain.
+        """
         self.cycles_run += 1
         tools_all = list(adapter.openai_tools) + [REMEMBER_TOOL_DEF]
         messages = self._build_base_messages(state_snap)
@@ -250,7 +258,7 @@ class AgentHostRunner:
 
         for step_idx in range(1, MAX_CYCLES_STEPS + 1):
             if stop_event and stop_event.is_set():
-                return
+                return True
 
             res: LLMCallResult = await asyncio.to_thread(
                 self.llm.chat_completion, messages, tools_all, "auto"
@@ -304,11 +312,12 @@ class AgentHostRunner:
                             except Exception:
                                 pass
                     await asyncio.sleep(5.0)
-                    return
-                # Tidak retry saat timeout; backoff 2/4/8s (maks 20s) untuk error lain
+                    return True
+                # Tidak retry langsung di langkah ini saat timeout; kembalikan False agar loop retry bila perlu
                 if res.error_class == "timeout":
                     self._consecutive_llm_errs = 0
-                    return
+                    await asyncio.sleep(0.5)
+                    return bool(cycle_actions)
                 idx_b = min(self._consecutive_llm_errs, len(self.backoff_schedule_sec) - 1)
                 delay = min(20.0, self.backoff_schedule_sec[idx_b])
                 self._consecutive_llm_errs += 1
@@ -319,7 +328,7 @@ class AgentHostRunner:
                     "sleep_sec": delay,
                 })
                 await asyncio.sleep(delay)
-                return
+                return bool(cycle_actions)
 
             self._consecutive_llm_errs = 0
 
@@ -332,7 +341,7 @@ class AgentHostRunner:
                         f"Siklus #{self.cycles_run} batch={(state_snap.get('kontrak') or {}).get('batch')}",
                         "Aksi: " + "; ".join(cycle_actions),
                     )
-                    return
+                    return True
                 self.logger.log({
                     "event": "no_tool_call",
                     "cycle": self.cycles_run,
@@ -356,7 +365,7 @@ class AgentHostRunner:
                     f"Siklus #{self.cycles_run} batch={(state_snap.get('kontrak') or {}).get('batch')}",
                     f"tidak ada aksi ({len(res.content or '')} chars)",
                 )
-                return
+                return True
 
             # Eksekusi maks 3 tool_call pada langkah ini; error tool dikembalikan APA ADANYA
             executed_batch = res.tool_calls[:MAX_TOOLS_PER_STEP]
@@ -395,6 +404,7 @@ class AgentHostRunner:
             f"Siklus #{self.cycles_run} batch={(state_snap.get('kontrak') or {}).get('batch')}",
             "Aksi: " + ("; ".join(cycle_actions) if cycle_actions else "tidak ada aksi"),
         )
+        return True
 
     async def run_async(self, stop_event: Optional[threading.Event] = None) -> None:
         """Loop utama host peran hingga kontrak COMPLETE, stop_event aktif, atau max_cycles tercapai."""
@@ -437,7 +447,8 @@ class AgentHostRunner:
                 seq = snap.get("seq")
                 msgs_list = snap.get("messages") or []
                 orders_list = snap.get("player_orders") or []
-                last_res = (snap.get("self") or {}).get("last_task_result")
+                self_info = snap.get("self") or {}
+                last_res = self_info.get("last_task_result")
                 newest_msg_key = (msgs_list[-1].get("t_sim"), msgs_list[-1].get("content")) if msgs_list else None
                 newest_order_id = orders_list[-1].get("id") if orders_list else None
                 last_res_key = (
@@ -447,19 +458,34 @@ class AgentHostRunner:
                 )
 
                 seq_changed = (self._last_seen_seq is None or seq != self._last_seen_seq)
-                last_res_changed = (last_res_key is not None and last_res_key != getattr(self, "_last_seen_task_key", None))
-                has_new_msg_or_order = (
-                    (newest_msg_key is not None and newest_msg_key != self._last_seen_msg_key)
-                    or (newest_order_id is not None and newest_order_id != self._last_seen_order_id)
-                    or (self.role == "assistant" and last_res_changed)
+                has_new_order = (newest_order_id is not None and newest_order_id != self._last_seen_order_id)
+                last_res_changed = (
+                    last_res_key is not None
+                    and last_res_key != self._last_seen_task_key
+                    and self_info.get("status") != "EXECUTING"
                 )
+                if self.role == "assistant":
+                    # Asisten hanya bangun untuk perintah PEMAIN baru atau hasil akhir skill-nya sendiri,
+                    # bukan pesan negosiasi harga antara Pak Tani & Kang Penggiling.
+                    has_new_msg_or_order = has_new_order or last_res_changed
+                else:
+                    msg_changed = (newest_msg_key is not None and newest_msg_key != self._last_seen_msg_key)
+                    # Bila stance batch ini sudah dikunci, abaikan pesan antar-NPC agar tidak spam LLM.
+                    stance_committed = bool((snap.get("price_game") or {}).get("my_committed"))
+                    if stance_committed and msgs_list:
+                        sender = str(msgs_list[-1].get("sender") or msgs_list[-1].get("from") or "")
+                        if sender and sender != "PEMAIN":
+                            msg_changed = False
+                    has_new_msg_or_order = msg_changed or has_new_order
 
                 now = time.monotonic()
                 elapsed_since_cycle = now - self._last_cycle_wall
+                due_order = has_new_order or (self.role == "assistant" and last_res_changed)
+                due_retry = bool(self._pending_retry)
                 due_seq = seq_changed and (elapsed_since_cycle >= self.min_seq_cooldown_sec or self._last_cycle_wall == 0.0)
                 due_heartbeat = (self.role != "assistant") and (elapsed_since_cycle >= self.heartbeat_sec)
 
-                if not (due_seq or due_heartbeat):
+                if not (due_order or due_retry or due_seq or due_heartbeat):
                     await asyncio.sleep(self.poll_interval_sec)
                     continue
 
@@ -469,18 +495,47 @@ class AgentHostRunner:
                     self._last_seen_msg_key = newest_msg_key
                     self._last_seen_order_id = newest_order_id
                     self._last_seen_task_key = last_res_key
+                    self._pending_retry = False
+                    self._pending_retry_count = 0
                     if due_heartbeat:
                         self._last_cycle_wall = now
                     await asyncio.sleep(self.poll_interval_sec)
                     continue
 
-                self._last_seen_seq = seq
-                self._last_seen_msg_key = newest_msg_key
-                self._last_seen_order_id = newest_order_id
-                self._last_seen_task_key = last_res_key
                 self._last_cycle_wall = now
-
-                await self._run_one_cycle(adapter, snap, stop_event=stop_event)
+                cycle_ok = await self._run_one_cycle(adapter, snap, stop_event=stop_event)
+                if cycle_ok:
+                    self._last_seen_seq = seq
+                    self._last_seen_msg_key = newest_msg_key
+                    self._last_seen_order_id = newest_order_id
+                    self._last_seen_task_key = last_res_key
+                    self._pending_retry = False
+                    self._pending_retry_count = 0
+                else:
+                    self._pending_retry_count += 1
+                    if self._pending_retry_count >= 6:
+                        # Menyerah bersih setelah 6 retry beruntun (~40s) agar tidak loop tanpa batas
+                        self._last_seen_seq = seq
+                        self._last_seen_msg_key = newest_msg_key
+                        self._last_seen_order_id = newest_order_id
+                        self._last_seen_task_key = last_res_key
+                        self._pending_retry = False
+                        self._pending_retry_count = 0
+                        if self.role == "assistant" and orders_list:
+                            try:
+                                await adapter.call_tool_text(
+                                    "post_message",
+                                    {
+                                        "reason": "Batas retry rate limit LLM tercapai.",
+                                        "to": "PEMAIN",
+                                        "content": "Limit API LLM sedang penuh (429). Coba kirim ulang perintah beberapa detik lagi.",
+                                        "reply_to": int(orders_list[-1]["id"]),
+                                    },
+                                )
+                            except Exception:
+                                pass
+                    else:
+                        self._pending_retry = True
 
 
 def run_host_cli(argv: Optional[List[str]] = None) -> int:

@@ -386,6 +386,96 @@ class TestM3AgentHost(unittest.TestCase):
         self.assertTrue(should_skip_llm_call(snap_done, seq_changed=True, has_new_msg_or_order=False)[0])
         self.assertFalse(should_skip_llm_call(snap_done, seq_changed=True, has_new_msg_or_order=True)[0])
 
+    def test_05_assistant_ignores_village_chatter_bypasses_cooldown_and_retries_429(self):
+        from planning.companion import CompanionNPC
+
+        ws, clock, farmer, miller, shopkeeper, contract, bridge = _build_headless_env()
+        asisten = CompanionNPC("Asisten", hero=None, world_state=ws)
+        contract.assistant_npc = asisten
+        # Simulasikan broadcast percakapan NPC desa tanpa player_orders (kontrak tetap IDLE)
+        contract.board.post("Pak Tani", "ALL", "PROMISE", "Halo Kang Penggiling, mari jaga harga.", sim_time=1.0)
+        contract._bump_seq()
+
+        srv = MCPGameServer(bridge, host="127.0.0.1", port=0).start()
+        order_sent_ev = threading.Event()
+        done_ev = threading.Event()
+
+        def _decide(body: Dict[str, Any], idx: int):
+            msgs = body.get("messages") or []
+            if msgs[-1].get("role") == "tool":
+                done_ev.set()
+                return 200, {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Siap."}}]}
+            if idx == 1:
+                # 429 pada percobaan pertama tepat saat kontrak IDLE (tanpa event NPC lain)
+                return 429, {"error": {"message": "Quota exceeded"}}
+            return 200, {
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {"id": "a1", "type": "function", "function": {"name": "run_skill", "arguments": json.dumps({"reason": "Ikut hero sesuai perintah pemain", "name": "follow_player"})}},
+                            {"id": "a2", "type": "function", "function": {"name": "post_message", "arguments": json.dumps({"reason": "Konfirmasi perintah ke pemain", "to": "PEMAIN", "content": "Siap mengawal Anda!", "reply_to": 1})}},
+                        ],
+                    },
+                }],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+            }
+
+        stop_ev = threading.Event()
+        try:
+            with _MockHostLLMServer(_decide) as llm_srv:
+                cfg = LLMConfig(f"http://127.0.0.1:{llm_srv.port}/v1", "k-asst", "mock-assistant")
+                client = OpenAICompatClient(cfg)
+                mem = LocalNoteMemory("assistant", path=os.path.join(self.tmp.name, "mem_a.json"))
+                log = HostJSONLLogger("assistant", cfg.model, api_key="k-asst", log_dir=self.tmp.name)
+                runner = AgentHostRunner(
+                    "assistant",
+                    srv.endpoint_url("assistant"),
+                    client,
+                    memory=mem,
+                    jsonl_logger=log,
+                    min_seq_cooldown_sec=5.0,
+                    heartbeat_sec=10.0,
+                    poll_interval_sec=0.02,
+                    backoff_schedule_sec=(0.02, 0.04, 0.08),
+                )
+
+                def _driver():
+                    t0 = time.monotonic()
+                    while not stop_ev.is_set() and (time.monotonic() - t0) < 4.0:
+                        clock.update(0.05)
+                        ws.update(0.05)
+                        asisten.update(0.05, clock=clock, hero=None, game_map=None)
+                        bridge.step(0.05)
+                        if not order_sent_ev.is_set() and (time.monotonic() - t0) >= 0.15:
+                            # Pastikan sepanjang 150ms awal saat hanya ada chat desa, 0 call LLM dibuat
+                            if len(llm_srv.payloads) == 0:
+                                contract.player_say("@asisten ikut saya")
+                                order_sent_ev.set()
+                        if done_ev.is_set() and asisten.current_skill == "follow_player":
+                            break
+                        time.sleep(0.01)
+                    stop_ev.set()
+
+                host_t = threading.Thread(target=lambda: asyncio.run(runner.run_async(stop_event=stop_ev)), daemon=True)
+                drv_t = threading.Thread(target=_driver, daemon=True)
+                host_t.start()
+                drv_t.start()
+                drv_t.join(timeout=4.5)
+                stop_ev.set()
+                host_t.join(timeout=2.0)
+                client.close()
+
+            self.assertTrue(order_sent_ev.is_set(), "Assistant terpanggil padahal belum ada player_orders!")
+            self.assertTrue(done_ev.is_set(), "Assistant gagal retry otomatis setelah 429 saat kontrak IDLE!")
+            self.assertEqual(asisten.current_skill, "follow_player")
+            self.assertTrue(any(m.sender == "Asisten" and m.recipient == "PEMAIN" for m in contract.board.messages))
+        finally:
+            stop_ev.set()
+            srv.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
