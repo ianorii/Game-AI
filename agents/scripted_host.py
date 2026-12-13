@@ -84,6 +84,8 @@ async def _run_scripted_assistant_session(
             return {"skill": "hunt_goblin", "target": tgt}
         if any(k in low for k in ("panen", "ladang", "siram", "kebun")):
             return {"skill": "harvest_farm"}
+        if any(k in low for k in ("diam", "berhenti", "tunggu", "jangan ikut", "stop", "stay")):
+            return {"skill": "stay_put"}
         if any(k in low for k in ("ikut", "kawal", "follow", "sini", "dampingi")):
             return {"skill": "follow_player"}
         if any(k in low for k in ("beli", "buy", "toko")):
@@ -298,6 +300,23 @@ def _parse_companion_order_text(
         return {"skill": "gather_resource", "resource": "egg"}
     if any(k in low for k in ("susu", "sapi", "milk")):
         return {"skill": "gather_resource", "resource": "milk"}
+    if any(k in low for k in ("diam", "berhenti", "tunggu", "jangan ikut", "stop", "stay")):
+        return {"skill": "stay_put"}
+    if any(k in low for k in ("heal", "sembuh", "obati", "pulih")):
+        return {"skill": "heal_player"}
+    if any(k in low for k in ("pergi ke", "jalan ke", "ke workshop", "ke bengkel", "ke toko", "ke ladang", "ke gerbang", "ke kincir")):
+        for kw, loc in (
+            ("workshop", "workshop"), ("bengkel", "workshop"),
+            ("toko", "shop"), ("shop", "shop"),
+            ("ladang", "farm"), ("farm", "farm"),
+            ("kincir", "windmill"), ("windmill", "windmill"),
+            ("gerbang", "gate"), ("gate", "gate"),
+            ("bos", "boss"), ("boss", "boss"),
+            ("rumah", "bed"), ("kasur", "bed"),
+        ):
+            if kw in low:
+                return {"skill": "go_to", "location": loc}
+        return {"skill": "go_to", "location": "workshop"}
     if any(k in low for k in ("ikut", "kawal", "follow", "sini", "dampingi")):
         return {"skill": "follow_player"}
     if any(k in low for k in ("beli", "buy", "toko")):

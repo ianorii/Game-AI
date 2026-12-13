@@ -25,7 +25,7 @@ from mcp_bridge.config import (
 )
 from multiagent.board import MessageBoard
 from multiagent.ledger import TaskLedger
-from planning.companion import get_goblin_id, resolve_sell_item_id, resolve_shop_item_id
+from planning.companion import get_goblin_id, resolve_location_name, resolve_sell_item_id, resolve_shop_item_id
 
 GOBLIN_THREAT_RADIUS: float = 380.0
 
@@ -721,8 +721,33 @@ class CompanionContractManager:
             acquired_locks.append(claim_key)
             clean_params = {}
 
-        else:  # follow_player
-            claim_key = f"follow:{role}"
+        elif skill_name == "go_to":
+            loc = resolve_location_name(payload.get("location"))
+            if not loc:
+                return False, "Lokasi tidak dikenal. Gunakan: workshop, shop, farm, windmill, gate, boss, bed, spawn.", "invalid_args"
+            claim_key = f"goto:{loc}:{role}"
+            clean_params = {"location": loc}
+
+        elif skill_name == "heal_player":
+            inv = getattr(self.world_state, "inventory", None)
+            if inv is None or inv.get_item_count("potion_red") <= 0:
+                return False, "Tidak ada Health Potion (potion_red) di tas.", "skill_failed"
+            hero = getattr(npc_obj, "hero", None)
+            if hero is not None and float(getattr(hero, "hp", 100)) >= float(getattr(hero, "max_hp", 100)):
+                return False, "HP Hero sudah penuh.", "skill_failed"
+            claim_key = "heal:hero"
+            if order is not None:
+                existing_h = order["claims"].get(claim_key)
+                if existing_h is not None and existing_h.get("holder") != dname:
+                    return False, f"Heal Hero untuk order #{order['id']} sudah diklaim {existing_h.get('holder')}.", "already_claimed"
+            ok_lock, lock_msg = self.ledger.acquire_lock(claim_key, dname, sim_t, ttl_sec=12.0)
+            if not ok_lock:
+                return False, lock_msg, "already_claimed"
+            acquired_locks.append(claim_key)
+            clean_params = {}
+
+        else:  # follow_player / stay_put
+            claim_key = f"stay:{role}" if skill_name == "stay_put" else f"follow:{role}"
             clean_params = {}
 
         ok, msg = npc_obj.set_goal(skill_name, self.clock, params=clean_params)
@@ -847,9 +872,27 @@ class CompanionContractManager:
                 self._bridge_sync(False)
             return
 
-        # Balasan templat harness (tanpa memanggil LLM)
+        # Balasan templat harness yang natural (tanpa istilah teknis & 0 panggilan LLM)
+        _HUMAN_SKILL_LABELS = {
+            "follow_player": "mengikutimu",
+            "stay_put": "berhenti di tempat",
+            "go_to": "menuju lokasi",
+            "heal_player": "mengobatimu",
+            "buy_item": "membeli barang",
+            "sell_item": "menjual barang",
+            "hunt_goblin": "melawan goblin",
+            "harvest_farm": "mengurus ladang",
+            "plant_crop": "menanam bibit",
+            "gather_resource": "mengumpulkan bahan",
+            "craft_key": "menempa Kunci Bos",
+            "craft_potion": "meracik Potion",
+        }
+        action_label = _HUMAN_SKILL_LABELS.get(skill_name, "menyelesaikan tugas")
         summary = (message or "").strip()
-        tpl = f"{dname}: selesai {skill_name} ({summary[:70]})" if ok else f"{dname}: gagal {skill_name} ({summary[:70]})"
+        if ok:
+            tpl = summary[:100] if summary else f"Sudah selesai {action_label}!"
+        else:
+            tpl = f"Maaf, belum bisa {action_label} ({summary[:70]})." if summary else f"Maaf, belum bisa {action_label}."
         self.board.post(
             sender=dname,
             recipient="PEMAIN",
@@ -909,8 +952,7 @@ class CompanionContractManager:
                 target_order_id = matched["id"]
                 npc_obj = self.get_npc_for_role(role)
                 if (
-                    self.multi_step_orders
-                    and matched["status_by_role"].get(role) == "OPEN"
+                    matched["status_by_role"].get(role) == "OPEN"
                     and (npc_obj is None or getattr(npc_obj, "status", "IDLE") != "EXECUTING")
                 ):
                     matched["status_by_role"][role] = "DONE"

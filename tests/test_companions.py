@@ -224,7 +224,7 @@ class TestCompanionsMode(unittest.TestCase):
         diki._finish_task(True, "Siap di samping pemain!", clock)
         snap_after = cm.build_role_snapshot("diki")
         self.assertEqual(snap_after["orders"][-1]["my_status"], "OPEN")
-        self.assertTrue(any("Diki: selesai follow_player" in m.content for m in cm.board.messages))
+        self.assertTrue(any("Siap di samping pemain!" in m.content for m in cm.board.messages))
 
         # INFO tidak menaikkan wake_request_id Dipi; REQUEST menaikkan wake_request_id Dipi
         w0 = cm.build_role_snapshot("dipi")["wake_request_id"]
@@ -613,6 +613,78 @@ class TestCompanionsMode(unittest.TestCase):
         self.assertEqual(diki.status, "IDLE")
         self.assertTrue(not g_near.alive or g_near.state == g_near.STATE_DEAD)
         self.assertTrue(g_far.alive and g_far.state != g_far.STATE_DEAD)
+
+    def test_17_stay_put_stops_following_hero(self):
+        _, _, _, clock, _, diki, dipi, _, _, cm, bridge = _make_harness()
+        cm.player_say("@semua diam jangan ikuti saya")
+        r1 = _call_pumped("diki", "run_skill", {"reason": "Diam sesuai perintah pemain", "name": "stay_put"}, bridge)
+        r2 = _call_pumped("dipi", "run_skill", {"reason": "Diam sesuai perintah pemain", "name": "stay_put"}, bridge)
+        self.assertTrue(r1["ok"], r1)
+        self.assertTrue(r2["ok"], r2)
+        for _ in range(10):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map)
+            dipi.update(0.05, clock=clock, game_map=dipi._last_game_map)
+            bridge.step(0.05)
+        self.assertFalse(diki.follow_mode)
+        self.assertFalse(dipi.follow_mode)
+
+        # Geser Hero jauh -> Diki & Dipi tetap diam di tempat
+        diki_pos = (diki.px, diki.py)
+        diki.hero.px += 400.0
+        for _ in range(20):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map)
+        self.assertEqual((diki.px, diki.py), diki_pos)
+
+    def test_18_go_to_location_and_heal_player(self):
+        ws, _, _, clock, _, diki, dipi, _, _, cm, bridge = _make_harness()
+        cm.player_say("@diki pergi ke workshop")
+        r_go = _call_pumped("diki", "run_skill", {"reason": "Pergi ke bengkel sesuai perintah", "name": "go_to", "location": "bengkel"}, bridge)
+        self.assertTrue(r_go["ok"], r_go)
+        for _ in range(300):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map)
+            bridge.step(0.05)
+            if diki.status == "IDLE":
+                break
+        self.assertEqual(diki.status, "IDLE")
+        self.assertFalse(diki.follow_mode)
+
+        # Heal player dengan potion_red + lock anti-dobel
+        diki.hero.hp = 50.0
+        diki.hero.max_hp = 100.0
+        ws.inventory.add_item("potion_red", 2)
+        cm._last_player_say_wall = -999.0
+        cm.player_say("@semua sembuhkan saya")
+        r_h1 = _call_pumped("diki", "run_skill", {"reason": "Diki obati Hero", "name": "heal_player", "order_id": 2}, bridge)
+        self.assertTrue(r_h1["ok"], r_h1)
+        r_h2 = _call_pumped("dipi", "run_skill", {"reason": "Dipi cek heal", "name": "heal_player", "order_id": 2}, bridge)
+        self.assertFalse(r_h2["ok"])
+        self.assertEqual(r_h2["error_type"], "already_claimed")
+        for _ in range(300):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map)
+            bridge.step(0.05)
+            if diki.status == "IDLE":
+                break
+        self.assertEqual(diki.hero.hp, 80.0)
+        self.assertEqual(ws.inventory.get_item_count("potion_red"), 1)
+
+    def test_19_unsupported_command_post_message_closes_order(self):
+        _, _, _, _, _, diki, _, _, _, cm, bridge = _make_harness()
+        cm.player_say("@diki berenang ke pulau seberang")
+        r_msg = _call_pumped(
+            "diki",
+            "post_message",
+            {
+                "reason": "Kemampuan berenang tidak tersedia",
+                "to": "PEMAIN",
+                "intent": "INFO",
+                "content": "Maaf, saya tidak bisa berenang.",
+            },
+            bridge,
+        )
+        self.assertTrue(r_msg["ok"], r_msg)
+        snap = cm.build_role_snapshot("diki")
+        self.assertEqual(snap["orders"][-1]["my_status"], "DONE")
+        self.assertEqual(diki.status, "IDLE")
 
 
 if __name__ == "__main__":

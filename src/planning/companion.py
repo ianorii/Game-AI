@@ -96,6 +96,39 @@ _SELL_ALIASES: Dict[str, str] = {
     "susu": "milk", "milk": "milk",
 }
 
+_LOCATION_ALIASES: Dict[str, str] = {
+    "workshop": "workshop", "bengkel": "workshop", "bengkel_desa": "workshop",
+    "shop": "shop", "toko": "shop", "warung": "shop",
+    "farm": "farm", "ladang": "farm", "kebun": "farm",
+    "windmill": "windmill", "kincir": "windmill", "kincir_angin": "windmill", "mill": "windmill",
+    "gate": "gate", "gerbang": "gate", "gerbang_bos": "gate", "boss_gate": "gate",
+    "boss": "boss", "bos": "boss",
+    "bed": "bed", "rumah": "bed", "kasur": "bed", "home": "bed",
+    "spawn": "spawn", "desa": "spawn", "village": "spawn",
+    "forest": "forest_wood", "forest_wood": "forest_wood", "hutan": "forest_wood", "pohon": "forest_wood",
+    "quarry": "quarry_rock", "quarry_rock": "quarry_rock", "tambang": "quarry_rock", "batu": "quarry_rock",
+    "river": "river_fishing", "river_fishing": "river_fishing", "sungai": "river_fishing", "mancing": "river_fishing",
+    "chicken": "chicken_coop", "chicken_coop": "chicken_coop", "kandang": "chicken_coop", "ayam": "chicken_coop",
+    "cow": "cow_pasture", "cow_pasture": "cow_pasture", "sapi": "cow_pasture",
+}
+
+
+def resolve_location_name(raw_loc: Optional[str]) -> Optional[str]:
+    """Cocokkan nama atau alias lokasi peta ke kunci kanonik NPC_LOCATIONS."""
+    if not raw_loc:
+        return None
+    key = str(raw_loc).strip().lower().replace(" ", "_")
+    locs = getattr(config, "NPC_LOCATIONS", getattr(config, "LOCATIONS", {}))
+    if key in locs:
+        return key
+    canon = _LOCATION_ALIASES.get(key)
+    if canon and canon in locs:
+        return canon
+    for alias, target in _LOCATION_ALIASES.items():
+        if alias in key and target in locs:
+            return target
+    return None
+
 
 def resolve_sell_item_id(raw_item: Optional[str], sell_prices: Dict[str, Any]) -> Optional[str]:
     """Cocokkan nama/alias item dengan ID kanonik daftar jual toko."""
@@ -324,6 +357,52 @@ class CompanionNPC:
 
         self._batch_done_count = 0
         payload = dict(params or {})
+        if skill_name == "stay_put":
+            self.status = "EXECUTING"
+            self.current_skill = "stay_put"
+            self.current_params = payload
+            self.follow_mode = False
+            self.active_operator_queue = ["stay_put"]
+            self.current_path = []
+            self._task_elapsed = 0.0
+            self.expression = ExpressionIcon.IDLE
+            self.expression_timer = 1.5
+            return True, f"{self.name} berhenti di tempat (tidak mengikuti Hero)."
+
+        if skill_name == "go_to":
+            loc = resolve_location_name(payload.get("location"))
+            if not loc:
+                return False, "Lokasi tidak dikenal. Pilihan: workshop, shop, farm, windmill, gate, boss, bed, spawn."
+            self.status = "EXECUTING"
+            self.current_skill = "go_to"
+            self.current_params = {"location": loc}
+            self.follow_mode = False
+            self.active_operator_queue = ["go_to"]
+            self.current_path = []
+            self._task_elapsed = 0.0
+            self.expression = ExpressionIcon.WORKING
+            self.expression_timer = 2.0
+            return True, f"{self.name} menuju lokasi '{loc}'."
+
+        if skill_name == "heal_player":
+            inv = getattr(self.world_state, "inventory", None)
+            if inv is None or inv.get_item_count("potion_red") <= 0:
+                return False, "Tidak ada Health Potion (potion_red) di tas."
+            if self.hero is not None:
+                hp = float(getattr(self.hero, "hp", 100))
+                max_hp = float(getattr(self.hero, "max_hp", 100))
+                if hp >= max_hp:
+                    return False, "HP Hero sudah penuh."
+            self.status = "EXECUTING"
+            self.current_skill = "heal_player"
+            self.current_params = {}
+            self.active_operator_queue = ["heal_player"]
+            self.current_path = []
+            self._task_elapsed = 0.0
+            self.expression = ExpressionIcon.WORKING
+            self.expression_timer = 2.0
+            return True, f"{self.name} menuju Hero untuk memberikan Health Potion."
+
         if skill_name == "follow_player":
             self.status = "EXECUTING"
             self.current_skill = "follow_player"
@@ -932,6 +1011,37 @@ class CompanionNPC:
                 res = world_actions.plant(self.world_state, crop_type=crop_type)
             self._finish_task(res.success, res.message, clock)
 
+    def _step_go_to(self, dt: float, clock: Optional[Any], game_map: Any):
+        loc = str(self.current_params.get("location", "workshop"))
+        locs = getattr(config, "NPC_LOCATIONS", getattr(config, "LOCATIONS", {}))
+        dest = locs.get(loc, (1504.0, 944.0))
+        target = (float(dest[0]), float(dest[1]))
+        dist = self._move_toward(target, dt, game_map, speed=150.0, repath_interval=2.5)
+        if dist <= 40.0 or self._task_elapsed >= 20.0:
+            self.follow_mode = False
+            self._finish_task(True, f"Tiba di lokasi '{loc}'.", clock)
+
+    def _step_heal_player(self, dt: float, clock: Optional[Any], game_map: Any):
+        if self.hero is None:
+            self._finish_task(False, "Hero tidak ditemukan.", clock)
+            return
+        target = (float(self.hero.px) + self.follow_offset[0], float(self.hero.py) + self.follow_offset[1])
+        dist = self._move_toward(target, dt, game_map, speed=155.0, repath_interval=1.5)
+        if dist <= 48.0 or self._task_elapsed >= 12.0:
+            inv = getattr(self.world_state, "inventory", None)
+            if inv is None or inv.get_item_count("potion_red") <= 0:
+                self._finish_task(False, "Health Potion habis di tas.", clock)
+                return
+            hp = float(getattr(self.hero, "hp", 100))
+            max_hp = float(getattr(self.hero, "max_hp", 100))
+            if hp >= max_hp:
+                self._finish_task(False, "HP Hero sudah penuh.", clock)
+                return
+            inv.remove_item("potion_red", 1)
+            new_hp = min(max_hp, hp + 30.0)
+            self.hero.hp = new_hp
+            self._finish_task(True, f"Memberikan Health Potion (+30 HP -> {int(new_hp)}/{int(max_hp)}).", clock)
+
     def _step_craft_potion(self, dt: float, clock: Optional[Any], game_map: Any):
         locs = getattr(config, "NPC_LOCATIONS", getattr(config, "LOCATIONS", {}))
         dest = locs.get("workshop", (1504.0, 944.0))
@@ -991,6 +1101,14 @@ class CompanionNPC:
                 self._step_plant_crop(dt, clock, game_map)
             elif sk == "craft_potion":
                 self._step_craft_potion(dt, clock, game_map)
+            elif sk == "stay_put":
+                self.follow_mode = False
+                self.current_path = []
+                self._finish_task(True, "Berhenti di tempat (tidak mengikuti pemain).", clock)
+            elif sk == "go_to":
+                self._step_go_to(dt, clock, game_map)
+            elif sk == "heal_player":
+                self._step_heal_player(dt, clock, game_map)
             elif sk == "follow_player":
                 if self.hero is None:
                     self._finish_task(True, "Siap mendampingi!", clock)

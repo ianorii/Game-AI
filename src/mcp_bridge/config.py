@@ -50,8 +50,8 @@ ROLE_SKILLS: Dict[str, Tuple[str, ...]] = {
     "miller": ("mill_cycle",),
     "shopkeeper": (),
     "assistant": ("follow_player", "buy_item", "hunt_goblin", "harvest_farm"),
-    "diki": ("follow_player", "buy_item", "sell_item", "hunt_goblin", "harvest_farm", "plant_crop", "gather_resource", "craft_key", "craft_potion"),
-    "dipi": ("follow_player", "buy_item", "sell_item", "hunt_goblin", "harvest_farm", "plant_crop", "gather_resource", "craft_key", "craft_potion"),
+    "diki": ("follow_player", "stay_put", "go_to", "heal_player", "buy_item", "sell_item", "hunt_goblin", "harvest_farm", "plant_crop", "gather_resource", "craft_key", "craft_potion"),
+    "dipi": ("follow_player", "stay_put", "go_to", "heal_player", "buy_item", "sell_item", "hunt_goblin", "harvest_farm", "plant_crop", "gather_resource", "craft_key", "craft_potion"),
 }
 
 VALID_STANCES: FrozenSet[str] = frozenset({"JAGA", "BANTING"})

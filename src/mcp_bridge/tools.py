@@ -112,7 +112,7 @@ def tool_run_skill(role: str, args: Optional[Dict[str, Any]] = None, *, bridge: 
 
     cmd_args: Dict[str, Any] = {"name": skill_name}
     if role in ("assistant", "diki", "dipi"):
-        for opt_k in ("item_id", "item", "target", "target_id", "plot_id", "resource", "crop"):
+        for opt_k in ("item_id", "item", "target", "target_id", "plot_id", "resource", "crop", "location"):
             if payload.get(opt_k) is not None:
                 cmd_args[opt_k] = str(payload.get(opt_k))
         if "item" in cmd_args and "item_id" not in cmd_args:
