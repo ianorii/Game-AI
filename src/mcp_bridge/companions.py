@@ -27,6 +27,8 @@ from multiagent.board import MessageBoard
 from multiagent.ledger import TaskLedger
 from planning.companion import get_goblin_id, resolve_sell_item_id, resolve_shop_item_id
 
+GOBLIN_THREAT_RADIUS: float = 380.0
+
 
 class _NoopPriceWar:
     """Stub kompatibilitas ringan agar UI atau helper lama aman membaca atribut price_war."""
@@ -774,11 +776,23 @@ class CompanionContractManager:
         if skill_name == "hunt_goblin":
             all_gobs = list(getattr(npc_obj, "_last_goblins", None) or ())
             peer_locked = self._locked_goblins_by_other(role)
+            hero_obj = getattr(npc_obj, "hero", None)
+            far_ids = []
+            for g in all_gobs:
+                gid_cand = get_goblin_id(g, all_gobs)
+                d_npc = math.hypot(float(g.x) - float(npc_obj.px), float(g.y) - float(npc_obj.py))
+                d_hero = (
+                    math.hypot(float(g.x) - float(hero_obj.px), float(g.y) - float(hero_obj.py))
+                    if hero_obj is not None and hasattr(hero_obj, "px")
+                    else d_npc
+                )
+                if min(d_npc, d_hero) > GOBLIN_THREAT_RADIUS:
+                    far_ids.append(gid_cand)
             gob = npc_obj._pick_goblin(
                 all_gobs,
                 "nearest",
                 game_map=getattr(npc_obj, "_last_game_map", None),
-                exclude_ids=list(peer_locked.keys()),
+                exclude_ids=list(peer_locked.keys()) + far_ids,
             )
             if gob is None:
                 return False, None, None
@@ -1036,6 +1050,7 @@ class CompanionContractManager:
             ][-3:]
 
         all_gobs = list(getattr(npc_obj, "_last_goblins", None) or ()) if npc_obj else []
+        hero_obj = getattr(npc_obj, "hero", None) if npc_obj else None
         locks_map = {k: lk.holder for k, lk in self.ledger.locks.items()}
         gob_entries = []
         for g in all_gobs:
@@ -1043,11 +1058,18 @@ class CompanionContractManager:
                 continue
             gid = get_goblin_id(g, all_gobs)
             dist = round(math.hypot(float(g.x) - float(npc_obj.px), float(g.y) - float(npc_obj.py)), 1) if npc_obj else 0.0
+            dist_hero = (
+                round(math.hypot(float(g.x) - float(hero_obj.px), float(g.y) - float(hero_obj.py)), 1)
+                if hero_obj is not None and hasattr(hero_obj, "px")
+                else dist
+            )
             gob_entries.append({
                 "id": gid,
                 "name": getattr(g, "name", gid),
                 "is_elite": bool(getattr(g, "is_elite", False)),
                 "dist": dist,
+                "dist_to_hero": dist_hero,
+                "near_hero": dist_hero <= GOBLIN_THREAT_RADIUS,
                 "claimed_by": locks_map.get(f"target:{gid}"),
             })
         gob_entries.sort(key=lambda item: float(item["dist"]))

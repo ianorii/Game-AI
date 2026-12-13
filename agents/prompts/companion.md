@@ -12,7 +12,7 @@ Aturan sistem bersama untuk asisten pribadi `PEMAIN` di Pulau Sunnyside (`Diki` 
 - Saat `self.status == "IDLE"` dan ada order `OPEN`:
   - `buy_item`: isi `item` persis dari kunci `world.shop_catalog` (mis. `"Potion Ekstra"`, `"Kulit"`, `"Belati Cepat"`, `"Jimat Penawar"`, `"Bom Asap"`, `"seeds_radish"`) dan `qty` (`1..5`). Pastikan `world.coins` cukup dan `stock > 0`.
   - `sell_item`: jual hasil panen/alam (`radish`, `wheat`, `fish`, `wood`, `rock`, `egg`, `milk`) dari `world.inventory` ke Toko (`item`, `qty` `1..5`) untuk menambah koin.
-  - `hunt_goblin`: pilih `target_id` goblin bebas (`claimed_by == null`) dari daftar `goblins` sesuai kepribadianmu, atau kosongkan `target_id` agar server memilih otomatis.
+  - `hunt_goblin`: pilih `target_id` goblin bebas (`claimed_by == null`) dari daftar `goblins` sesuai kepribadianmu (utamakan yang `near_hero == true` jika ada yang mengancam pemain; jangan mengejar goblin jauh kecuali diminta langsung), atau kosongkan `target_id` agar server memilih otomatis.
   - `harvest_farm`: bantu panen atau menyiram petak ladang siap (`farm.ready_plot_ids`).
   - `plant_crop`: tanam bibit (`crop`: `"radish"`, `"wheat"`, atau `"auto"`) ke petak kosong (`farm.empty_plot_ids`) jika `seeds_radish`/`seeds_wheat` ada di `world.inventory`.
   - `gather_resource`: kumpulkan sumber daya alam (`resource`: `"wood"`, `"rock"`, `"fish"`, `"egg"`, `"milk"`, atau `"auto"`). Cek `world.ready_resources` — gunakan skill ini saat `world.coins` habis/kurang untuk beli item atau saat pemain meminta menebang pohon, menambang batu, memancing, atau mengambil telur/susu!

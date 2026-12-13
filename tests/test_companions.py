@@ -592,6 +592,28 @@ class TestCompanionsMode(unittest.TestCase):
                 break
         self.assertEqual(ws.inventory.get_item_count("potion_red"), 1)
 
+    def test_16_hunt_goblin_does_not_chain_to_distant_goblin(self):
+        # g0 dekat Hero/Diki, g1 sangat jauh (800px) -> setelah g0 kalah, Diki berhenti (IDLE), tidak mengejar g1
+        g_near = Goblin(1610, 960, "GobNear")
+        g_near.hp = 2
+        g_far = Goblin(2400, 960, "GobFar")
+        _, _, _, clock, gobs, diki, _, _, _, cm, bridge = _make_harness(goblins=[g_near, g_far])
+        snap = cm.build_role_snapshot("diki")
+        near_flags = {g["id"]: g["near_hero"] for g in snap["goblins"]}
+        self.assertTrue(near_flags["g0"])
+        self.assertFalse(near_flags["g1"])
+
+        cm.player_say("@diki buru goblin terdekat")
+        self.assertTrue(_call_pumped("diki", "run_skill", {"reason": "Lawan goblin dekat", "name": "hunt_goblin", "target_id": "g0"}, bridge)["ok"])
+        for _ in range(120):
+            diki.update(0.05, clock=clock, game_map=diki._last_game_map, goblins=gobs)
+            bridge.step(0.05)
+            if diki.status == "IDLE":
+                break
+        self.assertEqual(diki.status, "IDLE")
+        self.assertTrue(not g_near.alive or g_near.state == g_near.STATE_DEAD)
+        self.assertTrue(g_far.alive and g_far.state != g_far.STATE_DEAD)
+
 
 if __name__ == "__main__":
     unittest.main()
