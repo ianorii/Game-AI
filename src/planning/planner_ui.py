@@ -1804,7 +1804,7 @@ class UnifiedPlannerPanel:
             inner_max = max(80, max_bw - pad_l - 8)
             hdr_fit = self._fit_text(self.font_tab4_label, hdr_txt, inner_max)
             hdr_surf = self._render_cached(self.font_tab4_label, hdr_fit, hdr_col)
-            body_lines = self._wrap_words_ellipsis(self.font_tab4_label, clean_txt, inner_max, max_lines=2) if clean_txt else []
+            body_lines = self._wrap_words_ellipsis(self.font_tab4_label, clean_txt, inner_max, max_lines=6) if clean_txt else []
             body_surfs = [self._render_cached(self.font_tab4_label, ln, body_col) for ln in body_lines]
 
             content_w = max([hdr_surf.get_width()] + [bs.get_width() for bs in body_surfs])

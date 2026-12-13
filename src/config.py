@@ -494,7 +494,6 @@ OVERLAY_LABELS = {
     "path": "F1 PATHFINDING (A*)",
     "csp": "F2 CONSTRAINT SATISFACTION",
     "local": "F3 LOCAL SEARCH (SA)",
-    "minimax": "F4 ADVERSARIAL (MINIMAX)",
     "plan": "Shift+F5 AUTOMATED PLANNING (STRIPS)",
 }
 

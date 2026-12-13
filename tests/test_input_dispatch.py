@@ -115,12 +115,11 @@ class TestInputDispatch(unittest.TestCase):
         g.handle_event(key_event(pygame.K_F3, 0))
         g.handle_event(key_event(pygame.K_F4, 0))
         self.assertTrue(g.overlay.flags["local"])
-        self.assertTrue(g.overlay.flags["minimax"])
+        self.assertNotIn("minimax", g.overlay.flags)
         self.assertFalse(g.battle_ui.show_ai_panel)
         self.assertFalse(g.prep_ui.show_f4_modal)
 
         g.overlay.flags["local"] = False
-        g.overlay.flags["minimax"] = False
         g.start_battle()
         try:
             g.handle_event(key_event(pygame.K_F3, 0))
@@ -129,7 +128,6 @@ class TestInputDispatch(unittest.TestCase):
 
             g.handle_event(key_event(pygame.K_F4, 0))
             self.assertTrue(g.prep_ui.show_f4_modal, "F4 di Battle harus membuka modal F4")
-            self.assertFalse(g.overlay.flags["minimax"])
         finally:
             g.battle = None
             g.state = config.STATE_EXPLORATION
@@ -288,18 +286,15 @@ class TestInputDispatch(unittest.TestCase):
 
     def test_13_panel_and_right_debug_overlays_mutually_exclusive(self):
         g = self.game
-        # Nyalakan CSP & Minimax dulu -> buka Tab 4 (F12) -> keduanya harus mati agar tidak menumpuk
+        # Nyalakan CSP dulu -> buka Tab 4 (F12) -> harus mati agar tidak menumpuk
         g.handle_event(key_event(pygame.K_F2, 0))
-        g.handle_event(key_event(pygame.K_F4, 0))
         self.assertTrue(g.overlay.flags["csp"])
-        self.assertTrue(g.overlay.flags["minimax"])
 
         g.handle_event(key_event(pygame.K_F12, 0))
         self.assertTrue(g.unified_panel.visible)
         self.assertFalse(g.overlay.flags["csp"])
-        self.assertFalse(g.overlay.flags["minimax"])
 
-        # Sebaliknya, menyalakan F2/F4 atau Shift+F12 harus menutup unified_panel
+        # Sebaliknya, menyalakan F2 atau Shift+F12 harus menutup unified_panel
         g.handle_event(key_event(pygame.K_F2, 0))
         self.assertFalse(g.unified_panel.visible)
         self.assertTrue(g.overlay.flags["csp"])

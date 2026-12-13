@@ -325,7 +325,7 @@ class TestDebugOverlayV2(unittest.TestCase):
             finally:
                 config.COLLISION_OVERRIDES_PATH, config.COLLISION_BACKUP_PATH = orig_ov, orig_bak
 
-        g.overlay.flags["minimax"] = True
+        g.overlay.flags["local"] = True
         g.start_battle()
         if g.battle:
             g.battle_ai.choose_move(g.battle["state"])
@@ -339,7 +339,7 @@ class TestDebugOverlayV2(unittest.TestCase):
                 self.assertFalse(r.colliderect(rects[k]), f"Battle debug card {r} menabrak {k} {rects[k]}")
 
         st_live = g.battle_ai.last_stats
-        self.assertEqual(st_live.nodes, st_live.ab_cmp_nodes)
+        self.assertGreater(st_live.nodes, 0)
 
         fmap = get_debug_fonts()
         wrapped = _wrap_text(fmap["badge"], "[R2] R2 melanggar: Fire Trap bersebelahan dengan Ice Monster @ (46, 29)", 236)
@@ -599,25 +599,11 @@ class TestDebugOverlayV2(unittest.TestCase):
         self.assertIsNotNone(hit)
         self.assertEqual(hit[0], "ARMOR")
 
-        # 2. Tekan Enter -> masuk STATE_BATTLE dengan stat konsisten & F4 LIVE sudah terisi di frame pertama
+        # 2. Tekan Enter -> masuk STATE_BATTLE dengan stat konsisten
         g.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_RETURN, "mod": 0}))
         self.assertEqual(g.state, config.STATE_BATTLE)
-        self.assertGreater(g.battle_ai.last_stats.nodes, 0, "F4 LIVE BattleAI harus sudah terisi di frame pertama")
-        g.overlay.flags["minimax"] = True
+        self.assertGreater(g.battle_ai.last_stats.nodes, 0, "BattleAI harus sudah terisi di frame pertama")
         g.render()
-        self.assertGreater(g.battle_ai.last_stats.pure_nodes, 0, "Pure comparison harus ikut tampil di frame pertama")
-        from core.debug.panels.minimax import MinimaxPanelState
-        from core.debug.cards import get_debug_fonts
-        _, _, _, src_lbl, target_lbl = MinimaxPanelState().ensure_data(g)
-        self.assertEqual(src_lbl, "LIVE")
-        self.assertTrue(target_lbl.startswith("Boss"), f"Label F4 Battle harus eksplisit Boss, bukan {target_lbl}")
-        fmap = get_debug_fonts()
-        rhs_lbl = f"HEAVY (+80) | d={config.MINIMAX_DEPTH}"
-        self.assertLessEqual(
-            fmap["body"].size(target_lbl)[0] + fmap["body"].size(rhs_lbl)[0] + 12,
-            290,
-            f"Header F4 terlalu lebar dan berisiko terpotong: {target_lbl}"
-        )
         self.assertEqual(g.battle["state"].player_max_hp, config.HERO_MAX_HP)
         self.assertEqual(g.battle["state"].potion_count, g.world_state.inventory.get_item_count("potion_red"))
 

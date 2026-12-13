@@ -39,7 +39,6 @@ class DebugOverlay:
         pygame.K_F1: "path",
         pygame.K_F2: "csp",
         pygame.K_F3: "local",
-        pygame.K_F4: "minimax",
     }
 
     def __init__(self):
@@ -177,8 +176,6 @@ class DebugOverlay:
             reqs.append(csp_panel.build_request(len(getattr(rep, "violations", ()))))
         if self.flags.get("local"):
             reqs.append(ls_panel.build_request())
-        if self.flags.get("minimax"):
-            reqs.append(mm_panel.build_request())
         if self.flags.get("plan"):
             mon = getattr(game, "plan_monitor", None)
             steps = mon.step_states() if mon is not None else []
@@ -216,8 +213,6 @@ class DebugOverlay:
             tip = csp_panel.draw_world(surface, game, mouse_pos=mouse_pos)
             if tip is not None:
                 world_tooltips.append(tip)
-        if self.flags.get("minimax"):
-            mm_panel.draw_world(surface, game, self._mm_state)
 
         # ---- 2. Alokasi Slot Deterministik ----
         panel = getattr(game, "unified_panel", None)
@@ -263,12 +258,6 @@ class DebugOverlay:
             r, mode = alloc.slots["local"]
             ls_panel.draw_card_panel(surface, r, mode, game, self._local_state, fonts=fmap)
 
-        if "minimax" in alloc.slots:
-            r, mode = alloc.slots["minimax"]
-            tip = mm_panel.draw_card_panel(surface, r, mode, game, self._mm_state, mouse_pos=mouse_pos, fonts=fmap)
-            if tip is not None:
-                card_tooltips.append(tip)
-
         if "plan" in alloc.slots:
             r, mode = alloc.slots["plan"]
             plan_panel.draw_card_panel(surface, r, mode, game, fonts=fmap)
@@ -307,7 +296,7 @@ class DebugOverlay:
         Render kartu debug di Battle Mode pada zona aman tengah arena (x=344..644, y=74..432)
         sehingga 100% bebas tumpang tindih dengan Bar HP Hero/Boss & ikon, Sprite, Turn Pill, & Menu/Log.
         """
-        active_order = [cid for cid in ("minimax", "local", "plan") if self.flags.get(cid)]
+        active_order = [cid for cid in ("local", "plan") if self.flags.get(cid)]
         if not active_order:
             return
         safe_x, safe_y, safe_w = 344, 74, 300
@@ -317,22 +306,11 @@ class DebugOverlay:
         card_rects: List[pygame.Rect] = []
         tip = None
 
-        reserved_bottom = 0
-        if "local" in active_order and "minimax" in active_order:
-            reserved_bottom += 70
-        if "plan" in active_order and "minimax" in active_order:
-            reserved_bottom += 70
-
         for cid in active_order:
             avail = safe_bottom - y
             if avail < 64:
                 break
-            if cid == "minimax":
-                h = max(170, min(312, avail - reserved_bottom))
-                r = pygame.Rect(safe_x, y, safe_w, h)
-                mode = "compact" if h < 120 else "full"
-                tip = mm_panel.draw_card_panel(surface, r, mode, game, self._mm_state, mouse_pos=mouse_pos, fonts=fmap)
-            elif cid == "local":
+            if cid == "local":
                 h = min(228 if avail >= 228 else 64, avail)
                 r = pygame.Rect(safe_x, y, safe_w, h)
                 mode = "compact" if h < 130 else "full"
