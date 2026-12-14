@@ -264,8 +264,8 @@ class AgentHostRunner:
         if state_snap.get("multi_step_orders"):
             extra_hint = (
                 "\n[Mode MULTI-STEP aktif] Setelah 1 skill selesai, order tetap OPEN agar kamu bisa "
-                "melanjutkan skill lain (panen/buru/beli) sampai seluruh tujuan order tercapai. "
-                "Jika semua sudah tuntas, kirim post_message(to='PEMAIN', intent='INFO') untuk menutup order."
+                "melanjutkan langkah berikutnya HANYA jika masih sesuai dengan perintah PEMAIN. "
+                "Jika perintah sudah selesai atau tidak ada target tersisa yang relevan, JANGAN menjalankan skill lain yang tidak diminta—langsung kirim post_message(to='PEMAIN', intent='INFO') untuk menutup order."
             )
         msgs.append({
             "role": "user",

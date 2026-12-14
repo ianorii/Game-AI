@@ -21,10 +21,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
-
 DEFAULT_TIMEOUT_SEC = 20.0
 DEFAULT_MAX_TOKENS = 1024
-
 
 @dataclass(frozen=True)
 class LLMConfig:

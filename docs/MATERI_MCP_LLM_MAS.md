@@ -21,7 +21,7 @@ Menjalankan "otak" pengambil keputusan di proses terpisah agar tidak memblokir F
 
 | Berkas | Peran Utama |
 | :--- | :--- |
-| `agents/host.py` | Proses host independen (`AgentHostRunner`), bangun *event-driven* saat ada order/request baru, *rate guard* (6/12 RPM), `keepalive` `get_state` tiap `1,2s`, memori jangka pendek (`MAX_CONTEXT_TURNS = 8`), & memori catatan lokal (`LocalNoteMemory`, maks. `20` catatan) via tool `remember`. |
+| `agents/host.py` | Proses host independen (`AgentHostRunner`), bangun *event-driven* saat ada order/request baru, *rate guard* (6/12 RPM), `keepalive` `get_state` tiap `1,2s`, memori jangka pendek (`MAX_CONTEXT_TURNS = 8`), & memori catatan lokal (`LocalNoteMemory`, maks. `20` catatan) via tool `rember`. |
 | `agents/llm_client.py` | Klien HTTP OpenAI-compatible (Gemini, Groq, OpenRouter, Ollama) beserta penanganan *retry* & *backoff* saat limit `429`. |
 | `agents/prompts/companion.md` | *System prompt* bersama untuk Diki & Dipi: aturan 12 skill, pembagian tugas paralel `@semua`, mode `MULTI-STEP`, dan aturan penolakan perintah di luar kemampuan. |
 | `agents/scripted_host.py` | Mode cadangan **`SKRIP`** deterministik (berbasis pencocokan kata kunci, `0` panggilan LLM) jika API tidak tersedia atau kuota habis. |
