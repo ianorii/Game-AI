@@ -301,7 +301,6 @@ class WorldState:
 
         self.inventory.remove_item("wood", 1)
         self.inventory.remove_item("rock", 1)
-        self.inventory.add_item("key", 1)
         self.inventory.add_item("gate_key", 1)
         return True, "Berhasil menempa 1x Kunci Segel Bos di bengkel!"
 

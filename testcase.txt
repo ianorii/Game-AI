@@ -1,0 +1,57 @@
+DAFTAR TEST CASE DEMONSTRASI - SUNNYSIDE ISLE (MCP + LLM + MAS)
+=================================================================
+
+1. Tanya Jawab Umum (1-SKILL)
+   Chat: @diki 2+3 berapa?
+   Hasil: Diki menjawab "5" langsung di chat tanpa memanggil run_skill.
+
+2. Tanya State Game (1-SKILL)
+   Chat: @dipi kita butuh apalagi untuk lawan bos?
+   Hasil: Dipi membaca world.inventory (gate_key, potion_red, dll.) dan menjawab di chat tanpa mengerjakan task lain.
+
+3. Guardrail - Perintah di Luar 12 Skill (1-SKILL)
+   Chat: @diki berenang di sungai
+   Hasil: Diki menolak sopan lewat chat (tidak bisa berenang) tanpa memanggil run_skill.
+
+4. Kawal, Diam, & Lokasi (1-SKILL)
+   Chat A: @diki ke sini
+   Chat B: @semua diam jangan ikuti saya
+   Hasil: Diki menghampiri hero (follow_player), lalu keduanya berhenti di tempat (stay_put).
+
+5. Pergi ke Lokasi Spesifik (1-SKILL)
+   Chat: @diki pergi ke workshop
+   Hasil: Diki berjalan ke Bengkel (go_to) dan berhenti di sana.
+
+6. Target Area Spesifik (1-SKILL)
+   Chat: @diki serang goblin di pantai
+   Hasil: Diki membaca area "pantai (pesisir tenggara)" dan menuju goblin pantai.
+
+7. Paralel & Anti-Bentrok @semua (1-SKILL)
+   Chat: @semua serang goblin
+   Hasil: Di panel [F12] terlihat Lock berbeda (target:g...=Diki & target:g...=Dipi), tidak berebut 1 target.
+
+8. Ekonomi / Beli Item (1-SKILL)
+   Chat: @dipi beli 1 Potion Ekstra di toko
+   Hasil: Dipi menuju Toko, membeli 1x Potion Ekstra, koin berkurang & item masuk tas [I].
+
+9. Heal Pemain (1-SKILL, saat HP < 100 & ada potion_red)
+   Chat: @dipi sembuhkan saya
+   Hasil: Dipi memakai heal_player, HP hero pulih +30.
+
+10. Multi-Step Kumpul Resource (Mode MULTI [M])
+    Chat: @semua kumpulkan seluruh resource
+    Hasil: Diki & Dipi membagi gather_resource + harvest_farm secara paralel hingga habis, lalu berhenti tanpa hunt_goblin/craft_key.
+
+11. Multi-Step Buat Kunci Bos (Mode MULTI [M])
+    Chat: @semua buat kunci bos di bengkel
+    Hasil: Jika wood/rock kurang, kumpulkan dulu lalu craft_key (menghasilkan 1x gate_key), lalu berhenti.
+
+12. Komunikasi Antar-Agen Diki <-> Dipi (Mode MULTI [M])
+    Chat: @semua koordinasi dan kabari rekanmu dulu siapa yang tebang kayu dan siapa yang tambang batu, lalu kerjakan
+    Hasil: Muncul pesan Diki -> Dipi / Dipi -> Diki di panel chat sebelum/saat membagi tugas.
+
+-----------------------------------------------------------------
+TIPS DEMO:
+- Tekan [L] di panel [F12] untuk menampilkan log MCP (get_state, run_skill, post_message).
+- Mode SKRIP (--provider scripted) dapat ditunjukkan sebagai cadangan 0-LLM jika kuota API habis.
+

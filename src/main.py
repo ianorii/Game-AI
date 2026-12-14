@@ -1196,6 +1196,49 @@ class Game:
         except pygame.error:
             pass
 
+    def _read_clipboard_text(self) -> str:
+        """Ambil teks clipboard secara lintas-platform (pygame.scrap, Wayland/X11, tkinter)."""
+        text = ""
+        try:
+            if hasattr(pygame, "scrap"):
+                if not pygame.scrap.get_init():
+                    pygame.scrap.init()
+                if hasattr(pygame.scrap, "get_text"):
+                    text = pygame.scrap.get_text() or ""
+                else:
+                    raw = pygame.scrap.get(pygame.SCRAP_TEXT)
+                    if isinstance(raw, bytes):
+                        text = raw.decode("utf-8", errors="ignore")
+                    elif isinstance(raw, str):
+                        text = raw
+        except Exception:
+            text = ""
+        text = text.replace("\x00", "")
+        if not text and sys.platform.startswith("linux"):
+            import subprocess
+            for cmd in (
+                ["wl-paste", "--no-newline"],
+                ["xclip", "-o", "-selection", "clipboard"],
+                ["xsel", "-ob"],
+            ):
+                try:
+                    out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=0.4)
+                    text = out.decode("utf-8", errors="ignore")
+                    if text:
+                        break
+                except Exception:
+                    continue
+        if not text:
+            try:
+                import tkinter as tk
+                root = tk.Tk()
+                root.withdraw()
+                text = root.clipboard_get() or ""
+                root.destroy()
+            except Exception:
+                text = ""
+        return " ".join(text.replace("\r", " ").replace("\n", " ").splitlines()).strip()
+
     def _submit_tab4_chat(self):
         import time as _t
         raw = getattr(self, "_tab4_chat_text", "")
@@ -1251,6 +1294,11 @@ class Game:
                     return
                 if event.key == pygame.K_BACKSPACE:
                     self._tab4_chat_text = self._tab4_chat_text[:-1]
+                    return
+                if event.key == pygame.K_v and (event.mod & pygame.KMOD_CTRL):
+                    pasted = self._read_clipboard_text()
+                    if pasted:
+                        self._tab4_chat_text = (self._tab4_chat_text + pasted)[:140]
                     return
                 if event.key == pygame.K_UP:
                     if not self._tab4_chat_text and getattr(self, "_last_tab4_chat_sent", ""):
@@ -1340,6 +1388,13 @@ class Game:
                                                   self.selected_kind, cell)
                     self.hover_report_ok = ok
                     self.hover_msgs = msgs
+        elif event.type == pygame.MOUSEWHEEL:
+            if hasattr(self, "unified_panel") and self.unified_panel.handle_scroll(event.y, pygame.mouse.get_pos()):
+                return
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (4, 5):
+            dy = 1 if event.button == 4 else -1
+            if hasattr(self, "unified_panel") and self.unified_panel.handle_scroll(dy, event.pos):
+                return
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
             if hasattr(self, "unified_panel") and self.unified_panel.visible and self.unified_panel.rect.collidepoint(event.pos):
                 if event.button == 1:

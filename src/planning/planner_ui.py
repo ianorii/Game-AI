@@ -516,6 +516,10 @@ class UnifiedPlannerPanel:
         self._panel_cache_hits: int = 0
         self._panel_cache_misses: int = 0
         self.tab4_view_mode: str = "chat"
+        self.tab4_chat_scroll: int = 0
+        self.tab4_log_scroll: int = 0
+        self._tab4_chat_max_scroll: int = 0
+        self._tab4_log_max_scroll: int = 0
         self.tab4_mode_rects: Dict[str, pygame.Rect] = {}
         self._tab4_bubble_cache: "OrderedDict[Any, pygame.Surface]" = OrderedDict()
         self.chat_box_rect: pygame.Rect = pygame.Rect(
@@ -609,6 +613,26 @@ class UnifiedPlannerPanel:
         self.tab4_view_mode = "log" if getattr(self, "tab4_view_mode", "chat") == "chat" else "chat"
         self.invalidate_cache()
         return self.tab4_view_mode
+
+    def handle_scroll(self, delta_y: int, pos: Tuple[int, int]) -> bool:
+        """Menggulir feed Chat atau Log pada Tab 4 menggunakan roda mouse."""
+        if not self.visible or self.active_tab != 4 or not self.rect.collidepoint(pos) or delta_y == 0:
+            return False
+        step = 36
+        view_mode = getattr(self, "tab4_view_mode", "chat")
+        if view_mode == "chat":
+            max_s = max(0, int(getattr(self, "_tab4_chat_max_scroll", 0)))
+            nxt = max(0, min(max_s, int(getattr(self, "tab4_chat_scroll", 0)) + int(delta_y) * step))
+            if nxt != self.tab4_chat_scroll:
+                self.tab4_chat_scroll = nxt
+                self.invalidate_cache()
+        else:
+            max_s = max(0, int(getattr(self, "_tab4_log_max_scroll", 0)))
+            nxt = max(0, min(max_s, int(getattr(self, "tab4_log_scroll", 0)) + int(delta_y) * step))
+            if nxt != self.tab4_log_scroll:
+                self.tab4_log_scroll = nxt
+                self.invalidate_cache()
+        return True
 
     def handle_click(self, pos: Tuple[int, int]) -> bool:
         """Menangani klik mouse pada header tab dan toggle [Chat | Log] Tab 4."""
@@ -1724,20 +1748,22 @@ class UnifiedPlannerPanel:
         view_mode = getattr(self, "tab4_view_mode", "chat")
         conn = mcp_bridge.connection_status() if hasattr(mcp_bridge, "connection_status") else {"farmer": False, "miller": False}
         labels = mcp_bridge.agent_labels() if hasattr(mcp_bridge, "agent_labels") else {"farmer": None, "miller": None}
-        board_msgs = list(getattr(getattr(contract, "board", None), "messages", ()) or ())[-8:]
+        board_msgs = list(getattr(getattr(contract, "board", None), "messages", ()) or ())[-50:]
         board_sig = tuple(
             (m.msg_id, m.sender, m.recipient, m.msg_type, m.content)
             for m in board_msgs
         )
-        logs = contract.get_logs()[-8:]
+        logs = contract.get_logs()[-40:]
         logs_sig = tuple(
             (e.get("t_sim"), e.get("role"), e.get("tool"), e.get("reason"), e.get("ok"), e.get("error_type"), e.get("source"), e.get("display_text"))
             for e in logs
         )
+        active_scroll = getattr(self, "tab4_chat_scroll", 0) if view_mode == "chat" else getattr(self, "tab4_log_scroll", 0)
         c2_key = (
             is_comp_mode,
             c2_rect.size,
             view_mode,
+            active_scroll,
             tuple((rk, bool(conn.get(rk)), labels.get(rk)) for rk in (("diki", "dipi") if is_comp_mode else ("farmer", "miller", "assistant"))),
             board_sig if view_mode == "chat" else (),
             logs_sig if view_mode == "log" else (),
@@ -1879,6 +1905,8 @@ class UnifiedPlannerPanel:
 
             if view_mode == "chat":
                 if not board_msgs:
+                    self._tab4_chat_max_scroll = 0
+                    self.tab4_chat_scroll = 0
                     empty_s = self._render_cached(
                         self.font_tab4_label,
                         self._fit_text(self.font_tab4_label, "Belum ada pesan. Tekan [Enter] untuk chat.", feed_r.w - 16),
@@ -1886,50 +1914,64 @@ class UnifiedPlannerPanel:
                     )
                     s.blit(empty_s, (feed_r.x + 10, feed_r.y + 12))
                 else:
-                    max_bw = int((feed_r.w - 16) * 0.88)
+                    max_bw = int((feed_r.w - 22) * 0.88)
                     msg_intents = getattr(contract, "_msg_intents", {})
                     items_to_draw = []
-                    used_h = 0
+                    total_h = 0
                     avail_h = feed_r.h - 10
-                    for bm in reversed(board_msgs):
+                    for bm in board_msgs:
                         if bm.sender == "Penjaga Toko":
                             ann_txt = re.sub(r"[\x00-\x1f\x7f]+", " ", str(bm.content or "")).strip()
-                            ann_fit = self._fit_text(self.font_tab4_label, ann_txt, feed_r.w - 20)
+                            ann_fit = self._fit_text(self.font_tab4_label, ann_txt, feed_r.w - 24)
                             ann_surf = self._render_cached(self.font_tab4_label, ann_fit, ink_sub)
                             item_h = ann_surf.get_height() + 5
-                            if items_to_draw and (used_h + item_h) > avail_h:
-                                break
                             items_to_draw.append(("announce", ann_surf, item_h))
-                            used_h += item_h
+                            total_h += item_h
                         else:
                             m_intent = msg_intents.get(bm.msg_id) if bm.msg_type == "PROMISE" else None
                             bsurf = _get_chat_bubble(bm.sender, bm.recipient, bm.content, bm.sim_time, m_intent, max_bw)
                             item_h = bsurf.get_height() + 5
-                            if items_to_draw and (used_h + item_h) > avail_h:
-                                break
                             items_to_draw.append(("right" if bm.sender == "PEMAIN" else "left", bsurf, item_h))
-                            used_h += item_h
-                    items_to_draw.reverse()
-                    cy_f = feed_r.y + 6
+                            total_h += item_h
+
+                    max_scroll = max(0, total_h - avail_h)
+                    self._tab4_chat_max_scroll = max_scroll
+                    scroll_px = min(max_scroll, max(0, int(getattr(self, "tab4_chat_scroll", 0))))
+                    self.tab4_chat_scroll = scroll_px
+
+                    prev_clip = s.get_clip()
+                    s.set_clip(feed_r.inflate(-2, -4))
+                    cy_f = feed_r.y + 6 - (max_scroll - scroll_px)
                     for kind, surf_item, ih in items_to_draw:
-                        if cy_f + ih - 5 > feed_r.bottom - 3:
-                            break
-                        if kind == "announce":
-                            s.blit(surf_item, (feed_r.x + (feed_r.w - surf_item.get_width()) // 2, cy_f))
-                        elif kind == "right":
-                            s.blit(surf_item, (feed_r.right - surf_item.get_width() - 8, cy_f))
-                        else:
-                            s.blit(surf_item, (feed_r.x + 8, cy_f))
+                        if cy_f + ih >= feed_r.y and cy_f <= feed_r.bottom:
+                            if kind == "announce":
+                                s.blit(surf_item, (feed_r.x + (feed_r.w - surf_item.get_width()) // 2, cy_f))
+                            elif kind == "right":
+                                s.blit(surf_item, (feed_r.right - surf_item.get_width() - 12, cy_f))
+                            else:
+                                s.blit(surf_item, (feed_r.x + 8, cy_f))
                         cy_f += ih
+                    s.set_clip(prev_clip)
+
+                    if max_scroll > 0:
+                        track_h = max(16, feed_r.h - 10)
+                        thumb_h = max(18, int(track_h * (avail_h / max(1, total_h))))
+                        frac = 1.0 - (scroll_px / max(1, max_scroll))
+                        thumb_y = feed_r.y + 5 + int((track_h - thumb_h) * frac)
+                        pygame.draw.rect(s, (148, 163, 184), (feed_r.right - 6, thumb_y, 3, thumb_h), border_radius=2)
             else:
                 tool_logs = [e for e in logs if not (e.get("source") == "player" and e.get("ok"))]
                 if not tool_logs:
+                    self._tab4_log_max_scroll = 0
+                    self.tab4_log_scroll = 0
                     empty_s = self._render_cached(self.font_tab4_label, "Belum ada log tool.", ink_sub)
                     s.blit(empty_s, (feed_r.x + 10, feed_r.y + 12))
                 else:
                     reason_sec_col = (71, 85, 105)
                     rendered_blocks = []
-                    for entry in tool_logs[-4:]:
+                    total_h = 0
+                    avail_h = feed_r.h - 10
+                    for entry in tool_logs:
                         r_name = entry.get("role", "")
                         short_r = {
                             "farmer": "Tani",
@@ -1944,7 +1986,7 @@ class UnifiedPlannerPanel:
                         src_tag = f" [{src.upper()}]" if src in ("fallback", "auto") else ""
                         res_tok = "ok" if entry.get("ok") else f"ERR:{entry.get('error_type') or 'err'}"
                         t_s = int(round(float(entry.get("t_sim", 0.0))))
-                        hdr_s = self._fit_text(self.font_tab4_label, f"{t_s}s [{short_r}] {tool_nm}{src_tag} {res_tok}", feed_r.w - 18)
+                        hdr_s = self._fit_text(self.font_tab4_label, f"{t_s}s [{short_r}] {tool_nm}{src_tag} {res_tok}", feed_r.w - 22)
                         if not entry.get("ok"):
                             col1 = ink_red
                         elif src in ("fallback", "auto"):
@@ -1952,32 +1994,35 @@ class UnifiedPlannerPanel:
                         else:
                             col1 = ink_dark
                         reason_raw = re.sub(r"[\x00-\x1f\x7f]+", " ", str(entry.get("reason", "") or "")).strip()
-                        r_lines = self._wrap_words_ellipsis(self.font_tab4_label, reason_raw, feed_r.w - 24, max_lines=2) if reason_raw else []
-                        rendered_blocks.append((hdr_s, col1, r_lines))
-
-                    selected = []
-                    used_h = 0
-                    avail_h = feed_r.h - 10
-                    for blk in reversed(rendered_blocks):
-                        _, _, r_lines = blk
+                        r_lines = self._wrap_words_ellipsis(self.font_tab4_label, reason_raw, feed_r.w - 28, max_lines=2) if reason_raw else []
                         blk_h = 15 + (14 * len(r_lines) if r_lines else 0) + 4
-                        if selected and (used_h + blk_h) > avail_h:
-                            break
-                        selected.append((blk, blk_h))
-                        used_h += blk_h
-                    selected.reverse()
-                    ly = feed_r.y + 6
-                    for (h_str, h_col, r_lines), _bh in selected:
-                        if ly + 15 > feed_r.bottom - 3:
-                            break
-                        s.blit(self._render_cached(self.font_tab4_label, h_str, h_col), (feed_r.x + 8, ly))
-                        ly += 15
-                        for r_ln in r_lines:
-                            if ly + 14 > feed_r.bottom - 3:
-                                break
-                            s.blit(self._render_cached(self.font_tab4_label, r_ln, reason_sec_col), (feed_r.x + 14, ly))
-                            ly += 14
-                        ly += 4
+                        rendered_blocks.append(((hdr_s, col1, r_lines), blk_h))
+                        total_h += blk_h
+
+                    max_scroll = max(0, total_h - avail_h)
+                    self._tab4_log_max_scroll = max_scroll
+                    scroll_px = min(max_scroll, max(0, int(getattr(self, "tab4_log_scroll", 0))))
+                    self.tab4_log_scroll = scroll_px
+
+                    prev_clip = s.get_clip()
+                    s.set_clip(feed_r.inflate(-2, -4))
+                    ly = feed_r.y + 6 - (max_scroll - scroll_px)
+                    for (h_str, h_col, r_lines), bh in rendered_blocks:
+                        if ly + bh >= feed_r.y and ly <= feed_r.bottom:
+                            s.blit(self._render_cached(self.font_tab4_label, h_str, h_col), (feed_r.x + 8, ly))
+                            ry_ln = ly + 15
+                            for r_ln in r_lines:
+                                s.blit(self._render_cached(self.font_tab4_label, r_ln, reason_sec_col), (feed_r.x + 14, ry_ln))
+                                ry_ln += 14
+                        ly += bh
+                    s.set_clip(prev_clip)
+
+                    if max_scroll > 0:
+                        track_h = max(16, feed_r.h - 10)
+                        thumb_h = max(18, int(track_h * (avail_h / max(1, total_h))))
+                        frac = 1.0 - (scroll_px / max(1, max_scroll))
+                        thumb_y = feed_r.y + 5 + int((track_h - thumb_h) * frac)
+                        pygame.draw.rect(s, (148, 163, 184), (feed_r.right - 6, thumb_y, 3, thumb_h), border_radius=2)
 
             # Kotak input chat setinggi 28 px + baris umpan balik 16 px teralokasi tetap
             box_r = pygame.Rect(10, lr.h - 48, lr.w - 20, 28)

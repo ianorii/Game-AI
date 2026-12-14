@@ -30,6 +30,23 @@ from planning.companion import get_goblin_id, resolve_location_name, resolve_sel
 GOBLIN_THREAT_RADIUS: float = 380.0
 
 
+def _goblin_area_label(x: float, y: float) -> str:
+    """Klasifikasikan koordinat goblin menjadi nama area peta yang terbaca LLM."""
+    if x >= 1750 and y >= 1000:
+        return "pantai (pesisir tenggara)"
+    if x >= 2000 and y < 1000:
+        return "selat timur"
+    if x >= 1650 and y < 650:
+        return "bukit domba timur laut"
+    if 900 <= x < 1750 and y >= 1050:
+        return "area makam selatan"
+    if x < 900 and y < 620:
+        return "ladang barat laut"
+    if x < 900 and y >= 620:
+        return "jembatan barat"
+    return "sekitar desa"
+
+
 class _NoopPriceWar:
     """Stub kompatibilitas ringan agar UI atau helper lama aman membaca atribut price_war."""
 
@@ -1099,15 +1116,17 @@ class CompanionContractManager:
             if not getattr(g, "alive", False) or getattr(g, "state", "") == getattr(g, "STATE_DEAD", "DEAD"):
                 continue
             gid = get_goblin_id(g, all_gobs)
-            dist = round(math.hypot(float(g.x) - float(npc_obj.px), float(g.y) - float(npc_obj.py)), 1) if npc_obj else 0.0
+            gx, gy = float(g.x), float(g.y)
+            dist = round(math.hypot(gx - float(npc_obj.px), gy - float(npc_obj.py)), 1) if npc_obj else 0.0
             dist_hero = (
-                round(math.hypot(float(g.x) - float(hero_obj.px), float(g.y) - float(hero_obj.py)), 1)
+                round(math.hypot(gx - float(hero_obj.px), gy - float(hero_obj.py)), 1)
                 if hero_obj is not None and hasattr(hero_obj, "px")
                 else dist
             )
             gob_entries.append({
                 "id": gid,
                 "name": getattr(g, "name", gid),
+                "area": _goblin_area_label(gx, gy),
                 "is_elite": bool(getattr(g, "is_elite", False)),
                 "dist": dist,
                 "dist_to_hero": dist_hero,
