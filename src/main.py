@@ -3857,6 +3857,15 @@ def main(argv=None):
     if args.selftest:
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
         os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+    elif sys.platform == "win32":
+        try:
+            import ctypes
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
 
     pygame.init()
     screen = create_display(pixel_scale=getattr(args, "pixel_scale", None))
